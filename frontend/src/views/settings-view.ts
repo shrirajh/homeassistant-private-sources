@@ -1,6 +1,6 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { ApiError, api, type HostKey, type Info } from "../api";
+import { ApiError, api, type HelperStatus, type HostKey, type Info } from "../api";
 import { base, tokens } from "../styles";
 
 @customElement("psm-settings-view")
@@ -14,6 +14,20 @@ export class SettingsView extends LitElement {
   @state() private notice = "";
   @state() private scanned: HostKey[] = [];
   @state() private scannedHost = "";
+  @state() private helper?: HelperStatus;
+
+  connectedCallback() {
+    super.connectedCallback();
+    void this.loadHelper();
+  }
+
+  private async loadHelper() {
+    try {
+      this.helper = await api.helper.status();
+    } catch {
+      this.helper = undefined;
+    }
+  }
 
   render() {
     return html`
@@ -81,6 +95,28 @@ export class SettingsView extends LitElement {
       </div>
 
       <div class="card">
+        <h2>Restart-free updates</h2>
+        <p class="hint">
+          A small helper integration lets integrations that support it (their repository has a
+          <code>psm.json</code> with <code>"hot_reload": true</code>) load updates without restarting
+          Home Assistant. Installing the helper itself needs one restart.
+        </p>
+        <p>${this.helperText()}</p>
+        <div class="actions">
+          ${this.helper?.state === "not_installed" || this.helper?.state === "outdated"
+            ? html`<button
+                class="primary"
+                ?disabled=${this.busy || !this.info?.supervisor}
+                @click=${this.onInstallHelper}
+              >
+                ${this.helper?.state === "outdated" ? "Update the helper" : "Install the helper"}
+              </button>`
+            : nothing}
+          <button ?disabled=${this.busy} @click=${() => void this.loadHelper()}>Check again</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>About</h2>
         <dl style="margin-top:10px">
           <dt>Version</dt>
@@ -123,6 +159,28 @@ export class SettingsView extends LitElement {
       const result = await api.hosts.trust(this.scanned.map((k) => k.line));
       this.notice = `Added ${result.added} host ${result.added === 1 ? "key" : "keys"}`;
       this.scanned = [];
+    });
+  }
+
+  private helperText() {
+    const h = this.helper;
+    if (!h) return "Checking…";
+    switch (h.state) {
+      case "active":
+        return `Active (helper ${h.running_version}).`;
+      case "restart_needed":
+        return "Installed. Restart Home Assistant once to start it.";
+      case "outdated":
+        return `Active (helper ${h.running_version}); version ${h.bundled_version} is available.`;
+      default:
+        return "Not installed: integration updates need a restart.";
+    }
+  }
+
+  private onInstallHelper() {
+    void this.run(async () => {
+      this.helper = await api.helper.install();
+      this.notice = "Helper installed. Restart Home Assistant once to start it.";
     });
   }
 

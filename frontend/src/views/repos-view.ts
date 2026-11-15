@@ -269,6 +269,17 @@ export class ReposView extends LitElement {
           />
           Install updates automatically
         </label>
+        ${repo.category === "integration"
+          ? html`<label class="inline">
+              <input
+                type="checkbox"
+                .checked=${repo.hot_reload}
+                @change=${(e: Event) =>
+                  this.patch(repo, { hot_reload: (e.target as HTMLInputElement).checked })}
+              />
+              Apply updates without restarting Home Assistant, if the repository supports it
+            </label>`
+          : nothing}
         ${rolling
           ? html`<p class="hint" style="margin:4px 0 0">
               A rolling repository updates whenever the branch moves, so the version shown is
@@ -279,13 +290,17 @@ export class ReposView extends LitElement {
     `;
   }
 
-  private async act(id: string, action: () => Promise<unknown>, notice: string) {
+  private async act<T>(
+    id: string,
+    action: () => Promise<T>,
+    notice: string | ((result: T) => string),
+  ) {
     this.busy = id;
     this.error = "";
     this.notice = "";
     try {
-      await action();
-      this.notice = notice;
+      const result = await action();
+      this.notice = typeof notice === "function" ? notice(result) : notice;
       await this.load();
     } catch (err) {
       this.error = err instanceof ApiError ? `${err.message}${err.detail ? ` — ${err.detail}` : ""}` : String(err);
@@ -313,7 +328,11 @@ export class ReposView extends LitElement {
 
   private install(repo: Repo, ref?: string) {
     if (ref === "") return;
-    void this.act(repo.id, () => api.repos.install(repo.id, ref), `Installed ${repo.slug}`);
+    void this.act(repo.id, () => api.repos.install(repo.id, ref), (result) => {
+      if (result.reloaded) return `Installed ${repo.slug} and loaded it, no restart needed`;
+      if (repo.category !== "integration") return `Installed ${repo.slug}`;
+      return `Installed ${repo.slug}. ${result.reload_note ?? "Restart Home Assistant to load it."}`;
+    });
   }
 
   private refresh(repo: Repo) {

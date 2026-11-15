@@ -36,10 +36,26 @@ export interface Repo {
   installed_version: string | null;
   available_version: string | null;
   auto_update: boolean;
+  hot_reload: boolean;
   installed: boolean;
   update_available: boolean;
   last_checked: string | null;
   last_error: string | null;
+}
+
+export interface HelperStatus {
+  state: "not_installed" | "restart_needed" | "active" | "outdated";
+  bundled_version: string | null;
+  installed_version: string | null;
+  running_version: string | null;
+}
+
+export interface InstallResult {
+  files: number;
+  domain: string | null;
+  reloaded: boolean;
+  reload_note: string | null;
+  repo: Repo;
 }
 
 export interface GitRef {
@@ -169,7 +185,7 @@ export const api = {
     releases: (id: string) => request<Release[]>(`api/repos/${id}/releases`),
     refresh: (id: string) => request<Repo>(`api/repos/${id}/refresh`, "POST"),
     install: (id: string, ref?: string) =>
-      request<{ files: number; domain: string | null; repo: Repo }>(
+      request<InstallResult>(
         `api/repos/${id}/install`,
         "POST",
         { ref },
@@ -197,5 +213,10 @@ export const api = {
 
   core: {
     restart: () => request<{ restarting: boolean }>("api/core/restart", "POST"),
+  },
+
+  helper: {
+    status: () => request<HelperStatus>("api/helper"),
+    install: () => request<HelperStatus>("api/helper/install", "POST"),
   },
 };
