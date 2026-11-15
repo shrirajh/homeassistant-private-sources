@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS repos (
     installed_version TEXT,
     available_version TEXT,
     auto_update       INTEGER NOT NULL DEFAULT 0,
+    hot_reload        INTEGER NOT NULL DEFAULT 1,
     hacs_json         TEXT,
     last_checked      TEXT,
     last_error        TEXT,
@@ -86,7 +87,15 @@ class Database:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._conn.execute("INSERT OR IGNORE INTO unlock_state (id) VALUES (1)")
+
+    def _migrate(self) -> None:
+        """Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as
+        they were)."""
+        columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(repos)")}
+        if "hot_reload" not in columns:
+            self._conn.execute("ALTER TABLE repos ADD COLUMN hot_reload INTEGER NOT NULL DEFAULT 1")
 
     def close(self) -> None:
         self._conn.close()

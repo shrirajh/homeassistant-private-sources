@@ -18,6 +18,7 @@ from .context import (
     DB,
     GIT,
     HASS,
+    HELPER,
     HOSTS,
     INSTALLER,
     REPOS,
@@ -29,6 +30,7 @@ from .credentials import CredentialStore
 from .db import Database
 from .gitops import Git
 from .hass import HomeAssistant
+from .helper import Helper
 from .hosts import Hosts
 from .ingress import base_href, peer_guard
 from .installer import Installer
@@ -112,6 +114,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[HOSTS] = hosts
     app[REPOS] = repos
     app[UPDATER] = updater
+    app[HELPER] = Helper(hass, targets)
 
     background: list[asyncio.Task[None]] = []
     if settings.auto_lock_minutes > 0:

@@ -32,6 +32,8 @@ class InstallResult:
     resource_url: str | None = None
     domain: str | None = None
     addon_slug: str | None = None
+    reloaded: bool = False  # loaded into Home Assistant in place, no restart needed
+    reload_note: str | None = None  # why it wasn't, when it was attempted
 
 
 @dataclass(frozen=True)

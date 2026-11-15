@@ -71,6 +71,29 @@ class HacsManifest:
 
 
 @dataclass(frozen=True)
+class PsmManifest:
+    """psm.json: what a repository declares to this add-on (hacs.json stays HACS's own schema).
+
+    hot_reload: the integration may be updated without restarting Home Assistant, because everything
+    it starts is undone by unloading its config entries."""
+
+    hot_reload: bool = False
+
+    @classmethod
+    def parse(cls, raw: bytes | str | None) -> PsmManifest:
+        if not raw:
+            return cls()
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            _LOGGER.warning("Ignoring malformed psm.json")
+            return cls()
+        if not isinstance(data, dict):
+            return cls()
+        return cls(hot_reload=data.get("hot_reload") is True)
+
+
+@dataclass(frozen=True)
 class Targets:
     ha_config_dir: Path
     addons_dir: Path
@@ -85,6 +108,7 @@ class Plan:
     addon_slug: str | None = None
     domain: str | None = None
     persistent_directory: str | None = None
+    domains: tuple[str, ...] = ()
 
     @property
     def destinations(self) -> list[Path]:
@@ -147,6 +171,7 @@ def _integration(staging: Path, manifest: HacsManifest, targets: Targets) -> Pla
             swap_root=root,
             domain=domain,
             persistent_directory=manifest.persistent_directory,
+            domains=(domain,),
         )
 
     base = staging / "custom_components"
@@ -168,6 +193,7 @@ def _integration(staging: Path, manifest: HacsManifest, targets: Targets) -> Pla
         swap_root=components / domains[0].name if len(domains) == 1 else None,
         domain=domains[0].name,
         persistent_directory=manifest.persistent_directory,
+        domains=tuple(d.name for d in domains),
     )
 
 

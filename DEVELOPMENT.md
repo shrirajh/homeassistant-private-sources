@@ -32,6 +32,19 @@ uv run ruff check .
 uv run ruff format .
 ```
 
+The helper integration (`private_source_manager/app/psm/companion/psm_reloader`) runs
+inside Home Assistant, so its tests run in the official image (CI does the same):
+
+```bash
+docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
+  ghcr.io/home-assistant/home-assistant:stable -c \
+  'pip install -q pytest pytest-asyncio && cp -r /repo /tmp/repo && cd /tmp/repo &&
+   python3 -m pytest -q -p no:cacheprovider companion_tests'
+```
+
+Keep `VERSION` in its `__init__.py` equal to the `version` in its `manifest.json`; the add-on
+compares the copy it ships with the one Home Assistant runs.
+
 ## Changing dependencies
 
 `pyproject.toml` and `uv.lock` are the source of truth. After any dependency change,

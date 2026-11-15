@@ -15,7 +15,12 @@ _TIMEOUT = aiohttp.ClientTimeout(total=60)
 
 
 class HomeAssistantError(Exception):
-    """A Supervisor or Core API call failed."""
+    """A Supervisor or Core API call failed. `code` is Home Assistant's error code, when it gave
+    one."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class HomeAssistant:
@@ -101,6 +106,27 @@ class HomeAssistant:
                 return True
         return False
 
+    async def helper_info(self) -> dict[str, Any] | None:
+        """The restart-free update helper's status, or None when Home Assistant doesn't run it."""
+        try:
+            return await self._command({"type": "psm_reloader/info"})
+        except HomeAssistantError as err:
+            if err.code == "unknown_command":
+                return None
+            raise
+
+    async def reload_integration(self, domain: str) -> dict[str, Any]:
+        """Ask the helper to load an integration's new code in place (raises when it can't)."""
+        return await self._command({"type": "psm_reloader/reload", "domain": domain})
+
+    async def create_config_entry(self, domain: str) -> None:
+        """Run an integration's config flow (one without questions) to create its entry."""
+        result = await self._request(
+            "POST", "/core/api/config/config_entries/flow", {"handler": domain}
+        )
+        if result.get("type") not in ("create_entry", "abort"):
+            raise HomeAssistantError(f"{domain} config flow ended with {result.get('type')}")
+
     def _ensure_session(self) -> aiohttp.ClientSession:
         if not self.available:
             raise HomeAssistantError("no Supervisor token, this is not running as an add-on")
@@ -146,7 +172,8 @@ class HomeAssistant:
                     if not reply.get("success", False):
                         detail = reply.get("error", {})
                         raise HomeAssistantError(
-                            str(detail.get("message") or detail or "command failed")
+                            str(detail.get("message") or detail or "command failed"),
+                            code=detail.get("code") if isinstance(detail, dict) else None,
                         )
                     return reply.get("result")
         except aiohttp.ClientError as err:

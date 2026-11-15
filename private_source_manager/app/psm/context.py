@@ -9,6 +9,7 @@ from .credentials import CredentialStore
 from .db import Database
 from .gitops import Git
 from .hass import HomeAssistant
+from .helper import Helper
 from .hosts import Hosts
 from .installer import Installer
 from .repos import RepositoryStore
@@ -25,3 +26,4 @@ HOSTS: web.AppKey[Hosts] = web.AppKey("hosts", Hosts)
 INSTALLER: web.AppKey[Installer] = web.AppKey("installer", Installer)
 REPOS: web.AppKey[RepositoryStore] = web.AppKey("repos", RepositoryStore)
 UPDATER: web.AppKey[Updater] = web.AppKey("updater", Updater)
+HELPER: web.AppKey[Helper] = web.AppKey("helper", Helper)

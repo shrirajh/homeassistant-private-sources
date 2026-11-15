@@ -1,0 +1,175 @@
+"""Private Source Manager helper: apply updates to custom integrations without restarting Home
+Assistant.
+
+The Private Source Manager add-on writes an integration's new files into custom_components and then
+asks this helper, over an admin-only websocket command, to reload it: unload its config entries,
+forget the old code (Python modules, the loader's caches and cached translations), and set the
+entries up again, which imports the new code.
+
+Only for integrations whose repository opts in (psm.json: {"hot_reload": true}): everything they
+start must be undone by unloading their config entries. If any step fails the helper says so and a
+restart does the rest."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import logging
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+from homeassistant import loader
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.translation import async_invalidate_translations
+
+DOMAIN = "psm_reloader"
+VERSION = "1.0.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class ReloadError(Exception):
+    """The integration could not be reloaded in place; a restart is needed."""
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    state = hass.data.setdefault(DOMAIN, {})
+    if not state.get("registered"):
+        websocket_api.async_register_command(hass, ws_info)
+        websocket_api.async_register_command(hass, ws_reload)
+        state.update(registered=True, lock=asyncio.Lock())
+    state["active"] = True
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # Websocket commands can't be unregistered; they refuse while inactive.
+    hass.data.get(DOMAIN, {})["active"] = False
+    return True
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/info"})
+@websocket_api.require_admin
+@callback
+def ws_info(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    state = hass.data.get(DOMAIN, {})
+    connection.send_result(msg["id"], {"version": VERSION, "active": bool(state.get("active"))})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "psm_reloader/reload", vol.Required("domain"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_reload(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    state = hass.data.get(DOMAIN, {})
+    if not state.get("active"):
+        connection.send_error(
+            msg["id"], "not_active", "the Private Source Manager helper is not set up"
+        )
+        return
+    async with state["lock"]:  # one reload at a time
+        try:
+            result = await async_reload_integration(hass, msg["domain"])
+        except ReloadError as err:
+            _LOGGER.warning("Could not reload %s in place: %s", msg["domain"], err)
+            connection.send_error(msg["id"], "restart_required", str(err))
+            return
+    _LOGGER.info("Reloaded %s (%s) without a restart", result["domain"], result["version"])
+    connection.send_result(msg["id"], result)
+
+
+async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str, Any]:
+    """Unload a custom integration's config entries, forget its code, set the entries up again."""
+    if domain == DOMAIN or not domain.isidentifier():
+        raise ReloadError(f"{domain!r} can't be reloaded")
+    try:
+        integration = await loader.async_get_integration(hass, domain)
+    except loader.IntegrationNotFound:
+        _forget(
+            hass, domain
+        )  # newly installed: rescan custom_components, which was read at startup
+        try:
+            integration = await loader.async_get_integration(hass, domain)
+        except loader.IntegrationNotFound as err:
+            raise ReloadError(f"{domain} isn't installed") from err
+    if integration.is_built_in:
+        raise ReloadError(f"{domain} is part of Home Assistant itself")
+
+    loaded = [
+        e for e in hass.config_entries.async_entries(domain) if e.state is ConfigEntryState.LOADED
+    ]
+    unloaded: list[ConfigEntry] = []
+    for entry in loaded:
+        if not await hass.config_entries.async_unload(entry.entry_id):
+            for (
+                done
+            ) in unloaded:  # put back what we took down; the old code is still the one cached
+                await hass.config_entries.async_setup(done.entry_id)
+            raise ReloadError(f"{entry.title} refused to unload")
+        unloaded.append(entry)
+
+    await hass.async_add_executor_job(_drop_bytecode, Path(integration.file_path))
+    _forget(hass, domain)
+
+    failed = []
+    for entry in loaded:
+        if entry.state is ConfigEntryState.LOADED:
+            continue  # the first setup ran the integration's setup, which may load the rest
+        try:
+            ok = await hass.config_entries.async_setup(entry.entry_id)
+        except Exception:  # noqa: BLE001 - report, don't leave the caller guessing
+            _LOGGER.exception("Setting up %s with its new code failed", entry.title)
+            ok = False
+        if not ok and entry.state is not ConfigEntryState.LOADED:
+            failed.append(entry.title)
+    if failed:
+        raise ReloadError(
+            f"the new code is loaded, but {', '.join(failed)} failed to set up (see the log)"
+        )
+    new = await loader.async_get_integration(hass, domain)
+    return {
+        "domain": domain,
+        "version": str(new.version) if new.version else None,
+        "entries": len(loaded),
+    }
+
+
+def _drop_bytecode(path: Path) -> None:
+    """Stale .pyc files could shadow new sources written within the same second."""
+    for cache in path.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+
+
+@callback
+def _forget(hass: HomeAssistant, domain: str) -> None:
+    """Drop everything Home Assistant caches about an integration's code, so the next setup imports
+    it afresh."""
+    package = f"{loader.PACKAGE_CUSTOM_COMPONENTS}.{domain}"
+    for name in [n for n in sys.modules if n == package or n.startswith(package + ".")]:
+        del sys.modules[name]
+    components = hass.data.get(loader.DATA_COMPONENTS, {})
+    for key in [k for k in components if k == domain or k.startswith(domain + ".")]:
+        del components[key]
+    missing = hass.data.get(loader.DATA_MISSING_PLATFORMS, {})
+    for key in [k for k in missing if k.startswith(domain + ".")]:
+        del missing[key]
+    hass.data.get(loader.DATA_INTEGRATIONS, {}).pop(domain, None)
+    if isinstance(hass.data.get(loader.DATA_CUSTOM_COMPONENTS), dict):
+        del hass.data[
+            loader.DATA_CUSTOM_COMPONENTS
+        ]  # rescan custom_components: new manifest and version
+    importlib.invalidate_caches()
+    async_invalidate_translations(hass, {domain})
+    # Without this, setting the entries up again would skip the integration's own async_setup.
+    if domain in hass.config.components:
+        hass.config.components.remove(domain)  # (it refuses discard)

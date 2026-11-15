@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
@@ -10,7 +11,7 @@ from typing import Any
 from aiohttp import web
 
 from .content import Category, ContentError
-from .context import CREDENTIALS, GIT, HASS, REPOS, SETTINGS, UPDATER, VAULT
+from .context import CREDENTIALS, GIT, HASS, HELPER, REPOS, SETTINGS, UPDATER, VAULT
 from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
 from .hass import HomeAssistantError
@@ -344,6 +345,7 @@ async def patch_repo(request: web.Request) -> web.Response:
         request.match_info["rid"],
         ref_kind=payload.get("ref_kind"),
         auto_update=_optional_bool(payload, "auto_update"),
+        hot_reload=_optional_bool(payload, "hot_reload"),
         category=_category(payload.get("category")),
         clear_pin=bool(payload.get("clear_pin", False)),
         **optional,
@@ -382,6 +384,8 @@ async def install_repo(request: web.Request) -> web.Response:
             "domain": result.domain,
             "resource_url": result.resource_url,
             "addon_slug": result.addon_slug,
+            "reloaded": result.reloaded,
+            "reload_note": result.reload_note,
             "repo": store.get(request.match_info["rid"]).as_dict(),
         }
     )
@@ -409,6 +413,16 @@ async def delete_repo(request: web.Request) -> web.Response:
 
 async def check_updates(request: web.Request) -> web.Response:
     return web.json_response((await request.app[UPDATER].run_once()).as_dict())
+
+
+async def helper_status(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[HELPER].status())
+
+
+async def install_helper(request: web.Request) -> web.Response:
+    helper = request.app[HELPER]
+    await asyncio.to_thread(helper.install_files)
+    return web.json_response(await helper.status())
 
 
 async def restart_core(request: web.Request) -> web.Response:
@@ -449,3 +463,5 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/theme", get_theme)
     app.router.add_post("/api/updates/check", check_updates)
     app.router.add_post("/api/core/restart", restart_core)
+    app.router.add_get("/api/helper", helper_status)
+    app.router.add_post("/api/helper/install", install_helper)

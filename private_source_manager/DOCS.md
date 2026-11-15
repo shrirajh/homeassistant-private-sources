@@ -36,6 +36,33 @@ HACS work unchanged.
 Integrations only load after a Home Assistant restart, offered as a button on the Settings
 tab. Cards and themes take effect immediately.
 
+## Restart-free integration updates
+
+Integrations whose repository supports it can be updated without restarting Home Assistant.
+This needs a small helper integration (`psm_reloader`) inside Home Assistant, because the
+add-on itself can't touch Home Assistant's running code: install it from **Settings →
+Restart-free updates** and restart Home Assistant once. The add-on then creates its entry by
+itself.
+
+After installing an update of such an integration, the add-on asks the helper to unload the
+integration's config entries, forget its old code, and set the entries up again with the new
+code. If anything goes wrong, nothing is half-done: you're told to restart, as before.
+
+A repository opts in with a `psm.json` file in its root:
+
+```json
+{ "hot_reload": true }
+```
+
+Only opt in when everything the integration starts is undone by unloading its config entries
+(services, listeners, tasks). Integrations set up from YAML or used by other integrations
+should keep restarting. `hacs.json` is left to HACS: an extra key there could fail HACS's
+validation. Each repository's **Apply updates without restarting** switch (on by default)
+turns it off for that repository.
+
+The helper only answers administrators (and the add-on), and refuses to reload itself or any
+integration that ships with Home Assistant.
+
 ## Credentials
 
 Each repository gets its own credential, so one leak exposes one repository.
@@ -138,7 +165,9 @@ backups. After restoring to new hardware you will need to re-enter those credent
 
 The add-on requests `hassio_role: manager`, which lowers its rating in the Home Assistant
 UI. It needs that role for exactly two things: restarting Core after installing an
-integration, and reloading the add-on store after cloning a private add-on. It also maps the
+integration, and reloading the add-on store after cloning a private add-on. Restart-free
+updates need nothing more: the helper is written into the configuration directory like any
+other integration and called over the Core API the add-on already has. It also maps the
 Home Assistant configuration directory and `/addons` read-write, because that is where the
 content it installs has to go.
 

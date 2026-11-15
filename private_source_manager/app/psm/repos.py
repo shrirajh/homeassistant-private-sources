@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
@@ -11,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .content import Category, ContentError, HacsManifest, Targets, detect, plan
+from .content import Category, ContentError, HacsManifest, Plan, PsmManifest, Targets, detect, plan
 from .credentials import CredentialStore
 from .db import Database
 from .gitops import Auth, Git, GitError, Ref
@@ -108,6 +109,7 @@ class Repo:
     installed_version: str | None
     available_version: str | None
     auto_update: bool
+    hot_reload: bool
     hacs_json: str | None
     last_checked: str | None
     last_error: str | None
@@ -142,6 +144,7 @@ class Repo:
             "installed_version": self.installed_version,
             "available_version": self.available_version,
             "auto_update": self.auto_update,
+            "hot_reload": self.hot_reload,
             "installed": self.installed,
             "update_available": self.update_available,
             "last_checked": self.last_checked,
@@ -151,7 +154,7 @@ class Repo:
 
 _SELECT = """
 SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref,
-       installed_ref, installed_version, available_version, auto_update, hacs_json,
+       installed_ref, installed_version, available_version, auto_update, hot_reload, hacs_json,
        last_checked, last_error
   FROM repos
 """
@@ -172,6 +175,7 @@ def _to_repo(row) -> Repo:
         installed_version=row["installed_version"],
         available_version=row["available_version"],
         auto_update=bool(row["auto_update"]),
+        hot_reload=bool(row["hot_reload"]),
         hacs_json=row["hacs_json"],
         last_checked=row["last_checked"],
         last_error=row["last_error"],
@@ -337,6 +341,9 @@ class RepositoryStore:
 
         version = target if repo.ref_kind == "tag" else branch_version(target, sha)
         await self._after_install(layout.resource_url, layout.addon_slug, version)
+        if category is Category.INTEGRATION:
+            reloaded, note = await self._hot_reload(repo, layout, target)
+            result = dataclasses.replace(result, reloaded=reloaded, reload_note=note)
 
         self._db.execute(
             """UPDATE repos
@@ -385,6 +392,7 @@ class RepositoryStore:
         auto_update: bool | None = None,
         category: Category | None = None,
         clear_pin: bool = False,
+        hot_reload: bool | None = None,
     ) -> Repo:
         repo = self.get(repo_id)
 
@@ -405,7 +413,7 @@ class RepositoryStore:
         self._db.execute(
             """UPDATE repos
                   SET credential_id = ?, ref_kind = ?, pinned_ref = ?, auto_update = ?,
-                      category = ?, updated_at = datetime('now')
+                      category = ?, hot_reload = ?, updated_at = datetime('now')
                 WHERE id = ?""",
             (
                 new_credential,
@@ -413,6 +421,7 @@ class RepositoryStore:
                 new_pin,
                 int(repo.auto_update if auto_update is None else auto_update),
                 (category.value if category else repo.category),
+                int(repo.hot_reload if hot_reload is None else hot_reload),
                 repo_id,
             ),
         )
@@ -448,6 +457,36 @@ class RepositoryStore:
         except GitError:
             return HacsManifest()
         return HacsManifest.parse(raw)
+
+    async def _psm_manifest(self, repo_id: str, ref: str) -> PsmManifest:
+        try:
+            raw = await self._git.show(repo_id, ref, "psm.json")
+        except GitError:
+            return PsmManifest()
+        return PsmManifest.parse(raw)
+
+    async def _hot_reload(self, repo: Repo, layout: Plan, ref: str) -> tuple[bool, str | None]:
+        """Load an updated integration without a restart, where the repository and the user allow
+        it.
+
+        Returns (reloaded, note): the note says why a restart is still needed, when a reload was
+        attempted."""
+        if not repo.hot_reload or not self._hass.available:
+            return False, None
+        if not (await self._psm_manifest(repo.id, ref)).hot_reload:
+            return False, None
+        if len(layout.domains) != 1:
+            return False, "this repository ships several integrations; restart to load them"
+        domain = layout.domains[0]
+        try:
+            await self._hass.reload_integration(domain)
+        except HomeAssistantError as err:
+            if err.code == "unknown_command":  # the helper isn't installed (or not loaded yet)
+                return False, None
+            _LOGGER.warning("Restart-free update of %s failed: %s", domain, err)
+            return False, f"couldn't load it in place ({err}); restart Home Assistant"
+        _LOGGER.info("Loaded %s into Home Assistant without a restart", domain)
+        return True, None
 
     async def _check_core_version(self, manifest: HacsManifest) -> None:
         if not manifest.homeassistant or not self._hass.available:

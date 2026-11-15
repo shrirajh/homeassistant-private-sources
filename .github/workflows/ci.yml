@@ -34,6 +34,23 @@ jobs:
             private_source_manager/apparmor.txt
           uv run python tools/check_apparmor.py
 
+  companion:
+    name: Helper integration in Home Assistant
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: ["2026.11.0", "stable"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reload tests in ghcr.io/home-assistant/home-assistant:${{ matrix.ha }}
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
+            ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
+            pip install -q --root-user-action=ignore pytest pytest-asyncio &&
+            cp -r /repo /tmp/repo && cd /tmp/repo &&
+            python3 -m pytest -q -p no:cacheprovider companion_tests'
+
   frontend:
     runs-on: ubuntu-latest
     steps:
