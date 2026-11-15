@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Restart-free integration updates. A helper integration (`psm_reloader`, installed from the
+  Settings tab, one restart) reloads an updated integration in place: unload its config
+  entries, forget its code, set them up again. Repositories opt in with `psm.json`
+  (`{"hot_reload": true}`); each repository has a switch to turn it off. Anything that fails
+  falls back to "restart Home Assistant".
+- No new permissions: the AppArmor profile and the add-on's rating are unchanged.
+
 ## 0.2.1
 
 - Drop `ingress_panel` from `config.yaml`. It is not an add-on option: the Supervisor keeps
