@@ -230,4 +230,35 @@ export const base = css`
   dd {
     margin: 0;
   }
+
+  h4 {
+    margin: 18px 0 6px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  button.small {
+    padding: 2px 9px;
+    font-size: 12px;
+  }
+  .scroll {
+    max-height: 280px;
+    overflow: auto;
+  }
+  table.list {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.list th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--psm-muted);
+    padding: 4px 10px 4px 0;
+    border-bottom: 1px solid var(--psm-line);
+  }
+  table.list td {
+    padding: 5px 10px 5px 0;
+    border-bottom: 1px solid var(--psm-line);
+    vertical-align: middle;
+  }
 `;

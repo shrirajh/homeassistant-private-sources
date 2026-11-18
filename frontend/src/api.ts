@@ -21,6 +21,18 @@ export interface Credential {
   repo_count: number;
 }
 
+export interface AgeException {
+  sha: string;
+  note: string | null;
+  added_at: string;
+}
+
+export interface HeldBack {
+  version: string;
+  sha: string | null;
+  eligible_at: string | null;
+}
+
 export interface Repo {
   id: string;
   url: string;
@@ -32,13 +44,23 @@ export interface Repo {
   credential_id: string | null;
   ref_kind: string;
   pinned_ref: string | null;
+  /** Held at one tag or commit; automatic updates never move it. */
+  pinned: boolean;
+  /** The pin as shown, e.g. "v1.2.3 (3f1469c)" for a commit. */
+  pinned_label: string | null;
   installed_ref: string | null;
   installed_version: string | null;
   available_version: string | null;
+  available_ref: string | null;
   auto_update: boolean;
   hot_reload: boolean;
   installed: boolean;
   update_available: boolean;
+  /** Minimum release age in days, null when off. */
+  min_age_days: number | null;
+  age_exceptions: AgeException[];
+  /** The newest release the minimum age is holding back, if any. */
+  held_back: HeldBack | null;
   last_checked: string | null;
   last_error: string | null;
 }
@@ -62,6 +84,17 @@ export interface GitRef {
   name: string;
   kind: string;
   sha: string;
+  /** When the add-on first saw this ref at this commit. */
+  first_seen?: string | null;
+  /** The host's publication date of a release of this tag. */
+  published_at?: string | null;
+  /** When the commit's age clock starts, and on what evidence. */
+  since?: string | null;
+  source?: "release" | "observed" | null;
+  age_days?: number | null;
+  eligible?: boolean;
+  eligible_at?: string | null;
+  exempt?: boolean;
 }
 
 export interface Release {
@@ -77,6 +110,7 @@ export interface UpdateSummary {
   skipped_locked: number;
   updates: string[];
   upgraded: string[];
+  held_back?: string[];
   failed: Record<string, string>;
 }
 
@@ -196,6 +230,10 @@ export const api = {
         "POST",
         { force },
       ),
+    addException: (id: string, sha: string, note: string) =>
+      request<Repo>(`api/repos/${id}/age-exceptions`, "POST", { sha, note }),
+    removeException: (id: string, sha: string) =>
+      request<Repo>(`api/repos/${id}/age-exceptions/${sha}`, "DELETE"),
   },
 
   hosts: {

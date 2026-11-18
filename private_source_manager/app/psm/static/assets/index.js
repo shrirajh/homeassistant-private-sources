@@ -1,6 +1,6 @@
-(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const i of document.querySelectorAll('link[rel="modulepreload"]'))a(i);new MutationObserver(i=>{for(const r of i)if(r.type==="childList")for(const n of r.addedNodes)n.tagName==="LINK"&&n.rel==="modulepreload"&&a(n)}).observe(document,{childList:!0,subtree:!0});function s(i){const r={};return i.integrity&&(r.integrity=i.integrity),i.referrerPolicy&&(r.referrerPolicy=i.referrerPolicy),i.crossOrigin==="use-credentials"?r.credentials="include":i.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function a(i){if(i.ep)return;i.ep=!0;const r=s(i);fetch(i.href,r)}})();const J=globalThis,et=J.ShadowRoot&&(J.ShadyCSS===void 0||J.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,st=Symbol(),lt=new WeakMap;let ft=class{constructor(t,s,a){if(this._$cssResult$=!0,a!==st)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=s}get styleSheet(){let t=this.o;const s=this.t;if(et&&t===void 0){const a=s!==void 0&&s.length===1;a&&(t=lt.get(s)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),a&&lt.set(s,t))}return t}toString(){return this.cssText}};const xt=e=>new ft(typeof e=="string"?e:e+"",void 0,st),it=(e,...t)=>{const s=e.length===1?e[0]:t.reduce((a,i,r)=>a+(n=>{if(n._$cssResult$===!0)return n.cssText;if(typeof n=="number")return n;throw Error("Value passed to 'css' function must be a 'css' function result: "+n+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+e[r+1],e[0]);return new ft(s,e,st)},At=(e,t)=>{if(et)e.adoptedStyleSheets=t.map(s=>s instanceof CSSStyleSheet?s:s.styleSheet);else for(const s of t){const a=document.createElement("style"),i=J.litNonce;i!==void 0&&a.setAttribute("nonce",i),a.textContent=s.cssText,e.appendChild(a)}},dt=et?e=>e:e=>e instanceof CSSStyleSheet?(t=>{let s="";for(const a of t.cssRules)s+=a.cssText;return xt(s)})(e):e;const{is:St,defineProperty:Ct,getOwnPropertyDescriptor:Et,getOwnPropertyNames:Pt,getOwnPropertySymbols:Ot,getPrototypeOf:Tt}=Object,Q=globalThis,ct=Q.trustedTypes,Ut=ct?ct.emptyScript:"",Rt=Q.reactiveElementPolyfillSupport,j=(e,t)=>e,Z={toAttribute(e,t){switch(t){case Boolean:e=e?Ut:null;break;case Object:case Array:e=e==null?e:JSON.stringify(e)}return e},fromAttribute(e,t){let s=e;switch(t){case Boolean:s=e!==null;break;case Number:s=e===null?null:Number(e);break;case Object:case Array:try{s=JSON.parse(e)}catch{s=null}}return s}},at=(e,t)=>!St(e,t),pt={attribute:!0,type:String,converter:Z,reflect:!1,useDefault:!1,hasChanged:at};Symbol.metadata??=Symbol("metadata"),Q.litPropertyMetadata??=new WeakMap;let R=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,s=pt){if(s.state&&(s.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((s=Object.create(s)).wrapped=!0),this.elementProperties.set(t,s),!s.noAccessor){const a=Symbol(),i=this.getPropertyDescriptor(t,a,s);i!==void 0&&Ct(this.prototype,t,i)}}static getPropertyDescriptor(t,s,a){const{get:i,set:r}=Et(this.prototype,t)??{get(){return this[s]},set(n){this[s]=n}};return{get:i,set(n){const p=i?.call(this);r?.call(this,n),this.requestUpdate(t,p,a)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??pt}static _$Ei(){if(this.hasOwnProperty(j("elementProperties")))return;const t=Tt(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(j("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(j("properties"))){const s=this.properties,a=[...Pt(s),...Ot(s)];for(const i of a)this.createProperty(i,s[i])}const t=this[Symbol.metadata];if(t!==null){const s=litPropertyMetadata.get(t);if(s!==void 0)for(const[a,i]of s)this.elementProperties.set(a,i)}this._$Eh=new Map;for(const[s,a]of this.elementProperties){const i=this._$Eu(s,a);i!==void 0&&this._$Eh.set(i,s)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){const s=[];if(Array.isArray(t)){const a=new Set(t.flat(1/0).reverse());for(const i of a)s.unshift(dt(i))}else t!==void 0&&s.push(dt(t));return s}static _$Eu(t,s){const a=s.attribute;return a===!1?void 0:typeof a=="string"?a:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){const t=new Map,s=this.constructor.elementProperties;for(const a of s.keys())this.hasOwnProperty(a)&&(t.set(a,this[a]),delete this[a]);t.size>0&&(this._$Ep=t)}createRenderRoot(){const t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return At(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,s,a){this._$AK(t,a)}_$ET(t,s){const a=this.constructor.elementProperties.get(t),i=this.constructor._$Eu(t,a);if(i!==void 0&&a.reflect===!0){const r=(a.converter?.toAttribute!==void 0?a.converter:Z).toAttribute(s,a.type);this._$Em=t,r==null?this.removeAttribute(i):this.setAttribute(i,r),this._$Em=null}}_$AK(t,s){const a=this.constructor,i=a._$Eh.get(t);if(i!==void 0&&this._$Em!==i){const r=a.getPropertyOptions(i),n=typeof r.converter=="function"?{fromAttribute:r.converter}:r.converter?.fromAttribute!==void 0?r.converter:Z;this._$Em=i;const p=n.fromAttribute(s,r.type);this[i]=p??this._$Ej?.get(i)??p,this._$Em=null}}requestUpdate(t,s,a,i=!1,r){if(t!==void 0){const n=this.constructor;if(i===!1&&(r=this[t]),a??=n.getPropertyOptions(t),!((a.hasChanged??at)(r,s)||a.useDefault&&a.reflect&&r===this._$Ej?.get(t)&&!this.hasAttribute(n._$Eu(t,a))))return;this.C(t,s,a)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,s,{useDefault:a,reflect:i,wrapped:r},n){a&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,n??s??this[t]),r!==!0||n!==void 0)||(this._$AL.has(t)||(this.hasUpdated||a||(s=void 0),this._$AL.set(t,s)),i===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(s){Promise.reject(s)}const t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(const[i,r]of this._$Ep)this[i]=r;this._$Ep=void 0}const a=this.constructor.elementProperties;if(a.size>0)for(const[i,r]of a){const{wrapped:n}=r,p=this[i];n!==!0||this._$AL.has(i)||p===void 0||this.C(i,void 0,r,p)}}let t=!1;const s=this._$AL;try{t=this.shouldUpdate(s),t?(this.willUpdate(s),this._$EO?.forEach(a=>a.hostUpdate?.()),this.update(s)):this._$EM()}catch(a){throw t=!1,this._$EM(),a}t&&this._$AE(s)}willUpdate(t){}_$AE(t){this._$EO?.forEach(s=>s.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(s=>this._$ET(s,this[s])),this._$EM()}updated(t){}firstUpdated(t){}};R.elementStyles=[],R.shadowRootOptions={mode:"open"},R[j("elementProperties")]=new Map,R[j("finalized")]=new Map,Rt?.({ReactiveElement:R}),(Q.reactiveElementVersions??=[]).push("2.1.2");const rt=globalThis,ht=e=>e,Y=rt.trustedTypes,ut=Y?Y.createPolicy("lit-html",{createHTML:e=>e}):void 0,yt="$lit$",S=`lit$${Math.random().toFixed(9).slice(2)}$`,_t="?"+S,Ht=`<${_t}>`,U=document,z=()=>U.createComment(""),q=e=>e===null||typeof e!="object"&&typeof e!="function",nt=Array.isArray,Dt=e=>nt(e)||typeof e?.[Symbol.iterator]=="function",tt=`[ 	
-\f\r]`,I=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,mt=/-->/g,bt=/>/g,O=RegExp(`>|${tt}(?:([^\\s"'>=/]+)(${tt}*=${tt}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`,"g"),vt=/'/g,gt=/"/g,wt=/^(?:script|style|textarea|title)$/i,Nt=e=>(t,...s)=>({_$litType$:e,strings:t,values:s}),o=Nt(1),H=Symbol.for("lit-noChange"),l=Symbol.for("lit-nothing"),$t=new WeakMap,T=U.createTreeWalker(U,129);function kt(e,t){if(!nt(e)||!e.hasOwnProperty("raw"))throw Error("invalid template strings array");return ut!==void 0?ut.createHTML(t):t}const Mt=(e,t)=>{const s=e.length-1,a=[];let i,r=t===2?"<svg>":t===3?"<math>":"",n=I;for(let p=0;p<s;p++){const d=e[p];let b,v,m=-1,w=0;for(;w<d.length&&(n.lastIndex=w,v=n.exec(d),v!==null);)w=n.lastIndex,n===I?v[1]==="!--"?n=mt:v[1]!==void 0?n=bt:v[2]!==void 0?(wt.test(v[2])&&(i=RegExp("</"+v[2],"g")),n=O):v[3]!==void 0&&(n=O):n===O?v[0]===">"?(n=i??I,m=-1):v[1]===void 0?m=-2:(m=n.lastIndex-v[2].length,b=v[1],n=v[3]===void 0?O:v[3]==='"'?gt:vt):n===gt||n===vt?n=O:n===mt||n===bt?n=I:(n=O,i=void 0);const A=n===O&&e[p+1].startsWith("/>")?" ":"";r+=n===I?d+Ht:m>=0?(a.push(b),d.slice(0,m)+yt+d.slice(m)+S+A):d+S+(m===-2?p:A)}return[kt(e,r+(e[s]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),a]};class V{constructor({strings:t,_$litType$:s},a){let i;this.parts=[];let r=0,n=0;const p=t.length-1,d=this.parts,[b,v]=Mt(t,s);if(this.el=V.createElement(b,a),T.currentNode=this.el.content,s===2||s===3){const m=this.el.content.firstChild;m.replaceWith(...m.childNodes)}for(;(i=T.nextNode())!==null&&d.length<p;){if(i.nodeType===1){if(i.hasAttributes())for(const m of i.getAttributeNames())if(m.endsWith(yt)){const w=v[n++],A=i.getAttribute(m).split(S),K=/([.?@])?(.*)/.exec(w);d.push({type:1,index:r,name:K[2],strings:A,ctor:K[1]==="."?It:K[1]==="?"?jt:K[1]==="@"?zt:X}),i.removeAttribute(m)}else m.startsWith(S)&&(d.push({type:6,index:r}),i.removeAttribute(m));if(wt.test(i.tagName)){const m=i.textContent.split(S),w=m.length-1;if(w>0){i.textContent=Y?Y.emptyScript:"";for(let A=0;A<w;A++)i.append(m[A],z()),T.nextNode(),d.push({type:2,index:++r});i.append(m[w],z())}}}else if(i.nodeType===8)if(i.data===_t)d.push({type:2,index:r});else{let m=-1;for(;(m=i.data.indexOf(S,m+1))!==-1;)d.push({type:7,index:r}),m+=S.length-1}r++}}static createElement(t,s){const a=U.createElement("template");return a.innerHTML=t,a}}function D(e,t,s=e,a){if(t===H)return t;let i=a!==void 0?s._$Co?.[a]:s._$Cl;const r=q(t)?void 0:t._$litDirective$;return i?.constructor!==r&&(i?._$AO?.(!1),r===void 0?i=void 0:(i=new r(e),i._$AT(e,s,a)),a!==void 0?(s._$Co??=[])[a]=i:s._$Cl=i),i!==void 0&&(t=D(e,i._$AS(e,t.values),i,a)),t}class Lt{constructor(t,s){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=s}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){const{el:{content:s},parts:a}=this._$AD,i=(t?.creationScope??U).importNode(s,!0);T.currentNode=i;let r=T.nextNode(),n=0,p=0,d=a[0];for(;d!==void 0;){if(n===d.index){let b;d.type===2?b=new B(r,r.nextSibling,this,t):d.type===1?b=new d.ctor(r,d.name,d.strings,this,t):d.type===6&&(b=new qt(r,this,t)),this._$AV.push(b),d=a[++p]}n!==d?.index&&(r=T.nextNode(),n++)}return T.currentNode=U,i}p(t){let s=0;for(const a of this._$AV)a!==void 0&&(a.strings!==void 0?(a._$AI(t,a,s),s+=a.strings.length-2):a._$AI(t[s])),s++}}class B{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,s,a,i){this.type=2,this._$AH=l,this._$AN=void 0,this._$AA=t,this._$AB=s,this._$AM=a,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode;const s=this._$AM;return s!==void 0&&t?.nodeType===11&&(t=s.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,s=this){t=D(this,t,s),q(t)?t===l||t==null||t===""?(this._$AH!==l&&this._$AR(),this._$AH=l):t!==this._$AH&&t!==H&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):Dt(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==l&&q(this._$AH)?this._$AA.nextSibling.data=t:this.T(U.createTextNode(t)),this._$AH=t}$(t){const{values:s,_$litType$:a}=t,i=typeof a=="number"?this._$AC(t):(a.el===void 0&&(a.el=V.createElement(kt(a.h,a.h[0]),this.options)),a);if(this._$AH?._$AD===i)this._$AH.p(s);else{const r=new Lt(i,this),n=r.u(this.options);r.p(s),this.T(n),this._$AH=r}}_$AC(t){let s=$t.get(t.strings);return s===void 0&&$t.set(t.strings,s=new V(t)),s}k(t){nt(this._$AH)||(this._$AH=[],this._$AR());const s=this._$AH;let a,i=0;for(const r of t)i===s.length?s.push(a=new B(this.O(z()),this.O(z()),this,this.options)):a=s[i],a._$AI(r),i++;i<s.length&&(this._$AR(a&&a._$AB.nextSibling,i),s.length=i)}_$AR(t=this._$AA.nextSibling,s){for(this._$AP?.(!1,!0,s);t!==this._$AB;){const a=ht(t).nextSibling;ht(t).remove(),t=a}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}}class X{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,s,a,i,r){this.type=1,this._$AH=l,this._$AN=void 0,this.element=t,this.name=s,this._$AM=i,this.options=r,a.length>2||a[0]!==""||a[1]!==""?(this._$AH=Array(a.length-1).fill(new String),this.strings=a):this._$AH=l}_$AI(t,s=this,a,i){const r=this.strings;let n=!1;if(r===void 0)t=D(this,t,s,0),n=!q(t)||t!==this._$AH&&t!==H,n&&(this._$AH=t);else{const p=t;let d,b;for(t=r[0],d=0;d<r.length-1;d++)b=D(this,p[a+d],s,d),b===H&&(b=this._$AH[d]),n||=!q(b)||b!==this._$AH[d],b===l?t=l:t!==l&&(t+=(b??"")+r[d+1]),this._$AH[d]=b}n&&!i&&this.j(t)}j(t){t===l?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}}class It extends X{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===l?void 0:t}}class jt extends X{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==l)}}class zt extends X{constructor(t,s,a,i,r){super(t,s,a,i,r),this.type=5}_$AI(t,s=this){if((t=D(this,t,s,0)??l)===H)return;const a=this._$AH,i=t===l&&a!==l||t.capture!==a.capture||t.once!==a.once||t.passive!==a.passive,r=t!==l&&(a===l||i);i&&this.element.removeEventListener(this.name,this,a),r&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}}class qt{constructor(t,s,a){this.element=t,this.type=6,this._$AN=void 0,this._$AM=s,this.options=a}get _$AU(){return this._$AM._$AU}_$AI(t){D(this,t)}}const Vt=rt.litHtmlPolyfillSupport;Vt?.(V,B),(rt.litHtmlVersions??=[]).push("3.3.3");const Bt=(e,t,s)=>{const a=s?.renderBefore??t;let i=a._$litPart$;if(i===void 0){const r=s?.renderBefore??null;a._$litPart$=i=new B(t.insertBefore(z(),r),r,void 0,s??{})}return i._$AI(e),i};const ot=globalThis;class k extends R{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){const t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){const s=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=Bt(s,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return H}}k._$litElement$=!0,k.finalized=!0,ot.litElementHydrateSupport?.({LitElement:k});const Ft=ot.litElementPolyfillSupport;Ft?.({LitElement:k});(ot.litElementVersions??=[]).push("4.2.2");const F=e=>(t,s)=>{s!==void 0?s.addInitializer(()=>{customElements.define(e,t)}):customElements.define(e,t)};const Wt={attribute:!0,type:String,converter:Z,reflect:!1,hasChanged:at},Gt=(e=Wt,t,s)=>{const{kind:a,metadata:i}=s;let r=globalThis.litPropertyMetadata.get(i);if(r===void 0&&globalThis.litPropertyMetadata.set(i,r=new Map),a==="setter"&&((e=Object.create(e)).wrapped=!0),r.set(s.name,e),a==="accessor"){const{name:n}=s;return{set(p){const d=t.get.call(this);t.set.call(this,p),this.requestUpdate(n,d,e,!0,p)},init(p){return p!==void 0&&this.C(n,void 0,e,p),p}}}if(a==="setter"){const{name:n}=s;return function(p){const d=this[n];t.call(this,p),this.requestUpdate(n,d,e,!0,p)}}throw Error("Unsupported decorator location: "+a)};function N(e){return(t,s)=>typeof s=="object"?Gt(e,t,s):((a,i,r)=>{const n=i.hasOwnProperty(r);return i.constructor.createProperty(r,a),n?Object.getOwnPropertyDescriptor(i,r):void 0})(e,t,s)}function c(e){return N({...e,state:!0,attribute:!1})}class x extends Error{constructor(t,s,a,i){super(a),this.status=t,this.code=s,this.detail=i,this.name="ApiError"}}async function h(e,t="GET",s){const a=await fetch(e,{method:t,headers:{"Content-Type":"application/json"},body:s===void 0?void 0:JSON.stringify(s)}),i=await a.text();let r={};if(i)try{r=JSON.parse(i)}catch{r={error:i.slice(0,200)}}if(!a.ok)throw new x(a.status,String(r.code??"Error"),String(r.error??a.statusText),r.detail?String(r.detail):void 0);return r}const u={info:()=>h("api/info"),theme:e=>h(`api/theme?dark=${e?1:0}`),vault:{status:()=>h("api/vault"),setPassphrase:e=>h("api/vault/passphrase","POST",{passphrase:e}),change:(e,t)=>h("api/vault/passphrase","PUT",{current:e,new:t}),remove:e=>h("api/vault/passphrase","DELETE",{passphrase:e}),unlock:e=>h("api/vault/unlock","POST",{passphrase:e}),lock:()=>h("api/vault/lock","POST")},credentials:{list:()=>h("api/credentials"),create:e=>h("api/credentials","POST",e),remove:e=>h(`api/credentials/${e}`,"DELETE"),rotate:e=>h(`api/credentials/${e}/rotate`,"POST"),setTier:(e,t)=>h(`api/credentials/${e}/tier`,"PUT",{tier:t}),test:(e,t)=>h(`api/credentials/${e}/test`,"POST",{url:t})},repos:{list:()=>h("api/repos"),add:e=>h("api/repos","POST",e),patch:(e,t)=>h(`api/repos/${e}`,"PATCH",t),remove:(e,t=!1)=>h(`api/repos/${e}?force=${t?1:0}`,"DELETE"),refs:e=>h(`api/repos/${e}/refs`),releases:e=>h(`api/repos/${e}/releases`),refresh:e=>h(`api/repos/${e}/refresh`,"POST"),install:(e,t)=>h(`api/repos/${e}/install`,"POST",{ref:t}),uninstall:(e,t=!1)=>h(`api/repos/${e}/uninstall`,"POST",{force:t})},hosts:{scan:(e,t=22)=>h("api/hosts/scan","POST",{host:e,port:t}),trust:e=>h("api/hosts/trust","POST",{lines:e})},updates:{check:()=>h("api/updates/check","POST")},core:{restart:()=>h("api/core/restart","POST")},helper:{status:()=>h("api/helper"),install:()=>h("api/helper/install","POST")}},W=it`
+(function(){const e=document.createElement("link").relList;if(e&&e.supports&&e.supports("modulepreload"))return;for(const i of document.querySelectorAll('link[rel="modulepreload"]'))a(i);new MutationObserver(i=>{for(const n of i)if(n.type==="childList")for(const r of n.addedNodes)r.tagName==="LINK"&&r.rel==="modulepreload"&&a(r)}).observe(document,{childList:!0,subtree:!0});function s(i){const n={};return i.integrity&&(n.integrity=i.integrity),i.referrerPolicy&&(n.referrerPolicy=i.referrerPolicy),i.crossOrigin==="use-credentials"?n.credentials="include":i.crossOrigin==="anonymous"?n.credentials="omit":n.credentials="same-origin",n}function a(i){if(i.ep)return;i.ep=!0;const n=s(i);fetch(i.href,n)}})();const Z=globalThis,st=Z.ShadowRoot&&(Z.ShadyCSS===void 0||Z.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,it=Symbol(),dt=new WeakMap;let wt=class{constructor(e,s,a){if(this._$cssResult$=!0,a!==it)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=e,this.t=s}get styleSheet(){let e=this.o;const s=this.t;if(st&&e===void 0){const a=s!==void 0&&s.length===1;a&&(e=dt.get(s)),e===void 0&&((this.o=e=new CSSStyleSheet).replaceSync(this.cssText),a&&dt.set(s,e))}return e}toString(){return this.cssText}};const Et=t=>new wt(typeof t=="string"?t:t+"",void 0,it),at=(t,...e)=>{const s=t.length===1?t[0]:e.reduce((a,i,n)=>a+(r=>{if(r._$cssResult$===!0)return r.cssText;if(typeof r=="number")return r;throw Error("Value passed to 'css' function must be a 'css' function result: "+r+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+t[n+1],t[0]);return new wt(s,t,it)},Ct=(t,e)=>{if(st)t.adoptedStyleSheets=e.map(s=>s instanceof CSSStyleSheet?s:s.styleSheet);else for(const s of e){const a=document.createElement("style"),i=Z.litNonce;i!==void 0&&a.setAttribute("nonce",i),a.textContent=s.cssText,t.appendChild(a)}},ct=st?t=>t:t=>t instanceof CSSStyleSheet?(e=>{let s="";for(const a of e.cssRules)s+=a.cssText;return Et(s)})(t):t;const{is:Pt,defineProperty:Ot,getOwnPropertyDescriptor:Tt,getOwnPropertyNames:Rt,getOwnPropertySymbols:Ut,getPrototypeOf:Dt}=Object,X=globalThis,pt=X.trustedTypes,Ht=pt?pt.emptyScript:"",Nt=X.reactiveElementPolyfillSupport,j=(t,e)=>t,Y={toAttribute(t,e){switch(e){case Boolean:t=t?Ht:null;break;case Object:case Array:t=t==null?t:JSON.stringify(t)}return t},fromAttribute(t,e){let s=t;switch(e){case Boolean:s=t!==null;break;case Number:s=t===null?null:Number(t);break;case Object:case Array:try{s=JSON.parse(t)}catch{s=null}}return s}},nt=(t,e)=>!Pt(t,e),ht={attribute:!0,type:String,converter:Y,reflect:!1,useDefault:!1,hasChanged:nt};Symbol.metadata??=Symbol("metadata"),X.litPropertyMetadata??=new WeakMap;let D=class extends HTMLElement{static addInitializer(e){this._$Ei(),(this.l??=[]).push(e)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(e,s=ht){if(s.state&&(s.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(e)&&((s=Object.create(s)).wrapped=!0),this.elementProperties.set(e,s),!s.noAccessor){const a=Symbol(),i=this.getPropertyDescriptor(e,a,s);i!==void 0&&Ot(this.prototype,e,i)}}static getPropertyDescriptor(e,s,a){const{get:i,set:n}=Tt(this.prototype,e)??{get(){return this[s]},set(r){this[s]=r}};return{get:i,set(r){const p=i?.call(this);n?.call(this,r),this.requestUpdate(e,p,a)},configurable:!0,enumerable:!0}}static getPropertyOptions(e){return this.elementProperties.get(e)??ht}static _$Ei(){if(this.hasOwnProperty(j("elementProperties")))return;const e=Dt(this);e.finalize(),e.l!==void 0&&(this.l=[...e.l]),this.elementProperties=new Map(e.elementProperties)}static finalize(){if(this.hasOwnProperty(j("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(j("properties"))){const s=this.properties,a=[...Rt(s),...Ut(s)];for(const i of a)this.createProperty(i,s[i])}const e=this[Symbol.metadata];if(e!==null){const s=litPropertyMetadata.get(e);if(s!==void 0)for(const[a,i]of s)this.elementProperties.set(a,i)}this._$Eh=new Map;for(const[s,a]of this.elementProperties){const i=this._$Eu(s,a);i!==void 0&&this._$Eh.set(i,s)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(e){const s=[];if(Array.isArray(e)){const a=new Set(e.flat(1/0).reverse());for(const i of a)s.unshift(ct(i))}else e!==void 0&&s.push(ct(e));return s}static _$Eu(e,s){const a=s.attribute;return a===!1?void 0:typeof a=="string"?a:typeof e=="string"?e.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(e=>this.enableUpdating=e),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(e=>e(this))}addController(e){(this._$EO??=new Set).add(e),this.renderRoot!==void 0&&this.isConnected&&e.hostConnected?.()}removeController(e){this._$EO?.delete(e)}_$E_(){const e=new Map,s=this.constructor.elementProperties;for(const a of s.keys())this.hasOwnProperty(a)&&(e.set(a,this[a]),delete this[a]);e.size>0&&(this._$Ep=e)}createRenderRoot(){const e=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return Ct(e,this.constructor.elementStyles),e}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(e=>e.hostConnected?.())}enableUpdating(e){}disconnectedCallback(){this._$EO?.forEach(e=>e.hostDisconnected?.())}attributeChangedCallback(e,s,a){this._$AK(e,a)}_$ET(e,s){const a=this.constructor.elementProperties.get(e),i=this.constructor._$Eu(e,a);if(i!==void 0&&a.reflect===!0){const n=(a.converter?.toAttribute!==void 0?a.converter:Y).toAttribute(s,a.type);this._$Em=e,n==null?this.removeAttribute(i):this.setAttribute(i,n),this._$Em=null}}_$AK(e,s){const a=this.constructor,i=a._$Eh.get(e);if(i!==void 0&&this._$Em!==i){const n=a.getPropertyOptions(i),r=typeof n.converter=="function"?{fromAttribute:n.converter}:n.converter?.fromAttribute!==void 0?n.converter:Y;this._$Em=i;const p=r.fromAttribute(s,n.type);this[i]=p??this._$Ej?.get(i)??p,this._$Em=null}}requestUpdate(e,s,a,i=!1,n){if(e!==void 0){const r=this.constructor;if(i===!1&&(n=this[e]),a??=r.getPropertyOptions(e),!((a.hasChanged??nt)(n,s)||a.useDefault&&a.reflect&&n===this._$Ej?.get(e)&&!this.hasAttribute(r._$Eu(e,a))))return;this.C(e,s,a)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(e,s,{useDefault:a,reflect:i,wrapped:n},r){a&&!(this._$Ej??=new Map).has(e)&&(this._$Ej.set(e,r??s??this[e]),n!==!0||r!==void 0)||(this._$AL.has(e)||(this.hasUpdated||a||(s=void 0),this._$AL.set(e,s)),i===!0&&this._$Em!==e&&(this._$Eq??=new Set).add(e))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(s){Promise.reject(s)}const e=this.scheduleUpdate();return e!=null&&await e,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(const[i,n]of this._$Ep)this[i]=n;this._$Ep=void 0}const a=this.constructor.elementProperties;if(a.size>0)for(const[i,n]of a){const{wrapped:r}=n,p=this[i];r!==!0||this._$AL.has(i)||p===void 0||this.C(i,void 0,n,p)}}let e=!1;const s=this._$AL;try{e=this.shouldUpdate(s),e?(this.willUpdate(s),this._$EO?.forEach(a=>a.hostUpdate?.()),this.update(s)):this._$EM()}catch(a){throw e=!1,this._$EM(),a}e&&this._$AE(s)}willUpdate(e){}_$AE(e){this._$EO?.forEach(s=>s.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(e)),this.updated(e)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(e){return!0}update(e){this._$Eq&&=this._$Eq.forEach(s=>this._$ET(s,this[s])),this._$EM()}updated(e){}firstUpdated(e){}};D.elementStyles=[],D.shadowRootOptions={mode:"open"},D[j("elementProperties")]=new Map,D[j("finalized")]=new Map,Nt?.({ReactiveElement:D}),(X.reactiveElementVersions??=[]).push("2.1.2");const rt=globalThis,ut=t=>t,Q=rt.trustedTypes,mt=Q?Q.createPolicy("lit-html",{createHTML:t=>t}):void 0,xt="$lit$",S=`lit$${Math.random().toFixed(9).slice(2)}$`,kt="?"+S,Mt=`<${kt}>`,U=document,q=()=>U.createComment(""),F=t=>t===null||typeof t!="object"&&typeof t!="function",ot=Array.isArray,Lt=t=>ot(t)||typeof t?.[Symbol.iterator]=="function",et=`[ 	
+\f\r]`,z=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,bt=/-->/g,gt=/>/g,O=RegExp(`>|${et}(?:([^\\s"'>=/]+)(${et}*=${et}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),vt=/'/g,ft=/"/g,At=/^(?:script|style|textarea|title)$/i,It=t=>(e,...s)=>({_$litType$:t,strings:e,values:s}),o=It(1),H=Symbol.for("lit-noChange"),l=Symbol.for("lit-nothing"),$t=new WeakMap,R=U.createTreeWalker(U,129);function St(t,e){if(!ot(t)||!t.hasOwnProperty("raw"))throw Error("invalid template strings array");return mt!==void 0?mt.createHTML(e):e}const zt=(t,e)=>{const s=t.length-1,a=[];let i,n=e===2?"<svg>":e===3?"<math>":"",r=z;for(let p=0;p<s;p++){const d=t[p];let b,g,m=-1,w=0;for(;w<d.length&&(r.lastIndex=w,g=r.exec(d),g!==null);)w=r.lastIndex,r===z?g[1]==="!--"?r=bt:g[1]!==void 0?r=gt:g[2]!==void 0?(At.test(g[2])&&(i=RegExp("</"+g[2],"g")),r=O):g[3]!==void 0&&(r=O):r===O?g[0]===">"?(r=i??z,m=-1):g[1]===void 0?m=-2:(m=r.lastIndex-g[2].length,b=g[1],r=g[3]===void 0?O:g[3]==='"'?ft:vt):r===ft||r===vt?r=O:r===bt||r===gt?r=z:(r=O,i=void 0);const A=r===O&&t[p+1].startsWith("/>")?" ":"";n+=r===z?d+Mt:m>=0?(a.push(b),d.slice(0,m)+xt+d.slice(m)+S+A):d+S+(m===-2?p:A)}return[St(t,n+(t[s]||"<?>")+(e===2?"</svg>":e===3?"</math>":"")),a]};class V{constructor({strings:e,_$litType$:s},a){let i;this.parts=[];let n=0,r=0;const p=e.length-1,d=this.parts,[b,g]=zt(e,s);if(this.el=V.createElement(b,a),R.currentNode=this.el.content,s===2||s===3){const m=this.el.content.firstChild;m.replaceWith(...m.childNodes)}for(;(i=R.nextNode())!==null&&d.length<p;){if(i.nodeType===1){if(i.hasAttributes())for(const m of i.getAttributeNames())if(m.endsWith(xt)){const w=g[r++],A=i.getAttribute(m).split(S),J=/([.?@])?(.*)/.exec(w);d.push({type:1,index:n,name:J[2],strings:A,ctor:J[1]==="."?qt:J[1]==="?"?Ft:J[1]==="@"?Vt:tt}),i.removeAttribute(m)}else m.startsWith(S)&&(d.push({type:6,index:n}),i.removeAttribute(m));if(At.test(i.tagName)){const m=i.textContent.split(S),w=m.length-1;if(w>0){i.textContent=Q?Q.emptyScript:"";for(let A=0;A<w;A++)i.append(m[A],q()),R.nextNode(),d.push({type:2,index:++n});i.append(m[w],q())}}}else if(i.nodeType===8)if(i.data===kt)d.push({type:2,index:n});else{let m=-1;for(;(m=i.data.indexOf(S,m+1))!==-1;)d.push({type:7,index:n}),m+=S.length-1}n++}}static createElement(e,s){const a=U.createElement("template");return a.innerHTML=e,a}}function N(t,e,s=t,a){if(e===H)return e;let i=a!==void 0?s._$Co?.[a]:s._$Cl;const n=F(e)?void 0:e._$litDirective$;return i?.constructor!==n&&(i?._$AO?.(!1),n===void 0?i=void 0:(i=new n(t),i._$AT(t,s,a)),a!==void 0?(s._$Co??=[])[a]=i:s._$Cl=i),i!==void 0&&(e=N(t,i._$AS(t,e.values),i,a)),e}class jt{constructor(e,s){this._$AV=[],this._$AN=void 0,this._$AD=e,this._$AM=s}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(e){const{el:{content:s},parts:a}=this._$AD,i=(e?.creationScope??U).importNode(s,!0);R.currentNode=i;let n=R.nextNode(),r=0,p=0,d=a[0];for(;d!==void 0;){if(r===d.index){let b;d.type===2?b=new B(n,n.nextSibling,this,e):d.type===1?b=new d.ctor(n,d.name,d.strings,this,e):d.type===6&&(b=new Bt(n,this,e)),this._$AV.push(b),d=a[++p]}r!==d?.index&&(n=R.nextNode(),r++)}return R.currentNode=U,i}p(e){let s=0;for(const a of this._$AV)a!==void 0&&(a.strings!==void 0?(a._$AI(e,a,s),s+=a.strings.length-2):a._$AI(e[s])),s++}}class B{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(e,s,a,i){this.type=2,this._$AH=l,this._$AN=void 0,this._$AA=e,this._$AB=s,this._$AM=a,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let e=this._$AA.parentNode;const s=this._$AM;return s!==void 0&&e?.nodeType===11&&(e=s.parentNode),e}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(e,s=this){e=N(this,e,s),F(e)?e===l||e==null||e===""?(this._$AH!==l&&this._$AR(),this._$AH=l):e!==this._$AH&&e!==H&&this._(e):e._$litType$!==void 0?this.$(e):e.nodeType!==void 0?this.T(e):Lt(e)?this.k(e):this._(e)}O(e){return this._$AA.parentNode.insertBefore(e,this._$AB)}T(e){this._$AH!==e&&(this._$AR(),this._$AH=this.O(e))}_(e){this._$AH!==l&&F(this._$AH)?this._$AA.nextSibling.data=e:this.T(U.createTextNode(e)),this._$AH=e}$(e){const{values:s,_$litType$:a}=e,i=typeof a=="number"?this._$AC(e):(a.el===void 0&&(a.el=V.createElement(St(a.h,a.h[0]),this.options)),a);if(this._$AH?._$AD===i)this._$AH.p(s);else{const n=new jt(i,this),r=n.u(this.options);n.p(s),this.T(r),this._$AH=n}}_$AC(e){let s=$t.get(e.strings);return s===void 0&&$t.set(e.strings,s=new V(e)),s}k(e){ot(this._$AH)||(this._$AH=[],this._$AR());const s=this._$AH;let a,i=0;for(const n of e)i===s.length?s.push(a=new B(this.O(q()),this.O(q()),this,this.options)):a=s[i],a._$AI(n),i++;i<s.length&&(this._$AR(a&&a._$AB.nextSibling,i),s.length=i)}_$AR(e=this._$AA.nextSibling,s){for(this._$AP?.(!1,!0,s);e!==this._$AB;){const a=ut(e).nextSibling;ut(e).remove(),e=a}}setConnected(e){this._$AM===void 0&&(this._$Cv=e,this._$AP?.(e))}}class tt{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(e,s,a,i,n){this.type=1,this._$AH=l,this._$AN=void 0,this.element=e,this.name=s,this._$AM=i,this.options=n,a.length>2||a[0]!==""||a[1]!==""?(this._$AH=Array(a.length-1).fill(new String),this.strings=a):this._$AH=l}_$AI(e,s=this,a,i){const n=this.strings;let r=!1;if(n===void 0)e=N(this,e,s,0),r=!F(e)||e!==this._$AH&&e!==H,r&&(this._$AH=e);else{const p=e;let d,b;for(e=n[0],d=0;d<n.length-1;d++)b=N(this,p[a+d],s,d),b===H&&(b=this._$AH[d]),r||=!F(b)||b!==this._$AH[d],b===l?e=l:e!==l&&(e+=(b??"")+n[d+1]),this._$AH[d]=b}r&&!i&&this.j(e)}j(e){e===l?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,e??"")}}class qt extends tt{constructor(){super(...arguments),this.type=3}j(e){this.element[this.name]=e===l?void 0:e}}class Ft extends tt{constructor(){super(...arguments),this.type=4}j(e){this.element.toggleAttribute(this.name,!!e&&e!==l)}}class Vt extends tt{constructor(e,s,a,i,n){super(e,s,a,i,n),this.type=5}_$AI(e,s=this){if((e=N(this,e,s,0)??l)===H)return;const a=this._$AH,i=e===l&&a!==l||e.capture!==a.capture||e.once!==a.once||e.passive!==a.passive,n=e!==l&&(a===l||i);i&&this.element.removeEventListener(this.name,this,a),n&&this.element.addEventListener(this.name,this,e),this._$AH=e}handleEvent(e){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,e):this._$AH.handleEvent(e)}}class Bt{constructor(e,s,a){this.element=e,this.type=6,this._$AN=void 0,this._$AM=s,this.options=a}get _$AU(){return this._$AM._$AU}_$AI(e){N(this,e)}}const Wt=rt.litHtmlPolyfillSupport;Wt?.(V,B),(rt.litHtmlVersions??=[]).push("3.3.3");const Gt=(t,e,s)=>{const a=s?.renderBefore??e;let i=a._$litPart$;if(i===void 0){const n=s?.renderBefore??null;a._$litPart$=i=new B(e.insertBefore(q(),n),n,void 0,s??{})}return i._$AI(t),i};const lt=globalThis;class x extends D{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){const e=super.createRenderRoot();return this.renderOptions.renderBefore??=e.firstChild,e}update(e){const s=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(e),this._$Do=Gt(s,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return H}}x._$litElement$=!0,x.finalized=!0,lt.litElementHydrateSupport?.({LitElement:x});const Kt=lt.litElementPolyfillSupport;Kt?.({LitElement:x});(lt.litElementVersions??=[]).push("4.2.2");const W=t=>(e,s)=>{s!==void 0?s.addInitializer(()=>{customElements.define(t,e)}):customElements.define(t,e)};const Jt={attribute:!0,type:String,converter:Y,reflect:!1,hasChanged:nt},Zt=(t=Jt,e,s)=>{const{kind:a,metadata:i}=s;let n=globalThis.litPropertyMetadata.get(i);if(n===void 0&&globalThis.litPropertyMetadata.set(i,n=new Map),a==="setter"&&((t=Object.create(t)).wrapped=!0),n.set(s.name,t),a==="accessor"){const{name:r}=s;return{set(p){const d=e.get.call(this);e.set.call(this,p),this.requestUpdate(r,d,t,!0,p)},init(p){return p!==void 0&&this.C(r,void 0,t,p),p}}}if(a==="setter"){const{name:r}=s;return function(p){const d=this[r];e.call(this,p),this.requestUpdate(r,d,t,!0,p)}}throw Error("Unsupported decorator location: "+a)};function M(t){return(e,s)=>typeof s=="object"?Zt(t,e,s):((a,i,n)=>{const r=i.hasOwnProperty(n);return i.constructor.createProperty(n,a),r?Object.getOwnPropertyDescriptor(i,n):void 0})(t,e,s)}function u(t){return M({...t,state:!0,attribute:!1})}class k extends Error{constructor(e,s,a,i){super(a),this.status=e,this.code=s,this.detail=i,this.name="ApiError"}}async function h(t,e="GET",s){const a=await fetch(t,{method:e,headers:{"Content-Type":"application/json"},body:s===void 0?void 0:JSON.stringify(s)}),i=await a.text();let n={};if(i)try{n=JSON.parse(i)}catch{n={error:i.slice(0,200)}}if(!a.ok)throw new k(a.status,String(n.code??"Error"),String(n.error??a.statusText),n.detail?String(n.detail):void 0);return n}const c={info:()=>h("api/info"),theme:t=>h(`api/theme?dark=${t?1:0}`),vault:{status:()=>h("api/vault"),setPassphrase:t=>h("api/vault/passphrase","POST",{passphrase:t}),change:(t,e)=>h("api/vault/passphrase","PUT",{current:t,new:e}),remove:t=>h("api/vault/passphrase","DELETE",{passphrase:t}),unlock:t=>h("api/vault/unlock","POST",{passphrase:t}),lock:()=>h("api/vault/lock","POST")},credentials:{list:()=>h("api/credentials"),create:t=>h("api/credentials","POST",t),remove:t=>h(`api/credentials/${t}`,"DELETE"),rotate:t=>h(`api/credentials/${t}/rotate`,"POST"),setTier:(t,e)=>h(`api/credentials/${t}/tier`,"PUT",{tier:e}),test:(t,e)=>h(`api/credentials/${t}/test`,"POST",{url:e})},repos:{list:()=>h("api/repos"),add:t=>h("api/repos","POST",t),patch:(t,e)=>h(`api/repos/${t}`,"PATCH",e),remove:(t,e=!1)=>h(`api/repos/${t}?force=${e?1:0}`,"DELETE"),refs:t=>h(`api/repos/${t}/refs`),releases:t=>h(`api/repos/${t}/releases`),refresh:t=>h(`api/repos/${t}/refresh`,"POST"),install:(t,e)=>h(`api/repos/${t}/install`,"POST",{ref:e}),uninstall:(t,e=!1)=>h(`api/repos/${t}/uninstall`,"POST",{force:e}),addException:(t,e,s)=>h(`api/repos/${t}/age-exceptions`,"POST",{sha:e,note:s}),removeException:(t,e)=>h(`api/repos/${t}/age-exceptions/${e}`,"DELETE")},hosts:{scan:(t,e=22)=>h("api/hosts/scan","POST",{host:t,port:e}),trust:t=>h("api/hosts/trust","POST",{lines:t})},updates:{check:()=>h("api/updates/check","POST")},core:{restart:()=>h("api/core/restart","POST")},helper:{status:()=>h("api/helper"),install:()=>h("api/helper/install","POST")}},G=at`
   :host {
     --psm-bg: var(--primary-background-color, #fafafa);
     --psm-card: var(--card-background-color, #ffffff);
@@ -23,7 +23,7 @@
       --psm-line: var(--divider-color, rgba(225, 225, 225, 0.12));
     }
   }
-`,G=it`
+`,K=at`
   * {
     box-sizing: border-box;
   }
@@ -224,7 +224,38 @@
   dd {
     margin: 0;
   }
-`;var Kt=Object.defineProperty,Jt=Object.getOwnPropertyDescriptor,y=(e,t,s,a)=>{for(var i=a>1?void 0:a?Jt(t,s):t,r=e.length-1,n;r>=0;r--)(n=e[r])&&(i=(a?n(t,s,i):n(i))||i);return a&&i&&Kt(t,s,i),i};let g=class extends k{constructor(){super(...arguments),this.items=[],this.busy=!1,this.error="",this.notice="",this.adding=!1,this.kind="ssh",this.importing=!1,this.copied=""}connectedCallback(){super.connectedCallback(),this.load()}async load(){try{this.items=await u.credentials.list()}catch(e){this.error=e instanceof x?e.message:String(e)}}render(){return o`
+
+  h4 {
+    margin: 18px 0 6px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  button.small {
+    padding: 2px 9px;
+    font-size: 12px;
+  }
+  .scroll {
+    max-height: 280px;
+    overflow: auto;
+  }
+  table.list {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.list th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--psm-muted);
+    padding: 4px 10px 4px 0;
+    border-bottom: 1px solid var(--psm-line);
+  }
+  table.list td {
+    padding: 5px 10px 5px 0;
+    border-bottom: 1px solid var(--psm-line);
+    vertical-align: middle;
+  }
+`;var Yt=Object.defineProperty,Qt=Object.getOwnPropertyDescriptor,_=(t,e,s,a)=>{for(var i=a>1?void 0:a?Qt(e,s):e,n=t.length-1,r;n>=0;n--)(r=t[n])&&(i=(a?r(e,s,i):r(i))||i);return a&&i&&Yt(e,s,i),i};let f=class extends x{constructor(){super(...arguments),this.items=[],this.busy=!1,this.error="",this.notice="",this.adding=!1,this.kind="ssh",this.importing=!1,this.copied=""}connectedCallback(){super.connectedCallback(),this.load()}async load(){try{this.items=await c.credentials.list()}catch(t){this.error=t instanceof k?t.message:String(t)}}render(){return o`
       ${this.error?o`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?o`<div class="banner ok">${this.notice}</div>`:l}
 
@@ -243,7 +274,7 @@
       </div>
 
       ${this.adding?this.renderForm():l}
-      ${this.items.length===0&&!this.adding?o`<div class="card"><div class="empty">No credentials yet.</div></div>`:this.items.map(e=>this.renderCredential(e))}
+      ${this.items.length===0&&!this.adding?o`<div class="card"><div class="empty">No credentials yet.</div></div>`:this.items.map(t=>this.renderCredential(t))}
     `}renderForm(){return o`
       <div class="card">
         <h3>New credential</h3>
@@ -290,7 +321,7 @@
         <input
           type="checkbox"
           .checked=${this.importing}
-          @change=${e=>this.importing=e.target.checked}
+          @change=${t=>this.importing=t.target.checked}
         />
         Paste an existing private key instead of generating one
       </label>
@@ -311,50 +342,50 @@
           <input name="username" placeholder="x-access-token" />
         </label>
       </div>
-    `}renderCredential(e){const t=e.tier==="protected"&&!this.status.unlocked;return o`
+    `}renderCredential(t){const e=t.tier==="protected"&&!this.status.unlocked;return o`
       <div class="card">
         <div class="row">
-          <h3 class="grow">${e.label}</h3>
-          <span class="pill plain">${e.kind}</span>
-          <span class="pill ${e.tier==="protected"?"warn":"plain"}">${e.tier}</span>
-          ${t?o`<span class="pill bad">locked</span>`:l}
+          <h3 class="grow">${t.label}</h3>
+          <span class="pill plain">${t.kind}</span>
+          <span class="pill ${t.tier==="protected"?"warn":"plain"}">${t.tier}</span>
+          ${e?o`<span class="pill bad">locked</span>`:l}
         </div>
 
         <dl style="margin-top:10px">
-          ${e.fingerprint?o`<dt>Fingerprint</dt>
-                <dd class="mono">${e.fingerprint}</dd>`:l}
-          ${e.username?o`<dt>Username</dt><dd>${e.username}</dd>`:l}
+          ${t.fingerprint?o`<dt>Fingerprint</dt>
+                <dd class="mono">${t.fingerprint}</dd>`:l}
+          ${t.username?o`<dt>Username</dt><dd>${t.username}</dd>`:l}
           <dt>Used by</dt>
-          <dd>${e.repo_count} ${e.repo_count===1?"repository":"repositories"}</dd>
+          <dd>${t.repo_count} ${t.repo_count===1?"repository":"repositories"}</dd>
         </dl>
 
-        ${e.public_key?o`
+        ${t.public_key?o`
               <label style="margin-top:12px">
                 <span>Public key, paste this into the deploy keys of the repository</span>
-                <textarea readonly style="min-height:72px">${e.public_key}</textarea>
+                <textarea readonly style="min-height:72px">${t.public_key}</textarea>
               </label>
-              <button @click=${()=>this.copy(e)}>
-                ${this.copied===e.id?"Copied":"Copy public key"}
+              <button @click=${()=>this.copy(t)}>
+                ${this.copied===t.id?"Copied":"Copy public key"}
               </button>
             `:l}
 
         <div class="actions">
-          ${e.kind==="ssh"?o`<button ?disabled=${this.busy||t} @click=${()=>this.rotate(e)}>
+          ${t.kind==="ssh"?o`<button ?disabled=${this.busy||e} @click=${()=>this.rotate(t)}>
                 Rotate key
               </button>`:l}
           <button
             ?disabled=${this.busy||!this.status.passphrase_set||!this.status.unlocked}
-            @click=${()=>this.move(e)}
+            @click=${()=>this.move(t)}
             title=${this.status.passphrase_set?"":"Set a passphrase first"}
           >
-            Move to ${e.tier==="protected"?"unattended":"protected"}
+            Move to ${t.tier==="protected"?"unattended":"protected"}
           </button>
-          <button class="danger" ?disabled=${this.busy||e.repo_count>0} @click=${()=>this.deleteCredential(e)}>
+          <button class="danger" ?disabled=${this.busy||t.repo_count>0} @click=${()=>this.deleteCredential(t)}>
             Delete
           </button>
         </div>
       </div>
-    `}async copy(e){try{await navigator.clipboard.writeText(e.public_key??""),this.copied=e.id,setTimeout(()=>this.copied="",2e3)}catch{this.error="Clipboard access was refused, select the text manually"}}async act(e,t){this.busy=!0,this.error="",this.notice="";try{await e(),this.notice=t,await this.load(),this.dispatchEvent(new CustomEvent("credentials-changed",{bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof x?s.message:String(s)}finally{this.busy=!1}}onCreate(e){e.preventDefault();const t=new FormData(e.target),s={kind:this.kind,label:String(t.get("label")??""),tier:String(t.get("tier")??"unattended")};if(this.kind==="ssh"&&this.importing&&(s.private_key=String(t.get("private_key")??"")),this.kind==="token"){s.token=String(t.get("token")??"");const a=String(t.get("username")??"").trim();a&&(s.username=a)}this.act(async()=>{await u.credentials.create(s),this.adding=!1},"Credential created")}rotate(e){this.act(()=>u.credentials.rotate(e.id),"New key generated, update the deploy key")}move(e){const t=e.tier==="protected"?"unattended":"protected";this.act(()=>u.credentials.setTier(e.id,t),`Moved to the ${t} tier`)}deleteCredential(e){this.act(()=>u.credentials.remove(e.id),"Credential deleted")}};g.styles=[W,G];y([N({attribute:!1})],g.prototype,"status",2);y([c()],g.prototype,"items",2);y([c()],g.prototype,"busy",2);y([c()],g.prototype,"error",2);y([c()],g.prototype,"notice",2);y([c()],g.prototype,"adding",2);y([c()],g.prototype,"kind",2);y([c()],g.prototype,"importing",2);y([c()],g.prototype,"copied",2);g=y([F("psm-credentials-view")],g);var Zt=Object.defineProperty,Yt=Object.getOwnPropertyDescriptor,_=(e,t,s,a)=>{for(var i=a>1?void 0:a?Yt(t,s):t,r=e.length-1,n;r>=0;r--)(n=e[r])&&(i=(a?n(t,s,i):n(i))||i);return a&&i&&Zt(t,s,i),i};const Qt=[["","detect automatically"],["integration","integration"],["plugin","Lovelace card"],["theme","theme"],["python_script","python script"],["appdaemon","AppDaemon app"],["addon","Home Assistant add-on"]];function Xt(e){return e.ref_kind==="branch"?`rolling, branch ${e.pinned_ref??"default"}`:e.pinned_ref?`pinned to ${e.pinned_ref}`:"newest tag"}let $=class extends k{constructor(){super(...arguments),this.credentials=[],this.items=[],this.busy="",this.error="",this.notice="",this.adding=!1,this.expanded="",this.refs={}}connectedCallback(){super.connectedCallback(),this.load()}async load(){try{this.items=await u.repos.list()}catch(e){this.error=e instanceof x?e.message:String(e)}}render(){const e=this.items.filter(t=>t.update_available).length;return o`
+    `}async copy(t){try{await navigator.clipboard.writeText(t.public_key??""),this.copied=t.id,setTimeout(()=>this.copied="",2e3)}catch{this.error="Clipboard access was refused, select the text manually"}}async act(t,e){this.busy=!0,this.error="",this.notice="";try{await t(),this.notice=e,await this.load(),this.dispatchEvent(new CustomEvent("credentials-changed",{bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof k?s.message:String(s)}finally{this.busy=!1}}onCreate(t){t.preventDefault();const e=new FormData(t.target),s={kind:this.kind,label:String(e.get("label")??""),tier:String(e.get("tier")??"unattended")};if(this.kind==="ssh"&&this.importing&&(s.private_key=String(e.get("private_key")??"")),this.kind==="token"){s.token=String(e.get("token")??"");const a=String(e.get("username")??"").trim();a&&(s.username=a)}this.act(async()=>{await c.credentials.create(s),this.adding=!1},"Credential created")}rotate(t){this.act(()=>c.credentials.rotate(t.id),"New key generated, update the deploy key")}move(t){const e=t.tier==="protected"?"unattended":"protected";this.act(()=>c.credentials.setTier(t.id,e),`Moved to the ${e} tier`)}deleteCredential(t){this.act(()=>c.credentials.remove(t.id),"Credential deleted")}};f.styles=[G,K];_([M({attribute:!1})],f.prototype,"status",2);_([u()],f.prototype,"items",2);_([u()],f.prototype,"busy",2);_([u()],f.prototype,"error",2);_([u()],f.prototype,"notice",2);_([u()],f.prototype,"adding",2);_([u()],f.prototype,"kind",2);_([u()],f.prototype,"importing",2);_([u()],f.prototype,"copied",2);f=_([W("psm-credentials-view")],f);var Xt=Object.defineProperty,te=Object.getOwnPropertyDescriptor,$=(t,e,s,a)=>{for(var i=a>1?void 0:a?te(e,s):e,n=t.length-1,r;n>=0;n--)(r=t[n])&&(i=(a?r(e,s,i):r(i))||i);return a&&i&&Xt(e,s,i),i};const ee=[["","detect automatically"],["integration","integration"],["plugin","Lovelace card"],["theme","theme"],["python_script","python script"],["appdaemon","AppDaemon app"],["addon","Home Assistant add-on"]],yt=7;function se(t){return t.ref_kind==="branch"?`rolling, branch ${t.pinned_ref??"default"}`:t.pinned?`pinned to ${t.pinned_label??t.pinned_ref}`:"newest tag"}function T(t){if(!t)return"unknown";const e=new Date(t);return Number.isNaN(e.getTime())?t:e.toLocaleString(void 0,{dateStyle:"medium",timeStyle:"short"})}function ie(t){return t==null?"not seen":t<1/24?"under an hour":t<2?`${Math.floor(t*24)} hours`:`${t.toFixed(1)} days`}function _t(t,e){return!!t.min_age_days&&e.eligible===!1&&!e.exempt}function ae(t,e){return t.kind!==e.kind?t.kind==="branch"?-1:1:(e.since??e.first_seen??"").localeCompare(t.since??t.first_seen??"")}let v=class extends x{constructor(){super(...arguments),this.credentials=[],this.items=[],this.busy="",this.error="",this.notice="",this.adding=!1,this.expanded="",this.refs={},this.exceptionDraft={}}connectedCallback(){super.connectedCallback(),this.load()}async load(){try{this.items=await c.repos.list()}catch(t){this.error=t instanceof k?t.message:String(t)}}render(){const t=this.items.filter(e=>e.update_available).length;return o`
       ${this.error?o`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?o`<div class="banner ok">${this.notice}</div>`:l}
 
@@ -363,7 +394,7 @@
           <div class="grow">
             <h2>Repositories</h2>
             <p class="hint" style="margin:0">
-              ${this.items.length} tracked${e?`, ${e} with updates available`:""}
+              ${this.items.length} tracked${t?`, ${t} with updates available`:""}
             </p>
           </div>
           <button ?disabled=${this.busy!==""} @click=${this.checkAll}>Check for updates</button>
@@ -374,7 +405,7 @@
       </div>
 
       ${this.adding?this.renderAdd():l}
-      ${this.items.length===0&&!this.adding?o`<div class="card"><div class="empty">Nothing tracked yet.</div></div>`:this.items.map(t=>this.renderRepo(t))}
+      ${this.items.length===0&&!this.adding?o`<div class="card"><div class="empty">Nothing tracked yet.</div></div>`:this.items.map(e=>this.renderRepo(e))}
     `}renderAdd(){return o`
       <div class="card">
         <h3>Add repository</h3>
@@ -391,13 +422,13 @@
               <span>Credential</span>
               <select name="credential_id">
                 <option value="">none, public repository</option>
-                ${this.credentials.map(e=>o`<option value=${e.id}>${e.label} (${e.kind}, ${e.tier})</option>`)}
+                ${this.credentials.map(t=>o`<option value=${t.id}>${t.label} (${t.kind}, ${t.tier})</option>`)}
               </select>
             </label>
             <label>
               <span>Category</span>
               <select name="category">
-                ${Qt.map(([e,t])=>o`<option value=${e}>${t}</option>`)}
+                ${ee.map(([t,e])=>o`<option value=${t}>${e}</option>`)}
               </select>
             </label>
             <label>
@@ -423,57 +454,67 @@
           </div>
         </form>
       </div>
-    `}renderRepo(e){const t=this.expanded===e.id,s=this.busy===e.id;return o`
+    `}renderRepo(t){const e=this.expanded===t.id,s=this.busy===t.id;return o`
       <div class="card">
         <div class="row">
           <div class="grow">
-            <h3>${e.slug}</h3>
+            <h3>${t.slug}</h3>
               <div class="hint" style="margin:2px 0 0">
-              ${e.host} · ${e.category}
-              ${e.ref_kind==="branch"?o`· <span class="pill plain">rolling</span>`:l}
+              ${t.host} · ${t.category}
+              ${t.ref_kind==="branch"?o`· <span class="pill plain">rolling</span>`:l}
+              ${t.pinned?o`· <span class="pill plain">pinned</span>`:l}
+              ${t.min_age_days?o`· <span class="pill plain">${t.min_age_days}-day minimum age</span>`:l}
             </div>
           </div>
-          ${e.update_available?o`<span class="pill warn">update ${e.available_version}</span>`:l}
-          <span class="pill ${e.installed?"ok":"plain"}">
-            ${e.installed?e.installed_version??"installed":"not installed"}
+          ${t.update_available?o`<span class="pill warn">
+                ${t.pinned?`${t.available_version} available, pinned`:`update ${t.available_version}`}
+              </span>`:l}
+          <span class="pill ${t.installed?"ok":"plain"}">
+            ${t.installed?t.installed_version??"installed":"not installed"}
           </span>
         </div>
 
-        ${e.last_error?o`<div class="banner bad" style="margin-top:10px">${e.last_error}</div>`:l}
+        ${t.held_back?o`<p class="hint" style="margin:8px 0 0">
+              ${t.held_back.version} is held back by the minimum release age until
+              ${T(t.held_back.eligible_at)}.
+            </p>`:l}
+        ${t.last_error?o`<div class="banner bad" style="margin-top:10px">${t.last_error}</div>`:l}
 
         <div class="actions">
           <button
-            class=${e.update_available||!e.installed?"primary":""}
+            class=${t.update_available&&!t.pinned||!t.installed?"primary":""}
             ?disabled=${s}
-            @click=${()=>this.install(e)}
+            title=${t.pinned?`Installs the pin, ${t.pinned_label??t.pinned_ref}`:""}
+            @click=${()=>this.install(t)}
           >
-            ${s?"Working…":e.installed?"Update":"Install"}
+            ${s?"Working…":t.installed?t.pinned?"Reinstall pin":"Update":"Install"}
           </button>
-          <button ?disabled=${s} @click=${()=>this.refresh(e)}>Check</button>
-          <button ?disabled=${s} @click=${()=>this.toggle(e)}>
-            ${t?"Hide":"Details"}
+          <button ?disabled=${s} @click=${()=>this.refresh(t)}>Check</button>
+          <button ?disabled=${s} @click=${()=>this.toggle(t)}>
+            ${e?"Hide":"Details"}
           </button>
-          ${e.installed?o`<button ?disabled=${s} @click=${()=>this.uninstall(e)}>Uninstall</button>`:l}
-          <button class="danger" ?disabled=${s} @click=${()=>this.deleteRepo(e)}>Remove</button>
+          ${t.installed?o`<button ?disabled=${s} @click=${()=>this.uninstall(t)}>Uninstall</button>`:l}
+          <button class="danger" ?disabled=${s} @click=${()=>this.deleteRepo(t)}>Remove</button>
         </div>
 
-        ${t?this.renderDetails(e):l}
+        ${e?this.renderDetails(t):l}
       </div>
-    `}renderDetails(e){const t=this.refs[e.id]??[],s=t.filter(i=>i.kind==="branch"),a=e.ref_kind==="branch";return o`
+    `}renderDetails(t){const e=this.refs[t.id]??[],s=e.filter(i=>i.kind==="branch"),a=t.ref_kind==="branch";return o`
       <div style="margin-top:16px; border-top:1px solid var(--psm-line); padding-top:14px">
         <dl>
-          <dt>URL</dt><dd class="mono">${e.url}</dd>
-          <dt>Tracking</dt><dd>${Xt(e)}</dd>
-          <dt>Installed ref</dt><dd class="mono">${e.installed_ref?.slice(0,12)??"none"}</dd>
-          <dt>Last checked</dt><dd>${e.last_checked??"never"}</dd>
+          <dt>URL</dt><dd class="mono">${t.url}</dd>
+          <dt>Tracking</dt><dd>${se(t)}</dd>
+          <dt>Installed ref</dt><dd class="mono">${t.installed_ref?.slice(0,12)??"none"}</dd>
+          <dt>Last checked</dt><dd>${t.last_checked??"never"}</dd>
         </dl>
 
-        <div class="grid2" style="margin-top:14px">
+        <h4>Source</h4>
+        <div class="grid2">
           <label>
             <span>Credential</span>
-            <select @change=${i=>this.patch(e,{credential_id:i.target.value})}>
-              <option value="" ?selected=${!e.credential_id}>none</option>
-              ${this.credentials.map(i=>o`<option value=${i.id} ?selected=${i.id===e.credential_id}>
+            <select @change=${i=>this.patch(t,{credential_id:i.target.value})}>
+              <option value="" ?selected=${!t.credential_id}>none</option>
+              ${this.credentials.map(i=>o`<option value=${i.id} ?selected=${i.id===t.credential_id}>
                   ${i.label}
                 </option>`)}
             </select>
@@ -482,66 +523,175 @@
           <label>
             <span>Release channel</span>
             <select
-              @change=${i=>this.patch(e,{ref_kind:i.target.value,clear_pin:!0})}
+              @change=${i=>this.patch(t,{ref_kind:i.target.value,clear_pin:!0})}
             >
               <option value="tag" ?selected=${!a}>newest tag</option>
               <option value="branch" ?selected=${a}>rolling, follow a branch</option>
             </select>
           </label>
+        </div>
 
+        <h4>Version</h4>
+        <div class="grid2">
           ${a?o`<label>
                 <span>Branch to follow</span>
                 <select
-                  @change=${i=>this.patch(e,{pinned_ref:i.target.value})}
+                  @change=${i=>this.patch(t,{pinned_ref:i.target.value})}
                 >
                   <option value="">default branch</option>
-                  ${s.map(i=>o`<option value=${i.name} ?selected=${i.name===e.pinned_ref}>
+                  ${s.map(i=>o`<option value=${i.name} ?selected=${i.name===t.pinned_ref}>
                       ${i.name}
                     </option>`)}
                 </select>
               </label>`:o`<label>
                 <span>Pin to a tag</span>
                 <select
-                  @change=${i=>{const r=i.target.value;this.patch(e,r?{pinned_ref:r}:{clear_pin:!0})}}
+                  @change=${i=>{const n=i.target.value;this.patch(t,n?{pinned_ref:n}:{clear_pin:!0})}}
                 >
-                  <option value="" ?selected=${!e.pinned_ref}>track the newest</option>
-                  ${t.filter(i=>i.kind==="tag").map(i=>o`<option value=${i.name} ?selected=${i.name===e.pinned_ref}>
-                        ${i.name}
+                  <option value="" ?selected=${!t.pinned_ref}>track the newest</option>
+                  ${t.pinned_ref&&!e.some(i=>i.kind==="tag"&&i.name===t.pinned_ref)?o`<option value=${t.pinned_ref} selected>
+                        ${t.pinned_label??t.pinned_ref}
+                      </option>`:l}
+                  ${e.filter(i=>i.kind==="tag").map(i=>o`<option value=${i.name} ?selected=${i.name===t.pinned_ref}>
+                        ${i.name}${_t(t,i)?` (held until ${T(i.eligible_at)})`:""}
                       </option>`)}
                 </select>
               </label>`}
 
           <label>
             <span>Install a specific ref now</span>
-            <select @change=${i=>this.install(e,i.target.value)}>
+            <select @change=${i=>this.install(t,i.target.value)}>
               <option value="">choose a ref…</option>
-              ${t.map(i=>o`<option value=${i.name}>${i.name} (${i.kind})</option>`)}
+              ${e.map(i=>o`<option value=${i.name}>
+                  ${i.name} (${i.kind}${_t(t,i)?`, held until ${T(i.eligible_at)}`:""})
+                </option>`)}
             </select>
           </label>
         </div>
 
+        ${a?o`<p class="hint" style="margin:0">
+              A rolling repository updates whenever the branch moves, so the version shown is
+              the branch and its head commit.
+            </p>`:o`<form @submit=${i=>this.pinCommit(i,t)}>
+              <label>
+                <span>Or pin an exact commit</span>
+                <div class="row" style="flex-wrap:nowrap">
+                  <input class="grow mono" name="sha" placeholder="commit hash" autocomplete="off" />
+                  <button type="submit" ?disabled=${this.busy!==""}>Pin</button>
+                </div>
+              </label>
+            </form>`}
+        ${t.pinned?o`<p class="hint" style="margin:0">
+              Pinned to ${t.pinned_label??t.pinned_ref}. Automatic updates leave a pin
+              alone; newer releases are still reported. Choose "track the newest" to move on.
+            </p>`:l}
+
+        <h4>Updates</h4>
         <label class="inline">
           <input
             type="checkbox"
-            .checked=${e.auto_update}
-            @change=${i=>this.patch(e,{auto_update:i.target.checked})}
+            .checked=${t.auto_update}
+            @change=${i=>this.patch(t,{auto_update:i.target.checked})}
           />
-          Install updates automatically
+          Install updates automatically${t.pinned?" (not while pinned)":""}
         </label>
-        ${e.category==="integration"?o`<label class="inline">
+        ${t.category==="integration"?o`<label class="inline">
               <input
                 type="checkbox"
-                .checked=${e.hot_reload}
-                @change=${i=>this.patch(e,{hot_reload:i.target.checked})}
+                .checked=${t.hot_reload}
+                @change=${i=>this.patch(t,{hot_reload:i.target.checked})}
               />
               Apply updates without restarting Home Assistant, if the repository supports it
             </label>`:l}
-        ${a?o`<p class="hint" style="margin:4px 0 0">
-              A rolling repository updates whenever the branch moves, so the version shown is
-              the branch and its head commit.
-            </p>`:l}
+
+        ${this.renderMinAge(t)} ${this.renderRefs(t,e)}
       </div>
-    `}async act(e,t,s){this.busy=e,this.error="",this.notice="";try{const a=await t();this.notice=typeof s=="function"?s(a):s,await this.load()}catch(a){this.error=a instanceof x?`${a.message}${a.detail?` — ${a.detail}`:""}`:String(a)}finally{this.busy=""}}onAdd(e){e.preventDefault();const t=new FormData(e.target),s={url:String(t.get("url")??"").trim(),credential_id:String(t.get("credential_id")??"")||null,category:String(t.get("category")??"")||null,ref_kind:String(t.get("ref_kind")??"tag"),pinned_ref:String(t.get("pinned_ref")??"").trim()||null,auto_update:t.get("auto_update")==="on"};this.act("add",async()=>{await u.repos.add(s),this.adding=!1},"Repository added")}install(e,t){t!==""&&this.act(e.id,()=>u.repos.install(e.id,t),s=>s.reloaded?`Installed ${e.slug} and loaded it, no restart needed`:e.category!=="integration"?`Installed ${e.slug}`:`Installed ${e.slug}. ${s.reload_note??"Restart Home Assistant to load it."}`)}refresh(e){this.act(e.id,()=>u.repos.refresh(e.id),`Checked ${e.slug}`)}uninstall(e){this.act(e.id,async()=>{const t=await u.repos.uninstall(e.id);if(t.modified.length)throw new x(409,"Modified",`Locally modified files were left alone: ${t.modified.join(", ")}`)},`Uninstalled ${e.slug}`)}deleteRepo(e){this.act(e.id,()=>u.repos.remove(e.id),`Removed ${e.slug}`)}patch(e,t){this.act(e.id,()=>u.repos.patch(e.id,t),"Saved")}async toggle(e){if(this.expanded===e.id){this.expanded="";return}if(this.expanded=e.id,!this.refs[e.id])try{this.refs={...this.refs,[e.id]:await u.repos.refs(e.id)}}catch{this.refs={...this.refs,[e.id]:[]}}}checkAll(){this.act("all",async()=>{const e=await u.updates.check();this.notice=`Checked ${e.checked}, ${e.updates.length} with updates${e.skipped_locked?`, ${e.skipped_locked} skipped while locked`:""}`},"")}};$.styles=[W,G];_([N({attribute:!1})],$.prototype,"status",2);_([N({attribute:!1})],$.prototype,"credentials",2);_([c()],$.prototype,"items",2);_([c()],$.prototype,"busy",2);_([c()],$.prototype,"error",2);_([c()],$.prototype,"notice",2);_([c()],$.prototype,"adding",2);_([c()],$.prototype,"expanded",2);_([c()],$.prototype,"refs",2);$=_([F("psm-repos-view")],$);var te=Object.defineProperty,ee=Object.getOwnPropertyDescriptor,P=(e,t,s,a)=>{for(var i=a>1?void 0:a?ee(t,s):t,r=e.length-1,n;r>=0;r--)(n=e[r])&&(i=(a?n(t,s,i):n(i))||i);return a&&i&&te(t,s,i),i};let f=class extends k{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.scanned=[],this.scannedHost=""}connectedCallback(){super.connectedCallback(),this.loadHelper()}async loadHelper(){try{this.helper=await u.helper.status()}catch{this.helper=void 0}}render(){return o`
+    `}renderMinAge(t){const e=!!t.min_age_days;return o`
+      <h4>Minimum release age</h4>
+      <label class="inline">
+        <input
+          type="checkbox"
+          .checked=${e}
+          @change=${s=>this.patch(t,{min_age_days:s.target.checked?yt:null})}
+        />
+        Only install releases public for at least
+        <input
+          type="number"
+          min="1"
+          max="3650"
+          style="width:5em; padding:4px 8px"
+          .value=${String(t.min_age_days??yt)}
+          ?disabled=${!e}
+          @change=${s=>{const a=Number.parseInt(s.target.value,10);a>0&&this.patch(t,{min_age_days:a})}}
+        />
+        days
+      </label>
+      <p class="hint" style="margin:0">
+        A compromised release is usually caught within days. Age counts from the host's release
+        date, or from when this add-on first saw the commit, never from dates inside git, which
+        anyone can write. Moving a tag starts its clock again. Applies to every install,
+        including pins and refs installed by hand.
+      </p>
+      ${e||t.age_exceptions.length?this.renderExceptions(t):l}
+    `}renderExceptions(t){return o`
+      <h4>Exceptions</h4>
+      ${t.age_exceptions.length?o`<div class="scroll"><table class="list">
+            <tr><th>Commit</th><th>Note</th><th>Added</th><th></th></tr>
+            ${t.age_exceptions.map(e=>o`<tr>
+                <td class="mono" title=${e.sha}>${e.sha.slice(0,12)}</td>
+                <td>${e.note??""}</td>
+                <td>${T(e.added_at)}</td>
+                <td style="text-align:right">
+                  <button class="small" @click=${()=>this.removeException(t,e.sha)}>
+                    Remove
+                  </button>
+                </td>
+              </tr>`)}
+          </table></div>`:o`<p class="hint" style="margin:0 0 6px">
+            None. An exception lets one exact commit in early, for an urgent fix.
+          </p>`}
+      <form class="row" style="margin-top:8px" @submit=${e=>this.addException(e,t)}>
+        <input
+          class="grow mono"
+          name="sha"
+          placeholder="full 40 character commit hash"
+          autocomplete="off"
+          .value=${this.exceptionDraft[t.id]??""}
+        />
+        <input class="grow" name="note" placeholder="why, e.g. urgent security fix" />
+        <button type="submit" ?disabled=${this.busy!==""}>Add exception</button>
+      </form>
+    `}renderRefs(t,e){if(!e.length)return l;const s=!!t.min_age_days;return o`
+      <h4>Branches and tags</h4>
+      <div class="scroll">
+        <table class="list">
+          <tr>
+            <th>Ref</th><th>Commit</th><th>Public for</th>${s?o`<th>Minimum age</th>`:l}
+          </tr>
+          ${[...e].sort(ae).map(a=>o`<tr>
+              <td>${a.name} <span class="hint">${a.kind}</span></td>
+              <td class="mono" title=${a.sha}>${a.sha.slice(0,7)}</td>
+              <td
+                title=${a.source==="release"?`released ${T(a.published_at)}`:`first seen ${T(a.first_seen)}`}
+              >
+                ${ie(a.age_days)}${a.source==="release"?" (release)":""}
+              </td>
+              ${s?o`<td>
+                    ${a.exempt?o`<span class="pill ok">exception</span>`:a.eligible?o`<span class="pill ok">old enough</span>`:o`<div class="row" style="gap:6px">
+                            <span class="pill warn">until ${T(a.eligible_at)}</span>
+                            <button
+                              class="small"
+                              title="Fill in the exception form with this commit"
+                              @click=${()=>this.exceptionDraft={...this.exceptionDraft,[t.id]:a.sha}}
+                            >
+                              Allow early…
+                            </button>
+                          </div>`}
+                  </td>`:l}
+            </tr>`)}
+        </table>
+      </div>
+    `}async act(t,e,s){this.busy=t,this.error="",this.notice="";try{const a=await e();this.notice=typeof s=="function"?s(a):s,await this.load(),this.expanded&&await this.loadRefs(this.expanded)}catch(a){this.error=a instanceof k?`${a.message}${a.detail?` — ${a.detail}`:""}`:String(a)}finally{this.busy=""}}onAdd(t){t.preventDefault();const e=new FormData(t.target),s={url:String(e.get("url")??"").trim(),credential_id:String(e.get("credential_id")??"")||null,category:String(e.get("category")??"")||null,ref_kind:String(e.get("ref_kind")??"tag"),pinned_ref:String(e.get("pinned_ref")??"").trim()||null,auto_update:e.get("auto_update")==="on"};this.act("add",async()=>{await c.repos.add(s),this.adding=!1},"Repository added")}install(t,e){e!==""&&this.act(t.id,()=>c.repos.install(t.id,e),s=>s.reloaded?`Installed ${t.slug} and loaded it, no restart needed`:t.category!=="integration"?`Installed ${t.slug}`:`Installed ${t.slug}. ${s.reload_note??"Restart Home Assistant to load it."}`)}refresh(t){this.act(t.id,()=>c.repos.refresh(t.id),`Checked ${t.slug}`)}uninstall(t){this.act(t.id,async()=>{const e=await c.repos.uninstall(t.id);if(e.modified.length)throw new k(409,"Modified",`Locally modified files were left alone: ${e.modified.join(", ")}`)},`Uninstalled ${t.slug}`)}deleteRepo(t){this.act(t.id,()=>c.repos.remove(t.id),`Removed ${t.slug}`)}patch(t,e){this.act(t.id,()=>c.repos.patch(t.id,e),"Saved")}pinCommit(t,e){t.preventDefault();const s=t.target,a=String(new FormData(s).get("sha")??"").trim();a&&this.act(e.id,async()=>{const i=await c.repos.patch(e.id,{pinned_ref:a});return s.reset(),i},i=>`Pinned ${e.slug} to ${i.pinned_label??i.pinned_ref}`)}addException(t,e){t.preventDefault();const s=t.target,a=new FormData(s),i=String(a.get("sha")??"").trim(),n=String(a.get("note")??"").trim();i&&this.act(e.id,async()=>{await c.repos.addException(e.id,i,n),s.reset();const{[e.id]:r,...p}=this.exceptionDraft;this.exceptionDraft=p},`Exception added: ${i.slice(0,12)} can be installed now`)}removeException(t,e){this.act(t.id,()=>c.repos.removeException(t.id,e),`Exception for ${e.slice(0,12)} removed`)}async loadRefs(t){try{this.refs={...this.refs,[t]:await c.repos.refs(t)}}catch{this.refs={...this.refs,[t]:[]}}}async toggle(t){if(this.expanded===t.id){this.expanded="";return}this.expanded=t.id,this.refs[t.id]||await this.loadRefs(t.id)}checkAll(){this.act("all",async()=>{const t=await c.updates.check(),e=t.held_back?.length??0;this.notice=`Checked ${t.checked}, ${t.updates.length} with updates${e?`, ${e} held back by minimum age`:""}${t.skipped_locked?`, ${t.skipped_locked} skipped while locked`:""}`},"")}};v.styles=[G,K];$([M({attribute:!1})],v.prototype,"status",2);$([M({attribute:!1})],v.prototype,"credentials",2);$([u()],v.prototype,"items",2);$([u()],v.prototype,"busy",2);$([u()],v.prototype,"error",2);$([u()],v.prototype,"notice",2);$([u()],v.prototype,"adding",2);$([u()],v.prototype,"expanded",2);$([u()],v.prototype,"refs",2);$([u()],v.prototype,"exceptionDraft",2);v=$([W("psm-repos-view")],v);var ne=Object.defineProperty,re=Object.getOwnPropertyDescriptor,P=(t,e,s,a)=>{for(var i=a>1?void 0:a?re(e,s):e,n=t.length-1,r;n>=0;n--)(r=t[n])&&(i=(a?r(e,s,i):r(i))||i);return a&&i&&ne(e,s,i),i};let y=class extends x{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.scanned=[],this.scannedHost=""}connectedCallback(){super.connectedCallback(),this.loadHelper()}async loadHelper(){try{this.helper=await c.helper.status()}catch{this.helper=void 0}}render(){return o`
       ${this.error?o`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?o`<div class="banner ok">${this.notice}</div>`:l}
 
@@ -565,8 +715,8 @@
               <div style="margin-top:16px">
                 <h3>${this.scannedHost} offered these keys</h3>
                 <dl style="margin-top:10px">
-                  ${this.scanned.map(e=>o`<dt>${e.type}</dt>
-                      <dd class="mono">${e.fingerprint}</dd>`)}
+                  ${this.scanned.map(t=>o`<dt>${t.type}</dt>
+                      <dd class="mono">${t.fingerprint}</dd>`)}
                 </dl>
                 <div class="actions">
                   <button class="primary" ?disabled=${this.busy} @click=${this.onTrust}>
@@ -629,7 +779,7 @@
           ${this.info?.dev_mode?o`<dt>Mode</dt><dd>development</dd>`:l}
         </dl>
       </div>
-    `}async run(e){this.busy=!0,this.error="",this.notice="";try{await e()}catch(t){this.error=t instanceof x?t.message:String(t)}finally{this.busy=!1}}onScan(e){e.preventDefault();const t=new FormData(e.target),s=String(t.get("host")??"").trim(),a=Number(t.get("port")??22);this.run(async()=>{const i=await u.hosts.scan(s,a);this.scanned=i.keys,this.scannedHost=`${i.host}:${i.port}`})}onTrust(){this.run(async()=>{const e=await u.hosts.trust(this.scanned.map(t=>t.line));this.notice=`Added ${e.added} host ${e.added===1?"key":"keys"}`,this.scanned=[]})}helperText(){const e=this.helper;if(!e)return"Checking…";switch(e.state){case"active":return`Active (helper ${e.running_version}).`;case"restart_needed":return"Installed. Restart Home Assistant once to start it.";case"outdated":return`Active (helper ${e.running_version}); version ${e.bundled_version} is available.`;default:return"Not installed: integration updates need a restart."}}onInstallHelper(){this.run(async()=>{this.helper=await u.helper.install(),this.notice="Helper installed. Restart Home Assistant once to start it."})}onRestart(){this.run(async()=>{await u.core.restart(),this.notice="Restart requested. Home Assistant will be unreachable for a moment."})}};f.styles=[W,G];P([N({attribute:!1})],f.prototype,"info",2);P([c()],f.prototype,"busy",2);P([c()],f.prototype,"error",2);P([c()],f.prototype,"notice",2);P([c()],f.prototype,"scanned",2);P([c()],f.prototype,"scannedHost",2);P([c()],f.prototype,"helper",2);f=P([F("psm-settings-view")],f);var se=Object.defineProperty,ie=Object.getOwnPropertyDescriptor,M=(e,t,s,a)=>{for(var i=a>1?void 0:a?ie(t,s):t,r=e.length-1,n;r>=0;r--)(n=e[r])&&(i=(a?n(t,s,i):n(i))||i);return a&&i&&se(t,s,i),i};let C=class extends k{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.mode="none"}render(){return o`
+    `}async run(t){this.busy=!0,this.error="",this.notice="";try{await t()}catch(e){this.error=e instanceof k?e.message:String(e)}finally{this.busy=!1}}onScan(t){t.preventDefault();const e=new FormData(t.target),s=String(e.get("host")??"").trim(),a=Number(e.get("port")??22);this.run(async()=>{const i=await c.hosts.scan(s,a);this.scanned=i.keys,this.scannedHost=`${i.host}:${i.port}`})}onTrust(){this.run(async()=>{const t=await c.hosts.trust(this.scanned.map(e=>e.line));this.notice=`Added ${t.added} host ${t.added===1?"key":"keys"}`,this.scanned=[]})}helperText(){const t=this.helper;if(!t)return"Checking…";switch(t.state){case"active":return`Active (helper ${t.running_version}).`;case"restart_needed":return"Installed. Restart Home Assistant once to start it.";case"outdated":return`Active (helper ${t.running_version}); version ${t.bundled_version} is available.`;default:return"Not installed: integration updates need a restart."}}onInstallHelper(){this.run(async()=>{this.helper=await c.helper.install(),this.notice="Helper installed. Restart Home Assistant once to start it."})}onRestart(){this.run(async()=>{await c.core.restart(),this.notice="Restart requested. Home Assistant will be unreachable for a moment."})}};y.styles=[G,K];P([M({attribute:!1})],y.prototype,"info",2);P([u()],y.prototype,"busy",2);P([u()],y.prototype,"error",2);P([u()],y.prototype,"notice",2);P([u()],y.prototype,"scanned",2);P([u()],y.prototype,"scannedHost",2);P([u()],y.prototype,"helper",2);y=P([W("psm-settings-view")],y);var oe=Object.defineProperty,le=Object.getOwnPropertyDescriptor,L=(t,e,s,a)=>{for(var i=a>1?void 0:a?le(e,s):e,n=t.length-1,r;n>=0;n--)(r=t[n])&&(i=(a?r(e,s,i):r(i))||i);return a&&i&&oe(e,s,i),i};let E=class extends x{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.mode="none"}render(){return o`
       ${this.error?o`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?o`<div class="banner ok">${this.notice}</div>`:l}
       ${this.status.passphrase_set?this.renderConfigured():this.renderSetup()}
@@ -657,17 +807,17 @@
           </div>
         </form>
       </div>
-    `}renderConfigured(){const{unlocked:e,retry_after:t,failed_attempts:s,kdf_n:a}=this.status;return o`
+    `}renderConfigured(){const{unlocked:t,retry_after:e,failed_attempts:s,kdf_n:a}=this.status;return o`
       <div class="card">
         <div class="row">
           <h2 class="grow">Vault</h2>
-          <span class="pill ${e?"ok":"warn"}">${e?"unlocked":"locked"}</span>
+          <span class="pill ${t?"ok":"warn"}">${t?"unlocked":"locked"}</span>
         </div>
         <p class="hint">
-          ${e?"Protected credentials are available until the add-on restarts.":"Protected repositories cannot be reached until you unlock."}
+          ${t?"Protected credentials are available until the add-on restarts.":"Protected repositories cannot be reached until you unlock."}
         </p>
 
-        ${e?this.renderUnlocked():this.renderUnlock(t,s)}
+        ${t?this.renderUnlocked():this.renderUnlock(e,s)}
 
         <dl style="margin-top:16px">
           <dt>Key derivation</dt>
@@ -680,18 +830,18 @@
       </div>
       ${this.mode==="change"?this.renderChange():l}
       ${this.mode==="remove"?this.renderRemove():l}
-    `}renderUnlock(e,t){return o`
+    `}renderUnlock(t,e){return o`
       <form @submit=${this.onUnlock}>
         <label>
           <span>Passphrase</span>
           <input name="passphrase" type="password" autocomplete="current-password" required />
         </label>
-        ${e>0?o`<div class="banner warn">
-              ${t} failed ${t===1?"attempt":"attempts"}. Wait
-              ${Math.ceil(e)}s before trying again.
+        ${t>0?o`<div class="banner warn">
+              ${e} failed ${e===1?"attempt":"attempts"}. Wait
+              ${Math.ceil(t)}s before trying again.
             </div>`:l}
         <div class="actions">
-          <button class="primary" ?disabled=${this.busy||e>0} type="submit">Unlock</button>
+          <button class="primary" ?disabled=${this.busy||t>0} type="submit">Unlock</button>
         </div>
       </form>
     `}renderUnlocked(){return o`
@@ -748,7 +898,7 @@
           </dd>
         </dl>
       </div>
-    `}async run(e,t){this.busy=!0,this.error="",this.notice="";try{const s=await e();this.notice=t,this.mode="none",this.dispatchEvent(new CustomEvent("vault-changed",{detail:s,bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof x?s.message:String(s),this.dispatchEvent(new CustomEvent("vault-refresh",{bubbles:!0,composed:!0}))}finally{this.busy=!1}}onCreate(e){e.preventDefault();const t=e.target,s=new FormData(t),a=String(s.get("passphrase")??"");if(a!==String(s.get("confirm")??"")){this.error="The two passphrases do not match";return}this.run(()=>u.vault.setPassphrase(a),"Passphrase set, vault unlocked")}onUnlock(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>u.vault.unlock(String(t.get("passphrase")??"")),"Vault unlocked")}onLock(){this.run(()=>u.vault.lock(),"Vault locked")}onChange(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>u.vault.change(String(t.get("current")??""),String(t.get("next")??"")),"Passphrase changed")}onRemove(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>u.vault.remove(String(t.get("passphrase")??"")),"Passphrase removed")}};C.styles=[W,G];M([N({attribute:!1})],C.prototype,"status",2);M([c()],C.prototype,"busy",2);M([c()],C.prototype,"error",2);M([c()],C.prototype,"notice",2);M([c()],C.prototype,"mode",2);C=M([F("psm-vault-view")],C);var ae=Object.defineProperty,re=Object.getOwnPropertyDescriptor,L=(e,t,s,a)=>{for(var i=a>1?void 0:a?re(t,s):t,r=e.length-1,n;r>=0;r--)(n=e[r])&&(i=(a?n(t,s,i):n(i))||i);return a&&i&&ae(t,s,i),i};const ne=[["repos","Repositories"],["credentials","Credentials"],["vault","Vault"],["settings","Settings"]],oe=it`
+    `}async run(t,e){this.busy=!0,this.error="",this.notice="";try{const s=await t();this.notice=e,this.mode="none",this.dispatchEvent(new CustomEvent("vault-changed",{detail:s,bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof k?s.message:String(s),this.dispatchEvent(new CustomEvent("vault-refresh",{bubbles:!0,composed:!0}))}finally{this.busy=!1}}onCreate(t){t.preventDefault();const e=t.target,s=new FormData(e),a=String(s.get("passphrase")??"");if(a!==String(s.get("confirm")??"")){this.error="The two passphrases do not match";return}this.run(()=>c.vault.setPassphrase(a),"Passphrase set, vault unlocked")}onUnlock(t){t.preventDefault();const e=new FormData(t.target);this.run(()=>c.vault.unlock(String(e.get("passphrase")??"")),"Vault unlocked")}onLock(){this.run(()=>c.vault.lock(),"Vault locked")}onChange(t){t.preventDefault();const e=new FormData(t.target);this.run(()=>c.vault.change(String(e.get("current")??""),String(e.get("next")??"")),"Passphrase changed")}onRemove(t){t.preventDefault();const e=new FormData(t.target);this.run(()=>c.vault.remove(String(e.get("passphrase")??"")),"Passphrase removed")}};E.styles=[G,K];L([M({attribute:!1})],E.prototype,"status",2);L([u()],E.prototype,"busy",2);L([u()],E.prototype,"error",2);L([u()],E.prototype,"notice",2);L([u()],E.prototype,"mode",2);E=L([W("psm-vault-view")],E);var de=Object.defineProperty,ce=Object.getOwnPropertyDescriptor,I=(t,e,s,a)=>{for(var i=a>1?void 0:a?ce(e,s):e,n=t.length-1,r;n>=0;n--)(r=t[n])&&(i=(a?r(e,s,i):r(i))||i);return a&&i&&de(e,s,i),i};const pe=[["repos","Repositories"],["credentials","Credentials"],["vault","Vault"],["settings","Settings"]],he=at`
   :host {
     display: block;
     min-height: 100vh;
@@ -802,26 +952,26 @@
   .dot.warn {
     background: var(--psm-warn);
   }
-`;let E=class extends k{constructor(){super(...arguments),this.tab="repos",this.credentials=[],this.fatal=""}connectedCallback(){super.connectedCallback(),this.bootstrap(),this.addEventListener("vault-changed",e=>{this.status=e.detail,this.loadCredentials()}),this.addEventListener("vault-refresh",()=>{this.loadStatus()}),this.addEventListener("credentials-changed",()=>{this.loadCredentials()})}render(){if(this.fatal)return o`<div class="page"><div class="banner bad">${this.fatal}</div></div>`;if(!this.status)return o`<div class="page"><div class="empty">Loading…</div></div>`;const e=this.status.passphrase_set&&!this.status.unlocked;return o`
+`;let C=class extends x{constructor(){super(...arguments),this.tab="repos",this.credentials=[],this.fatal=""}connectedCallback(){super.connectedCallback(),this.bootstrap(),this.addEventListener("vault-changed",t=>{this.status=t.detail,this.loadCredentials()}),this.addEventListener("vault-refresh",()=>{this.loadStatus()}),this.addEventListener("credentials-changed",()=>{this.loadCredentials()})}render(){if(this.fatal)return o`<div class="page"><div class="banner bad">${this.fatal}</div></div>`;if(!this.status)return o`<div class="page"><div class="empty">Loading…</div></div>`;const t=this.status.passphrase_set&&!this.status.unlocked;return o`
       <div class="page">
         <h1>Private Sources</h1>
         <nav>
-          ${ne.map(([t,s])=>o`
-              <button class="tab ${this.tab===t?"active":""}" @click=${()=>this.tab=t}>
+          ${pe.map(([e,s])=>o`
+              <button class="tab ${this.tab===e?"active":""}" @click=${()=>this.tab=e}>
                 ${s}
-                ${t==="vault"&&this.status?.passphrase_set?o`<span class="dot ${this.status.unlocked?"ok":"warn"}"></span>`:l}
+                ${e==="vault"&&this.status?.passphrase_set?o`<span class="dot ${this.status.unlocked?"ok":"warn"}"></span>`:l}
               </button>
             `)}
         </nav>
 
-        ${e&&this.tab!=="vault"?o`<div class="banner warn">
+        ${t&&this.tab!=="vault"?o`<div class="banner warn">
               The vault is locked. Protected repositories cannot be reached until you unlock it on
               the Vault tab.
             </div>`:l}
 
         <main>${this.renderTab()}</main>
       </div>
-    `}renderTab(){const e=this.status;switch(this.tab){case"vault":return o`<psm-vault-view .status=${e}></psm-vault-view>`;case"credentials":return o`<psm-credentials-view .status=${e}></psm-credentials-view>`;case"settings":return o`<psm-settings-view .info=${this.info}></psm-settings-view>`;default:return o`<psm-repos-view
-          .status=${e}
+    `}renderTab(){const t=this.status;switch(this.tab){case"vault":return o`<psm-vault-view .status=${t}></psm-vault-view>`;case"credentials":return o`<psm-credentials-view .status=${t}></psm-credentials-view>`;case"settings":return o`<psm-settings-view .info=${this.info}></psm-settings-view>`;default:return o`<psm-repos-view
+          .status=${t}
           .credentials=${this.credentials}
-        ></psm-repos-view>`}}async bootstrap(){this.applyTheme();try{const[e,t]=await Promise.all([u.info(),u.vault.status()]);this.info=e,this.status=t,await this.loadCredentials()}catch(e){this.fatal=e instanceof x?e.message:String(e)}}async applyTheme(){const e=window.matchMedia("(prefers-color-scheme: dark)").matches;try{const t=await u.theme(e),s=document.documentElement;for(const[a,i]of Object.entries(t.variables))s.style.setProperty(`--${a}`,i)}catch{}}async loadStatus(){try{this.status=await u.vault.status()}catch{}}async loadCredentials(){try{this.credentials=await u.credentials.list()}catch{this.credentials=[]}}};E.styles=[W,G,oe];L([c()],E.prototype,"tab",2);L([c()],E.prototype,"status",2);L([c()],E.prototype,"info",2);L([c()],E.prototype,"credentials",2);L([c()],E.prototype,"fatal",2);E=L([F("psm-app")],E);
+        ></psm-repos-view>`}}async bootstrap(){this.applyTheme();try{const[t,e]=await Promise.all([c.info(),c.vault.status()]);this.info=t,this.status=e,await this.loadCredentials()}catch(t){this.fatal=t instanceof k?t.message:String(t)}}async applyTheme(){const t=window.matchMedia("(prefers-color-scheme: dark)").matches;try{const e=await c.theme(t),s=document.documentElement;for(const[a,i]of Object.entries(e.variables))s.style.setProperty(`--${a}`,i)}catch{}}async loadStatus(){try{this.status=await c.vault.status()}catch{}}async loadCredentials(){try{this.credentials=await c.credentials.list()}catch{this.credentials=[]}}};C.styles=[G,K,he];I([u()],C.prototype,"tab",2);I([u()],C.prototype,"status",2);I([u()],C.prototype,"info",2);I([u()],C.prototype,"credentials",2);I([u()],C.prototype,"fatal",2);C=I([W("psm-app")],C);
