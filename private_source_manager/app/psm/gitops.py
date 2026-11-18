@@ -126,24 +126,30 @@ class Git:
         return path
 
     async def local_refs(self, repo_id: str) -> list[Ref]:
+        """Branches and tags in the mirror, each with the commit it points at.
+
+        An annotated tag is an object of its own, so its commit is the peeled `%(*objectname)`.
+        """
         out = await self._text(
             [
                 "git",
                 "--git-dir",
                 str(self.mirror_path(repo_id)),
                 "for-each-ref",
-                "--format=%(objectname)\t%(refname)",
+                "--format=%(objectname)\t%(*objectname)\t%(refname)",
                 "refs/tags",
                 "refs/heads",
             ]
         )
         refs: list[Ref] = []
         for line in out.splitlines():
-            sha, _, ref = line.partition("\t")
+            sha, _, rest = line.partition("\t")
+            peeled, _, ref = rest.partition("\t")
+            commit = peeled.strip() or sha.strip()
             if ref.startswith("refs/tags/"):
-                refs.append(Ref(ref.removeprefix("refs/tags/"), "tag", sha.strip()))
+                refs.append(Ref(ref.removeprefix("refs/tags/"), "tag", commit))
             elif ref.startswith("refs/heads/"):
-                refs.append(Ref(ref.removeprefix("refs/heads/"), "branch", sha.strip()))
+                refs.append(Ref(ref.removeprefix("refs/heads/"), "branch", commit))
         return refs
 
     async def default_branch(self, repo_id: str) -> str:

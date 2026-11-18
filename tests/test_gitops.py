@@ -52,6 +52,17 @@ async def test_ls_remote_lists_tags_and_branches(git: Git, source: Path) -> None
     assert all(len(r.sha) == 40 for r in refs)
 
 
+async def test_local_refs_peel_annotated_tags_to_their_commit(git: Git, source: Path) -> None:
+    _git(source, "tag", "-a", "v1.0.1", "-m", "annotated")
+    await git.mirror("repo1", str(source))
+
+    refs = {r.name: r.sha for r in await git.local_refs("repo1")}
+
+    commit = await git.resolve("repo1", "main")
+    assert refs["v1.0.1"] == commit
+    assert refs["v1.0.0"] == commit
+
+
 async def test_mirror_then_update(git: Git, source: Path) -> None:
     await git.mirror("repo1", str(source))
     assert git.has_mirror("repo1")
