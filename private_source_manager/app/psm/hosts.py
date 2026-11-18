@@ -40,9 +40,16 @@ class Asset:
     name: str
     url: str
     size: int = 0
+    #: When the host last received this file, where it says (GitHub does, GitLab links don't).
+    updated_at: str | None = None
 
     def as_dict(self) -> dict[str, object]:
-        return {"name": self.name, "url": self.url, "size": self.size}
+        return {
+            "name": self.name,
+            "url": self.url,
+            "size": self.size,
+            "updated_at": self.updated_at,
+        }
 
 
 @dataclass(frozen=True)
@@ -185,6 +192,7 @@ def _github_release(item: dict) -> Release:
             name=str(a.get("name", "")),
             url=str(a.get("url", "")),
             size=int(a.get("size", 0) or 0),
+            updated_at=a.get("updated_at") or a.get("created_at"),
         )
         for a in item.get("assets", [])
         if isinstance(a, dict)

@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS repos (
     pinned_label      TEXT,
     auto_update       INTEGER NOT NULL DEFAULT 0,
     hot_reload        INTEGER NOT NULL DEFAULT 1,
+    min_age_days      INTEGER,
+    held_back_version TEXT,
+    held_back_ref     TEXT,
+    held_back_until   TEXT,
+    last_observed     TEXT,
     hacs_json         TEXT,
     last_checked      TEXT,
     last_error        TEXT,
@@ -77,6 +82,35 @@ CREATE TABLE IF NOT EXISTS installed_files (
     PRIMARY KEY (repo_id, path)
 );
 
+-- The first time a ref was seen pointing at a commit, the clock for minimum release age.
+-- absent_at is the previous look at the repository, when the mapping was not there yet.
+CREATE TABLE IF NOT EXISTS ref_sightings (
+    repo_id    TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    sha        TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    absent_at  TEXT,
+    PRIMARY KEY (repo_id, kind, name, sha)
+);
+
+-- The host's publication date of a release, by tag.
+CREATE TABLE IF NOT EXISTS release_dates (
+    repo_id      TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    tag          TEXT NOT NULL,
+    published_at TEXT NOT NULL,
+    PRIMARY KEY (repo_id, tag)
+);
+
+-- Commits allowed in before they reach the repository's minimum release age.
+CREATE TABLE IF NOT EXISTS age_exceptions (
+    repo_id  TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    sha      TEXT NOT NULL,
+    note     TEXT,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (repo_id, sha)
+);
+
 CREATE INDEX IF NOT EXISTS idx_repos_credential ON repos(credential_id);
 """
 
@@ -86,6 +120,11 @@ _ADDED_REPO_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hot_reload", "INTEGER NOT NULL DEFAULT 1"),
     ("available_ref", "TEXT"),
     ("pinned_label", "TEXT"),
+    ("min_age_days", "INTEGER"),
+    ("held_back_version", "TEXT"),
+    ("held_back_ref", "TEXT"),
+    ("held_back_until", "TEXT"),
+    ("last_observed", "TEXT"),
 )
 
 

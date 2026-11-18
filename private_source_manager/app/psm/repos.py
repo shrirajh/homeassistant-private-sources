@@ -7,11 +7,26 @@ import json
 import logging
 import re
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .age import (
+    ASSET,
+    MAX_DAYS,
+    AgeBook,
+    Sighting,
+    Verdict,
+    describe_days,
+    describe_duration,
+    describe_moment,
+    parse,
+    stamp,
+    utcnow,
+)
 from .content import Category, ContentError, HacsManifest, Plan, PsmManifest, Targets, detect, plan
 from .credentials import CredentialStore
 from .db import Database
@@ -27,6 +42,7 @@ _SCP_LIKE = re.compile(r"^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$")
 _NUMBERS = re.compile(r"\d+")
 _PRERELEASE = re.compile(r"[-+._](alpha|beta|rc|dev|pre|snapshot)", re.IGNORECASE)
 _HEX = re.compile(r"[0-9a-fA-F]{4,40}")
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 #: Distinguishes "this field was not supplied" from "set this field to nothing".
@@ -39,6 +55,35 @@ class RepositoryError(Exception):
 
 class UnknownRepository(RepositoryError):
     """No repository with that identifier."""
+
+
+class TooYoung(RepositoryError):
+    """The commit has not been public for the repository's minimum release age."""
+
+    def __init__(self, slug: str, label: str, verdict: Verdict) -> None:
+        self.verdict = verdict
+        required = describe_days(verdict.min_age_days or 0)
+        if verdict.since is None or verdict.age is None or verdict.eligible_at is None:
+            message = (
+                f"{label} is not on any branch or tag this add-on has seen in {slug}, so how "
+                f"long it has been public is unknown, and {slug} requires {required}. Add an "
+                f"exception for commit {verdict.sha} to install it anyway."
+            )
+        else:
+            message = (
+                f"{label} has been public for {describe_duration(verdict.age)} and {slug} "
+                f"requires {required}, so it can be installed from "
+                f"{describe_moment(verdict.eligible_at)}. Add an exception for commit "
+                f"{verdict.sha} to install it sooner."
+            )
+        super().__init__(message)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "sha": self.verdict.sha,
+            "min_age_days": self.verdict.min_age_days,
+            **self.verdict.as_dict(),
+        }
 
 
 def parse_url(url: str) -> tuple[str, str, str]:
@@ -119,6 +164,27 @@ class Target:
     version: str
 
 
+@dataclass(frozen=True)
+class Availability:
+    """What an update would install, and what the minimum release age is holding back."""
+
+    available: Target | None
+    held: Target | None = None
+    held_until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class AgeException:
+    """A commit allowed in before it reaches the repository's minimum release age."""
+
+    sha: str
+    note: str | None
+    added_at: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {"sha": self.sha, "note": self.note, "added_at": self.added_at}
+
+
 def _compare_versions(left: str, right: str) -> int:
     a, b = version_key(left)[0], version_key(right)[0]
     return (a > b) - (a < b)
@@ -142,9 +208,15 @@ class Repo:
     pinned_label: str | None
     auto_update: bool
     hot_reload: bool
+    min_age_days: int | None
+    held_back_version: str | None
+    held_back_ref: str | None
+    held_back_until: str | None
+    last_observed: str | None
     hacs_json: str | None
     last_checked: str | None
     last_error: str | None
+    age_exceptions: tuple[AgeException, ...] = ()
 
     @property
     def slug(self) -> str:
@@ -190,6 +262,17 @@ class Repo:
             "hot_reload": self.hot_reload,
             "installed": self.installed,
             "update_available": self.update_available,
+            "min_age_days": self.min_age_days,
+            "age_exceptions": [e.as_dict() for e in self.age_exceptions],
+            "held_back": (
+                {
+                    "version": self.held_back_version,
+                    "sha": self.held_back_ref,
+                    "eligible_at": self.held_back_until,
+                }
+                if self.held_back_version
+                else None
+            ),
             "last_checked": self.last_checked,
             "last_error": self.last_error,
         }
@@ -198,12 +281,13 @@ class Repo:
 _SELECT = """
 SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref,
        installed_ref, installed_version, available_version, available_ref, pinned_label,
-       auto_update, hot_reload, hacs_json, last_checked, last_error
+       auto_update, hot_reload, min_age_days, held_back_version, held_back_ref,
+       held_back_until, last_observed, hacs_json, last_checked, last_error
   FROM repos
 """
 
 
-def _to_repo(row) -> Repo:
+def _to_repo(row, exceptions: tuple[AgeException, ...] = ()) -> Repo:
     return Repo(
         id=row["id"],
         url=row["url"],
@@ -221,10 +305,31 @@ def _to_repo(row) -> Repo:
         pinned_label=row["pinned_label"],
         auto_update=bool(row["auto_update"]),
         hot_reload=bool(row["hot_reload"]),
+        min_age_days=row["min_age_days"] or None,
+        held_back_version=row["held_back_version"],
+        held_back_ref=row["held_back_ref"],
+        held_back_until=row["held_back_until"],
+        last_observed=row["last_observed"],
         hacs_json=row["hacs_json"],
         last_checked=row["last_checked"],
         last_error=row["last_error"],
+        age_exceptions=exceptions,
     )
+
+
+def _age_exception(row) -> AgeException:
+    return AgeException(sha=row["sha"], note=row["note"], added_at=row["added_at"])
+
+
+def check_min_age(value: object) -> int | None:
+    """min_age_days as stored: None (off) or a whole number of days."""
+    if value is None or value is False:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RepositoryError("min_age_days must be a whole number of days")
+    if not 0 <= value <= MAX_DAYS:
+        raise RepositoryError(f"min_age_days must be between 0 and {MAX_DAYS}")
+    return value or None
 
 
 class RepositoryStore:
@@ -237,6 +342,7 @@ class RepositoryStore:
         hass: HomeAssistant,
         targets: Targets,
         hosts: Hosts | None = None,
+        clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._db = db
         self._credentials = credentials
@@ -245,15 +351,25 @@ class RepositoryStore:
         self._hass = hass
         self._targets = targets
         self._hosts = hosts or Hosts()
+        self._clock = clock
 
     def list(self) -> list[Repo]:
-        return [_to_repo(row) for row in self._db.all(f"{_SELECT} ORDER BY owner, name")]
+        exceptions: dict[str, list[AgeException]] = {}
+        for row in self._db.all("SELECT * FROM age_exceptions ORDER BY added_at"):
+            exceptions.setdefault(row["repo_id"], []).append(_age_exception(row))
+        return [
+            _to_repo(row, tuple(exceptions.get(row["id"], ())))
+            for row in self._db.all(f"{_SELECT} ORDER BY owner, name")
+        ]
 
     def get(self, repo_id: str) -> Repo:
         row = self._db.one(f"{_SELECT} WHERE id = ?", (repo_id,))
         if row is None:
             raise UnknownRepository(f"no repository {repo_id}")
-        return _to_repo(row)
+        exceptions = self._db.all(
+            "SELECT * FROM age_exceptions WHERE repo_id = ? ORDER BY added_at", (repo_id,)
+        )
+        return _to_repo(row, tuple(_age_exception(e) for e in exceptions))
 
     async def add(
         self,
@@ -264,8 +380,10 @@ class RepositoryStore:
         ref_kind: str = "tag",
         pinned_ref: str | None = None,
         auto_update: bool = False,
+        min_age_days: int | None = None,
     ) -> Repo:
         host, owner, name = parse_url(url)
+        min_age_days = check_min_age(min_age_days)
         if self._db.one("SELECT 1 FROM repos WHERE url = ?", (url,)):
             raise RepositoryError("that repository is already tracked")
 
@@ -293,8 +411,8 @@ class RepositoryStore:
         self._db.execute(
             """INSERT INTO repos
                    (id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref,
-                    auto_update, hacs_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    auto_update, min_age_days, hacs_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 repo_id,
                 url,
@@ -306,9 +424,11 @@ class RepositoryStore:
                 ref_kind,
                 pinned_ref,
                 int(auto_update),
+                min_age_days,
                 json.dumps(manifest.__dict__, default=str),
             ),
         )
+        await self._observe(repo_id)
         await self.refresh_available(repo_id)
         _LOGGER.info("Tracking %s/%s as %s", owner, name, resolved.value)
         return self.get(repo_id)
@@ -317,6 +437,7 @@ class RepositoryStore:
         repo = self.get(repo_id)
         try:
             await self._git.mirror(repo_id, repo.url, self._auth_for(repo.credential_id))
+            await self._observe(repo_id)
             await self.refresh_available(repo_id)
         except (GitError, RepositoryError) as err:
             self._db.execute(
@@ -328,6 +449,26 @@ class RepositoryStore:
 
     async def available_refs(self, repo_id: str) -> list[Ref]:
         return await self._git.local_refs(repo_id)
+
+    async def ref_ages(self, repo_id: str) -> list[dict[str, object]]:
+        """Every branch and tag, with how long its commit has been public and whether the
+        repository's minimum release age lets it in."""
+        repo = self.get(repo_id)
+        refs = await self._git.local_refs(repo_id)
+        book = self._book(repo, refs)
+        rows = []
+        for ref in refs:
+            first_seen = book.first_seen(ref.kind, ref.name, ref.sha)
+            published = book.published.get(ref.name) if ref.kind == "tag" else None
+            rows.append(
+                {
+                    **ref.as_dict(),
+                    "first_seen": stamp(first_seen) if first_seen else None,
+                    "published_at": stamp(published) if published else None,
+                    **book.verdict(ref.sha).as_dict(),
+                }
+            )
+        return rows
 
     async def releases(self, repo_id: str) -> list[Release]:
         """Release metadata where the host offers an API, otherwise an empty list."""
@@ -343,7 +484,13 @@ class RepositoryStore:
             return []
 
     async def _fetch_zip_release(
-        self, repo: Repo, target: Target, manifest: HacsManifest, staging: Path, workdir: Path
+        self,
+        repo: Repo,
+        target: Target,
+        manifest: HacsManifest,
+        staging: Path,
+        workdir: Path,
+        book: AgeBook,
     ) -> None:
         """Prefer the published archive, falling back to the git tree when unavailable.
 
@@ -370,6 +517,14 @@ class RepositoryStore:
             await self._git.export(repo.id, target.sha, staging)
             return
 
+        # An archive can be replaced at any time without touching git, so under a minimum
+        # release age it has to be old enough too. The host records when it was uploaded.
+        uploaded = parse(asset.updated_at)
+        if book.enforced and uploaded is not None:
+            verdict = book.judge(target.sha, uploaded, ASSET)
+            if not verdict.eligible:
+                raise TooYoung(repo.slug, f"The release archive {asset.name} of {tag}", verdict)
+
         archive = workdir / asset.name
         await self._hosts.download(repo.host, asset.url, archive, auth)
         extract_zip(archive, staging)
@@ -379,9 +534,15 @@ class RepositoryStore:
         repo = self.get(repo_id)
         auth = self._auth_for(repo.credential_id)
         await self._git.mirror(repo_id, repo.url, auth)
+        await self._observe(repo_id)
+        repo = self.get(repo_id)
 
         refs = await self._git.local_refs(repo_id)
-        target = await self._install_target(repo, ref, refs)
+        if repo.min_age_days:
+            await self._update_release_dates(repo)
+        book = self._book(repo, refs)
+        target = await self._install_target(repo, ref, refs, book)
+        await self._admit(repo, target, book)
         # Everything below reads the resolved commit, so a ref that moves mid-install cannot
         # change what is installed.
         sha, version = target.sha, target.version
@@ -392,7 +553,7 @@ class RepositoryStore:
         with tempfile.TemporaryDirectory(prefix="psm-install-") as tmp:
             staging = Path(tmp) / "tree"
             if manifest.zip_release:
-                await self._fetch_zip_release(repo, target, manifest, staging, Path(tmp))
+                await self._fetch_zip_release(repo, target, manifest, staging, Path(tmp), book)
             else:
                 await self._git.export(repo_id, sha, staging)
             layout = plan(category, staging, repo.name, manifest, self._targets)
@@ -410,7 +571,7 @@ class RepositoryStore:
                 WHERE id = ?""",
             (sha, version, version, sha, repo_id),
         )
-        await self.refresh_available(repo_id)
+        await self.refresh_available(repo_id, fetch_releases=False)
         _LOGGER.info("Installed %s at %s", repo.slug, version)
         return result
 
@@ -451,8 +612,10 @@ class RepositoryStore:
         category: Category | None = None,
         clear_pin: bool = False,
         hot_reload: bool | None = None,
+        min_age_days: int | None | object = UNSET,
     ) -> Repo:
         repo = self.get(repo_id)
+        new_min_age = repo.min_age_days if min_age_days is UNSET else check_min_age(min_age_days)
 
         # An empty string means "no credential". Storing it would break the foreign
         # key onto credentials, so it has to become NULL.
@@ -471,7 +634,8 @@ class RepositoryStore:
         self._db.execute(
             """UPDATE repos
                   SET credential_id = ?, ref_kind = ?, pinned_ref = ?, auto_update = ?,
-                      category = ?, hot_reload = ?, updated_at = datetime('now')
+                      category = ?, hot_reload = ?, min_age_days = ?,
+                      updated_at = datetime('now')
                 WHERE id = ?""",
             (
                 new_credential,
@@ -480,9 +644,35 @@ class RepositoryStore:
                 int(repo.auto_update if auto_update is None else auto_update),
                 (category.value if category else repo.category),
                 int(repo.hot_reload if hot_reload is None else hot_reload),
+                new_min_age,
                 repo_id,
             ),
         )
+        return self.get(repo_id)
+
+    def add_exception(self, repo_id: str, sha: str, note: str | None = None) -> Repo:
+        """Let one exact commit in before it reaches the minimum release age."""
+        self.get(repo_id)
+        sha = sha.strip().lower()
+        if not _FULL_SHA.fullmatch(sha):
+            raise RepositoryError("an exception needs the commit's full 40 character hash")
+        note = (note or "").strip()[:500] or None
+        self._db.execute(
+            """INSERT INTO age_exceptions (repo_id, sha, note, added_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT (repo_id, sha) DO UPDATE SET note = excluded.note""",
+            (repo_id, sha, note, stamp(self._clock())),
+        )
+        _LOGGER.info("Minimum release age exception for %s at %s", self.get(repo_id).slug, sha)
+        return self.get(repo_id)
+
+    def remove_exception(self, repo_id: str, sha: str) -> Repo:
+        self.get(repo_id)
+        cursor = self._db.execute(
+            "DELETE FROM age_exceptions WHERE repo_id = ? AND sha = ?",
+            (repo_id, sha.strip().lower()),
+        )
+        if cursor.rowcount == 0:
+            raise UnknownRepository(f"no exception for {sha}")
         return self.get(repo_id)
 
     def _auth_for(self, credential_id: str | None) -> Auth | None:
@@ -508,23 +698,177 @@ class RepositoryStore:
             _LOGGER.info("No tags found, falling back to the default branch")
         return await self._git.default_branch(repo_id)
 
-    async def _install_target(self, repo: Repo, ref: str | None, refs: list[Ref]) -> Target:
+    async def _install_target(
+        self, repo: Repo, ref: str | None, refs: list[Ref], book: AgeBook
+    ) -> Target:
         """What an install puts on disk: an explicit ref, the pin, or the tracked channel."""
         explicit = ref or (repo.pinned_ref if repo.pinned else None)
         if explicit:
             sha = await self._resolve(repo, explicit)
             return Target(explicit, sha, version_label(explicit, sha, refs))
 
+        availability = await self._availability(repo, refs, book)
+        if availability.available is not None:
+            return availability.available
+        if availability.held is not None:
+            held = availability.held
+            raise TooYoung(
+                repo.slug, held.version, await self._commit_verdict(repo, book, held.sha)
+            )
+
         if repo.ref_kind == "tag":
-            newest = latest_tag(refs)
-            if newest:
-                return Target(newest, next(r.sha for r in refs if r.name == newest), newest)
             _LOGGER.info("No tags found, falling back to the default branch")
             branch = await self._git.default_branch(repo.id)
         else:
             branch = repo.pinned_ref or await self._git.default_branch(repo.id)
         sha = await self._resolve(repo, branch)
         return Target(branch, sha, branch_version(branch, sha))
+
+    async def _availability(self, repo: Repo, refs: list[Ref], book: AgeBook) -> Availability:
+        """The newest release the minimum release age lets in, and what it holds back.
+
+        Never older than what is installed: an install that was let in early (or a prerelease
+        installed by hand) is not offered a downgrade."""
+        if repo.ref_kind == "tag":
+            tags = [r for r in refs if r.kind == "tag"]
+            stable = [r for r in tags if not _PRERELEASE.search(r.name)]
+            pool = sorted(stable or tags, key=lambda r: version_key(r.name), reverse=True)
+            if not pool:
+                return Availability(None)
+            newest = pool[0]
+            chosen = next((r for r in pool if book.verdict(r.sha).eligible), None)
+            available = Target(chosen.name, chosen.sha, chosen.name) if chosen else None
+            if repo.installed_ref and _installed_is_newer(
+                repo, refs, chosen.name if chosen else None
+            ):
+                available = self._installed_target(repo)
+            if chosen is not None and chosen.sha == newest.sha:
+                return Availability(available)
+            if _installed_is_newer(repo, refs, newest.name, or_same=True):
+                return Availability(available)
+            return Availability(
+                available,
+                Target(newest.name, newest.sha, newest.name),
+                book.verdict(newest.sha).eligible_at,
+            )
+
+        branch = repo.pinned_ref or await self._git.default_branch(repo.id)
+        head = next((r for r in refs if r.kind == "branch" and r.name == branch), None)
+        if head is None:
+            return Availability(None)
+        tip = Target(branch, head.sha, branch_version(branch, head.sha))
+        verdict = book.verdict(head.sha)
+        if verdict.eligible:
+            return Availability(tip)
+
+        # The head is too new: fall back to the newest earlier head that is old enough and
+        # still on the branch, so a rolling repository rolls with a delay.
+        available = None
+        for sha in book.branch_history(branch):
+            if sha == head.sha or not book.verdict(sha).eligible:
+                continue
+            if await self._git.is_ancestor(repo.id, sha, head.sha):
+                available = Target(sha, sha, branch_version(branch, sha))
+                break
+        installed = repo.installed_ref
+        if installed and (available is None or available.sha != installed):
+            if installed == head.sha:
+                return Availability(self._installed_target(repo))
+            later = available is None or await self._git.is_ancestor(
+                repo.id, available.sha, installed
+            )
+            if later and await self._git.is_ancestor(repo.id, installed, head.sha):
+                available = self._installed_target(repo)
+        return Availability(available, tip, verdict.eligible_at)
+
+    @staticmethod
+    def _installed_target(repo: Repo) -> Target:
+        sha = repo.installed_ref or ""
+        return Target(sha, sha, repo.installed_version or sha[:7])
+
+    def _book(self, repo: Repo, refs: list[Ref]) -> AgeBook:
+        sightings = [
+            Sighting(
+                kind=row["kind"],
+                name=row["name"],
+                sha=row["sha"],
+                first_seen=parse(row["first_seen"]) or self._clock(),
+                absent_at=parse(row["absent_at"]),
+            )
+            for row in self._db.all("SELECT * FROM ref_sightings WHERE repo_id = ?", (repo.id,))
+        ]
+        published = {
+            row["tag"]: moment
+            for row in self._db.all(
+                "SELECT tag, published_at FROM release_dates WHERE repo_id = ?", (repo.id,)
+            )
+            if (moment := parse(row["published_at"])) is not None
+        }
+        return AgeBook(
+            min_age_days=repo.min_age_days,
+            sightings=sightings,
+            published=published,
+            exceptions=frozenset(e.sha for e in repo.age_exceptions),
+            refs=refs,
+            now=self._clock(),
+        )
+
+    async def _commit_verdict(self, repo: Repo, book: AgeBook, sha: str) -> Verdict:
+        """A commit's verdict. One that was never a branch or tag head takes the clock of the
+        oldest head it is part of, since it was public from then on."""
+        verdict = book.verdict(sha)
+        if verdict.since is not None or verdict.exempt or not book.enforced:
+            return verdict
+        for tip, since, source in book.oldest_first():
+            if await self._git.is_ancestor(repo.id, sha, tip):
+                return book.judge(sha, since, source)
+        return verdict
+
+    async def _admit(self, repo: Repo, target: Target, book: AgeBook) -> None:
+        """Refuse a commit younger than the repository's minimum release age."""
+        if not book.enforced:
+            return
+        verdict = await self._commit_verdict(repo, book, target.sha)
+        if not verdict.eligible:
+            raise TooYoung(repo.slug, target.version, verdict)
+
+    async def _observe(self, repo_id: str) -> None:
+        """Record when each ref was first seen at its commit, which starts the clock for the
+        minimum release age. Called after every fetch."""
+        repo = self.get(repo_id)
+        refs = await self._git.local_refs(repo_id)
+        now = stamp(self._clock())
+        with self._db.transaction() as conn:
+            conn.executemany(
+                """INSERT OR IGNORE INTO ref_sightings
+                       (repo_id, kind, name, sha, first_seen, absent_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                [(repo_id, r.kind, r.name, r.sha, now, repo.last_observed) for r in refs],
+            )
+            conn.execute("UPDATE repos SET last_observed = ? WHERE id = ?", (now, repo_id))
+
+    async def _update_release_dates(self, repo: Repo) -> None:
+        """Keep the host's publication dates, where the host has an API."""
+        if not self._hosts.supports_api(repo.host):
+            return
+        try:
+            releases = await self._hosts.releases(
+                repo.host, repo.owner, repo.name, self._auth_for(repo.credential_id)
+            )
+        except (HostError, VaultError) as err:
+            _LOGGER.info("Release dates unavailable for %s: %s", repo.slug, err)
+            return
+        rows = [
+            (repo.id, r.tag, stamp(moment))
+            for r in releases
+            if r.tag and (moment := parse(r.published_at)) is not None
+        ]
+        with self._db.transaction() as conn:
+            conn.executemany(
+                """INSERT INTO release_dates (repo_id, tag, published_at) VALUES (?, ?, ?)
+                   ON CONFLICT (repo_id, tag) DO UPDATE SET published_at = excluded.published_at""",
+                rows,
+            )
 
     async def _resolve(self, repo: Repo, ref: str) -> str:
         try:
@@ -547,6 +891,7 @@ class RepositoryStore:
             except (GitError, VaultError) as err:
                 _LOGGER.info("Could not fetch %s to look for %s: %s", repo.slug, ref, err)
                 raise first from None
+            await self._observe(repo_id)
             return await self._normalise_ref(repo_id, repo.slug, ref, kind)
 
     async def _normalise_ref(self, repo_id: str, slug: str, ref: str, kind: str) -> str:
@@ -639,27 +984,33 @@ class RepositoryStore:
         except HomeAssistantError as err:
             _LOGGER.warning("Home Assistant call failed: %s", err)
 
-    async def refresh_available(self, repo_id: str) -> None:
+    async def refresh_available(self, repo_id: str, *, fetch_releases: bool = True) -> None:
         """Record what the tracked ref currently points at.
 
         For a tag that is the newest tag. For a branch it is the branch head, so a
         rolling release reports an update whenever the branch moves, which is the
         whole point of tracking one.
+
+        Under a minimum release age only commits old enough (or excepted) count, and the
+        newest one held back is recorded with the moment it becomes eligible. A pin does not
+        change what is available: a newer release is still reported, it just isn't installed.
         """
         repo = self.get(repo_id)
+        if repo.last_observed is None:
+            # Mirrored before sightings were recorded: what it holds now is the baseline.
+            await self._observe(repo_id)
+            repo = self.get(repo_id)
+        if repo.min_age_days and fetch_releases:
+            await self._update_release_dates(repo)
         refs = await self._git.local_refs(repo_id)
-        available, available_ref = repo.installed_version, repo.installed_ref
+        availability = await self._availability(repo, refs, self._book(repo, refs))
 
-        if repo.ref_kind == "tag":
-            newest = latest_tag(refs)
-            if newest and not _installed_is_newer(repo, refs, newest):
-                available = newest
-                available_ref = next(r.sha for r in refs if r.name == newest)
-        else:
-            target = repo.pinned_ref or await self._git.default_branch(repo_id)
-            head = next((r for r in refs if r.kind == "branch" and r.name == target), None)
-            if head:
-                available, available_ref = branch_version(target, head.sha), head.sha
+        available, available_ref = repo.installed_version, repo.installed_ref
+        if availability.available is not None:
+            available = availability.available.version
+            available_ref = availability.available.sha
+        held = availability.held
+        held_until = availability.held_until
 
         pinned_label = None
         if repo.pinned and repo.pinned_ref:
@@ -673,14 +1024,29 @@ class RepositoryStore:
         self._db.execute(
             """UPDATE repos
                   SET available_version = ?, available_ref = ?, pinned_label = ?,
+                      held_back_version = ?, held_back_ref = ?, held_back_until = ?,
                       last_checked = datetime('now'), last_error = NULL
                 WHERE id = ?""",
-            (available, available_ref, pinned_label, repo_id),
+            (
+                available,
+                available_ref,
+                pinned_label,
+                held.version if held else None,
+                held.sha if held else None,
+                stamp(held_until) if held and held_until else None,
+                repo_id,
+            ),
         )
 
 
-def _installed_is_newer(repo: Repo, refs: list[Ref], candidate: str) -> bool:
-    """Whether the installed commit carries a tag newer than candidate, as after installing a
-    prerelease by hand. Offering candidate then would be a downgrade, not an update."""
+def _installed_is_newer(
+    repo: Repo, refs: list[Ref], candidate: str | None, *, or_same: bool = False
+) -> bool:
+    """Whether the installed commit carries a tag newer than candidate (or as new, with or_same),
+    as after installing a prerelease by hand or a release let in early. Offering candidate then
+    would be a downgrade, not an update. Nothing at all is older than an install."""
     installed = [r.name for r in refs if r.kind == "tag" and r.sha == repo.installed_ref]
-    return any(version_key(tag) > version_key(candidate) for tag in installed)
+    if candidate is None:
+        return bool(installed)
+    key = version_key(candidate)
+    return any(version_key(tag) > key or (or_same and tag == candidate) for tag in installed)

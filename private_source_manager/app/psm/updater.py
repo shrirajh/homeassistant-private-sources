@@ -25,6 +25,7 @@ class UpdateSummary:
     skipped_locked: int = 0
     updates: list[str] = field(default_factory=list)
     upgraded: list[str] = field(default_factory=list)
+    held_back: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
@@ -33,6 +34,7 @@ class UpdateSummary:
             "skipped_locked": self.skipped_locked,
             "updates": self.updates,
             "upgraded": self.upgraded,
+            "held_back": self.held_back,
             "failed": self.failed,
         }
 
@@ -69,6 +71,11 @@ class Updater:
                 continue
 
             summary.checked += 1
+            if refreshed.held_back_version:
+                until = (refreshed.held_back_until or "unknown").replace("T", " ")
+                summary.held_back.append(
+                    f"{refreshed.slug} {refreshed.held_back_version} (until {until})"
+                )
             if not refreshed.update_available:
                 continue
 

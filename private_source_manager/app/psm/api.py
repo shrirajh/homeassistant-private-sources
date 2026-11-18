@@ -16,7 +16,7 @@ from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
 from .hass import HomeAssistantError
 from .hosts import HostError
-from .repos import RepositoryError, UnknownRepository
+from .repos import RepositoryError, TooYoung, UnknownRepository
 from .sshkeys import InvalidKeyMaterial
 from .vault import (
     InvalidPassphrase,
@@ -62,6 +62,10 @@ async def error_middleware(request: web.Request, handler: Handler) -> web.Stream
         return web.json_response({"error": str(err), "code": "UnknownRepository"}, status=404)
     except ContentError as err:
         return web.json_response({"error": str(err), "code": "ContentError"}, status=400)
+    except TooYoung as err:
+        return web.json_response(
+            {"error": str(err), "code": "TooYoung", **err.as_dict()}, status=409
+        )
     except RepositoryError as err:
         return web.json_response({"error": str(err), "code": "RepositoryError"}, status=400)
     except HomeAssistantError as err:
@@ -326,6 +330,7 @@ async def add_repo(request: web.Request) -> web.Response:
         ref_kind=ref_kind,
         pinned_ref=payload.get("pinned_ref") or None,
         auto_update=bool(payload.get("auto_update", False)),
+        min_age_days=payload.get("min_age_days"),
     )
     return web.json_response(repo.as_dict(), status=201)
 
@@ -340,7 +345,7 @@ async def patch_repo(request: web.Request) -> web.Response:
 
     # Absent keys must leave the field alone, while an explicit empty value clears it.
     optional: dict[str, Any] = {}
-    for key in ("credential_id", "pinned_ref"):
+    for key in ("credential_id", "pinned_ref", "min_age_days"):
         if key in payload:
             optional[key] = payload[key]
 
@@ -375,8 +380,28 @@ async def patch_repo(request: web.Request) -> web.Response:
 
 
 async def repo_refs(request: web.Request) -> web.Response:
-    refs = await request.app[REPOS].available_refs(request.match_info["rid"])
-    return web.json_response([r.as_dict() for r in refs])
+    return web.json_response(await request.app[REPOS].ref_ages(request.match_info["rid"]))
+
+
+async def add_age_exception(request: web.Request) -> web.Response:
+    payload = await body(request)
+    store = request.app[REPOS]
+    note = payload.get("note")
+    if note is not None and not isinstance(note, str):
+        raise ApiError(400, "note must be a string")
+    repo = store.add_exception(request.match_info["rid"], field(payload, "sha"), note)
+    # An exception can change what counts as available.
+    with contextlib.suppress(GitError):
+        await store.refresh_available(repo.id)
+    return web.json_response(store.get(repo.id).as_dict(), status=201)
+
+
+async def remove_age_exception(request: web.Request) -> web.Response:
+    store = request.app[REPOS]
+    repo = store.remove_exception(request.match_info["rid"], request.match_info["sha"])
+    with contextlib.suppress(GitError):
+        await store.refresh_available(repo.id)
+    return web.json_response(store.get(repo.id).as_dict())
 
 
 async def repo_releases(request: web.Request) -> web.Response:
@@ -471,6 +496,8 @@ def register(app: web.Application) -> None:
     app.router.add_patch("/api/repos/{rid}", patch_repo)
     app.router.add_delete("/api/repos/{rid}", delete_repo)
     app.router.add_get("/api/repos/{rid}/refs", repo_refs)
+    app.router.add_post("/api/repos/{rid}/age-exceptions", add_age_exception)
+    app.router.add_delete("/api/repos/{rid}/age-exceptions/{sha}", remove_age_exception)
     app.router.add_get("/api/repos/{rid}/releases", repo_releases)
     app.router.add_post("/api/repos/{rid}/refresh", refresh_repo)
     app.router.add_post("/api/repos/{rid}/install", install_repo)

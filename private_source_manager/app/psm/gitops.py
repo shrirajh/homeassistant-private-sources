@@ -174,6 +174,24 @@ class Git:
         )
         return out.strip()
 
+    async def is_ancestor(self, repo_id: str, ancestor: str, descendant: str) -> bool:
+        """Whether ancestor is reachable from descendant (a commit is its own ancestor)."""
+        try:
+            await self._text(
+                [
+                    "git",
+                    "--git-dir",
+                    str(self.mirror_path(repo_id)),
+                    "merge-base",
+                    "--is-ancestor",
+                    ancestor,
+                    descendant,
+                ]
+            )
+        except GitError:
+            return False
+        return True
+
     async def ls_tree(self, repo_id: str, ref: str) -> list[str]:
         out = await self._text(
             [
