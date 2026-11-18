@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- Integrations published as a `zip_release` archive with their files at the archive's root
+  (as HACS expects) install again; they failed with "no custom_components/<domain> directory
+  found".
+
 ## 0.3.0
 
 - Restart-free integration updates. A helper integration (`psm_reloader`, installed from the
