@@ -139,6 +139,69 @@ Tag selection prefers stable releases and orders numerically, so `v1.10.0` is ne
 `v1.2.0`. A repository can instead track a branch, or be pinned to an exact tag, branch or
 commit.
 
+An update means a different commit: a second tag on the commit you already run is not an
+update, and if you installed something newer by hand (a prerelease, or a release let in
+early, see below), the older newest stable release is not offered as one.
+
+## Pins
+
+A pin holds a repository at one tag or commit. Pin a commit by its hash (an abbreviation is
+expanded and stored in full, since a short one could later match a second commit); the pin
+has to exist in the repository, and the add-on fetches once to look for it before refusing.
+A commit is shown with the tags that point at it, for example `v1.2.3 (3f1469c)`.
+
+Automatic updates never move a pin. Newer releases are still reported, in the panel as
+"available, pinned" and in the update notification with the pin they are waiting on, but
+nothing is installed until you change or clear the pin. For a `zip_release` repository a
+commit pin installs the git tree at that commit, because release archives belong to tags.
+
+## Minimum release age
+
+For third party repositories you can hold back new releases until they have been public for
+a number of days, because a compromised release is usually noticed and pulled within days.
+It is off by default and set per repository under **Minimum release age**.
+
+While it is on:
+
+- The available version is the newest release that is old enough, so update notifications and
+  **auto update** only ever see those. The newest release held back is shown with the moment
+  it becomes eligible. A rolling repository installs the newest earlier head of its branch
+  that is old enough.
+- Every install of a younger commit is refused, including installing a ref by hand and
+  installing a pin. The error gives the commit's age, the age required and when it can be
+  installed.
+- A `zip_release` archive has to be old enough as well, by the time the host says it was
+  uploaded, because an archive can be replaced without changing git.
+
+**How age is measured.** Never from the dates inside git: commit, author and tag dates are
+written by whoever makes the commit and can say anything. A commit's clock starts at the
+earliest of:
+
+- the host's publication date of a release of a tag that points at it (GitHub and GitLab,
+  read through their APIs; public repositories need no token), and
+- the moment this add-on first saw a branch or tag point at it. Every fetch records each
+  branch and tag with its commit.
+
+A release date only counts if it fits what the add-on saw. If the add-on looked at the
+repository after the release was published and the tag did not yet point at this commit, the
+tag was moved (or an old release re-pointed at a new tag), so only the add-on's own sighting
+counts. Moving a tag therefore starts a new clock. A commit that was never at the head of a
+branch or tag takes the clock of the oldest head it is part of; one on no branch or tag at
+all, such as a commit that only exists in a pull request, has no clock and needs an
+exception.
+
+When a repository is added, everything in it is first seen at that moment, so without
+release dates from the host nothing in it is old enough until the minimum age has passed.
+With release dates, existing releases count from their publication, which the add-on cannot
+cross-check for tags that moved before it started watching. Repositories tracked before this
+feature existed start their clocks at the first check after updating the add-on, so turning
+it on later uses whatever history has been recorded by then.
+
+**Exceptions.** For an urgent fix, add an exception: the full 40 character hash of one commit
+and a note saying why. That exact commit can then be installed straight away, automatically
+too; any other commit, including a later one, still waits. **Allow early** next to a held back
+ref fills in its commit for you.
+
 ## Uninstalling content
 
 Every installed file is recorded with its sha256. Uninstall removes only files that still
