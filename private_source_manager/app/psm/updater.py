@@ -72,6 +72,14 @@ class Updater:
             if not refreshed.update_available:
                 continue
 
+            if refreshed.pinned:
+                # Reported, never installed: a pin only moves when someone moves it.
+                pin = refreshed.pinned_label or refreshed.pinned_ref
+                summary.updates.append(
+                    f"{refreshed.slug} {refreshed.available_version} (pinned to {pin})"
+                )
+                continue
+
             summary.updates.append(f"{refreshed.slug} {refreshed.available_version}")
             if refreshed.auto_update:
                 await self._auto_update(refreshed, summary)

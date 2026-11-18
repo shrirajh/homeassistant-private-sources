@@ -246,3 +246,18 @@ async def test_a_broken_repository_does_not_stop_the_sweep(
     assert broken.slug in summary.failed
     assert summary.checked == 1
     assert summary.updates == [f"{good.slug} v1.1.0"]
+
+
+async def test_auto_update_never_moves_a_pin(harness: Harness, source: Path) -> None:
+    repo = await harness.repos.add(source.as_uri(), pinned_ref="v1.0.0", auto_update=True)
+    await harness.repos.install(repo.id)
+    _release(source, "1.1.0")
+
+    summary = await harness.updater.run_once()
+
+    assert summary.upgraded == []
+    assert summary.updates == [f"{repo.slug} v1.1.0 (pinned to v1.0.0)"]
+    installed = harness.targets.ha_config_dir / "custom_components" / "demo" / "sensor.py"
+    assert installed.read_text(encoding="utf-8") == "VERSION = '1.0.0'"
+    assert "psm_auto_updated" not in harness.hass.ids()
+    assert harness.repos.get(repo.id).installed_version == "v1.0.0"

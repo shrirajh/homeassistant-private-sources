@@ -316,11 +316,14 @@ async def list_repos(request: web.Request) -> web.Response:
 
 async def add_repo(request: web.Request) -> web.Response:
     payload = await body(request)
+    ref_kind = str(payload.get("ref_kind") or "tag")
+    if ref_kind not in ("tag", "branch"):
+        raise ApiError(400, "ref_kind must be tag or branch")
     repo = await request.app[REPOS].add(
         field(payload, "url"),
         credential_id=payload.get("credential_id") or None,
         category=_category(payload.get("category")),
-        ref_kind=str(payload.get("ref_kind") or "tag"),
+        ref_kind=ref_kind,
         pinned_ref=payload.get("pinned_ref") or None,
         auto_update=bool(payload.get("auto_update", False)),
     )
@@ -341,9 +344,22 @@ async def patch_repo(request: web.Request) -> web.Response:
         if key in payload:
             optional[key] = payload[key]
 
+    ref_kind = payload.get("ref_kind")
+    if ref_kind not in (None, "", "tag", "branch"):
+        raise ApiError(400, "ref_kind must be tag or branch")
+
+    # A pin (or followed branch) has to exist; a commit is stored as its full hash.
+    pin = optional.get("pinned_ref")
+    if pin and not payload.get("clear_pin"):
+        if not isinstance(pin, str):
+            raise ApiError(400, "pinned_ref must be a string")
+        optional["pinned_ref"] = await store.check_ref(
+            request.match_info["rid"], pin, ref_kind or None
+        )
+
     repo = store.update_settings(
         request.match_info["rid"],
-        ref_kind=payload.get("ref_kind"),
+        ref_kind=ref_kind or None,
         auto_update=_optional_bool(payload, "auto_update"),
         hot_reload=_optional_bool(payload, "hot_reload"),
         category=_category(payload.get("category")),

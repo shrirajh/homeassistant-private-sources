@@ -19,12 +19,14 @@ from .gitops import Auth, Git, GitError, Ref
 from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
 from .installer import Installer, InstallResult, RemovalResult
+from .vault import VaultError
 
 _LOGGER = logging.getLogger(__name__)
 
 _SCP_LIKE = re.compile(r"^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$")
 _NUMBERS = re.compile(r"\d+")
 _PRERELEASE = re.compile(r"[-+._](alpha|beta|rc|dev|pre|snapshot)", re.IGNORECASE)
+_HEX = re.compile(r"[0-9a-fA-F]{4,40}")
 
 
 #: Distinguishes "this field was not supplied" from "set this field to nothing".
@@ -89,6 +91,34 @@ def branch_version(branch: str, sha: str) -> str:
     return f"{branch}@{sha[:7]}"
 
 
+def version_label(ref: str, sha: str, refs: list[Ref]) -> str:
+    """How an install of ref, which resolved to sha, is shown.
+
+    A tag stays a tag and a branch gets its head. Anything else, usually a commit, is named
+    after the tags that point at it, so a pin reads "v1.2.3 (3f1469c)" rather than a bare hash.
+    """
+    for r in refs:
+        if r.name == ref and r.kind == "tag":
+            return ref
+    for r in refs:
+        if r.name == ref and r.kind == "branch":
+            return branch_version(ref, sha)
+    tags = sorted(
+        {r.name for r in refs if r.kind == "tag" and r.sha == sha}, key=version_key, reverse=True
+    )
+    return f"{', '.join(tags)} ({sha[:7]})" if tags else sha[:7]
+
+
+@dataclass(frozen=True)
+class Target:
+    """What an install puts on disk: the ref as named, the commit it resolved to, and the
+    version recorded for it."""
+
+    ref: str
+    sha: str
+    version: str
+
+
 def _compare_versions(left: str, right: str) -> int:
     a, b = version_key(left)[0], version_key(right)[0]
     return (a > b) - (a < b)
@@ -108,6 +138,8 @@ class Repo:
     installed_ref: str | None
     installed_version: str | None
     available_version: str | None
+    available_ref: str | None
+    pinned_label: str | None
     auto_update: bool
     hot_reload: bool
     hacs_json: str | None
@@ -123,9 +155,17 @@ class Repo:
         return self.installed_ref is not None
 
     @property
+    def pinned(self) -> bool:
+        """Held at one tag or commit. A branch name in pinned_ref is the branch a rolling
+        repository follows, which moves, so that is not a pin."""
+        return self.ref_kind == "tag" and bool(self.pinned_ref)
+
+    @property
     def update_available(self) -> bool:
         if not self.installed or not self.available_version:
             return False
+        if self.available_ref and self.installed_ref:
+            return self.available_ref != self.installed_ref
         return self.available_version != self.installed_version
 
     def as_dict(self) -> dict[str, object]:
@@ -140,9 +180,12 @@ class Repo:
             "credential_id": self.credential_id,
             "ref_kind": self.ref_kind,
             "pinned_ref": self.pinned_ref,
+            "pinned": self.pinned,
+            "pinned_label": self.pinned_label,
             "installed_ref": self.installed_ref,
             "installed_version": self.installed_version,
             "available_version": self.available_version,
+            "available_ref": self.available_ref,
             "auto_update": self.auto_update,
             "hot_reload": self.hot_reload,
             "installed": self.installed,
@@ -154,8 +197,8 @@ class Repo:
 
 _SELECT = """
 SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref,
-       installed_ref, installed_version, available_version, auto_update, hot_reload, hacs_json,
-       last_checked, last_error
+       installed_ref, installed_version, available_version, available_ref, pinned_label,
+       auto_update, hot_reload, hacs_json, last_checked, last_error
   FROM repos
 """
 
@@ -174,6 +217,8 @@ def _to_repo(row) -> Repo:
         installed_ref=row["installed_ref"],
         installed_version=row["installed_version"],
         available_version=row["available_version"],
+        available_ref=row["available_ref"],
+        pinned_label=row["pinned_label"],
         auto_update=bool(row["auto_update"]),
         hot_reload=bool(row["hot_reload"]),
         hacs_json=row["hacs_json"],
@@ -228,7 +273,15 @@ class RepositoryStore:
         auth = self._auth_for(credential_id)
         await self._git.mirror(repo_id, url, auth)
 
-        ref = pinned_ref or await self._pick_ref(repo_id, ref_kind, None)
+        if pinned_ref:
+            try:
+                pinned_ref = await self._normalise_ref(
+                    repo_id, f"{owner}/{name}", pinned_ref, ref_kind
+                )
+            except RepositoryError:
+                self._git.forget_mirror(repo_id)
+                raise
+        ref = pinned_ref or await self._pick_ref(repo_id, ref_kind)
         manifest = await self._manifest(repo_id, ref)
         resolved = category or detect(await self._git.ls_tree(repo_id, ref), manifest)
         if resolved is None:
@@ -290,9 +343,12 @@ class RepositoryStore:
             return []
 
     async def _fetch_zip_release(
-        self, repo: Repo, tag: str, manifest: HacsManifest, staging: Path, workdir: Path
+        self, repo: Repo, target: Target, manifest: HacsManifest, staging: Path, workdir: Path
     ) -> None:
-        """Prefer the published archive, falling back to the git tree when unavailable."""
+        """Prefer the published archive, falling back to the git tree when unavailable.
+
+        Releases are looked up by tag name, so a commit pin always installs the git tree."""
+        tag = target.ref
         auth = self._auth_for(repo.credential_id)
         try:
             releases = await self._hosts.releases(repo.host, repo.owner, repo.name, auth)
@@ -311,7 +367,7 @@ class RepositoryStore:
 
         if asset is None:
             _LOGGER.info("No release archive for %s at %s, using the git tree", repo.slug, tag)
-            await self._git.export(repo.id, tag, staging)
+            await self._git.export(repo.id, target.sha, staging)
             return
 
         archive = workdir / asset.name
@@ -324,9 +380,12 @@ class RepositoryStore:
         auth = self._auth_for(repo.credential_id)
         await self._git.mirror(repo_id, repo.url, auth)
 
-        target = ref or repo.pinned_ref or await self._pick_ref(repo_id, repo.ref_kind, repo)
-        sha = await self._git.resolve(repo_id, target)
-        manifest = await self._manifest(repo_id, target)
+        refs = await self._git.local_refs(repo_id)
+        target = await self._install_target(repo, ref, refs)
+        # Everything below reads the resolved commit, so a ref that moves mid-install cannot
+        # change what is installed.
+        sha, version = target.sha, target.version
+        manifest = await self._manifest(repo_id, sha)
         await self._check_core_version(manifest)
 
         category = Category(repo.category)
@@ -335,22 +394,21 @@ class RepositoryStore:
             if manifest.zip_release:
                 await self._fetch_zip_release(repo, target, manifest, staging, Path(tmp))
             else:
-                await self._git.export(repo_id, target, staging)
+                await self._git.export(repo_id, sha, staging)
             layout = plan(category, staging, repo.name, manifest, self._targets)
             result = self._installer.apply(repo_id, layout)
 
-        version = target if repo.ref_kind == "tag" else branch_version(target, sha)
         await self._after_install(layout.resource_url, layout.addon_slug, version)
         if category is Category.INTEGRATION:
-            reloaded, note = await self._hot_reload(repo, layout, target)
+            reloaded, note = await self._hot_reload(repo, layout, sha)
             result = dataclasses.replace(result, reloaded=reloaded, reload_note=note)
 
         self._db.execute(
             """UPDATE repos
                   SET installed_ref = ?, installed_version = ?, available_version = ?,
-                      last_error = NULL, updated_at = datetime('now')
+                      available_ref = ?, last_error = NULL, updated_at = datetime('now')
                 WHERE id = ?""",
-            (sha, version, version, repo_id),
+            (sha, version, version, sha, repo_id),
         )
         await self.refresh_available(repo_id)
         _LOGGER.info("Installed %s at %s", repo.slug, version)
@@ -440,16 +498,73 @@ class RepositoryStore:
     def auth_for_repo(self, repo: Repo) -> Auth | None:
         return self._auth_for(repo.credential_id)
 
-    async def _pick_ref(self, repo_id: str, ref_kind: str, repo: Repo | None) -> str:
+    async def _pick_ref(self, repo_id: str, ref_kind: str) -> str:
+        """The ref a new repository is inspected at, to detect what it contains."""
         refs = await self._git.local_refs(repo_id)
         if ref_kind == "tag":
             newest = latest_tag(refs)
             if newest:
                 return newest
             _LOGGER.info("No tags found, falling back to the default branch")
-        if repo is not None and repo.pinned_ref:
-            return repo.pinned_ref
         return await self._git.default_branch(repo_id)
+
+    async def _install_target(self, repo: Repo, ref: str | None, refs: list[Ref]) -> Target:
+        """What an install puts on disk: an explicit ref, the pin, or the tracked channel."""
+        explicit = ref or (repo.pinned_ref if repo.pinned else None)
+        if explicit:
+            sha = await self._resolve(repo, explicit)
+            return Target(explicit, sha, version_label(explicit, sha, refs))
+
+        if repo.ref_kind == "tag":
+            newest = latest_tag(refs)
+            if newest:
+                return Target(newest, next(r.sha for r in refs if r.name == newest), newest)
+            _LOGGER.info("No tags found, falling back to the default branch")
+            branch = await self._git.default_branch(repo.id)
+        else:
+            branch = repo.pinned_ref or await self._git.default_branch(repo.id)
+        sha = await self._resolve(repo, branch)
+        return Target(branch, sha, branch_version(branch, sha))
+
+    async def _resolve(self, repo: Repo, ref: str) -> str:
+        try:
+            return await self._git.resolve(repo.id, ref)
+        except GitError as err:
+            raise RepositoryError(f"{ref} is not a branch, tag or commit in {repo.slug}") from err
+
+    async def check_ref(self, repo_id: str, ref: str, ref_kind: str | None = None) -> str:
+        """Validate a ref about to become the pin (or the followed branch); return it as stored.
+
+        It has to resolve in the mirror. If it does not, the mirror is fetched once in case the
+        ref is newer than the last check."""
+        repo = self.get(repo_id)
+        kind = ref_kind or repo.ref_kind
+        try:
+            return await self._normalise_ref(repo_id, repo.slug, ref, kind)
+        except RepositoryError as first:
+            try:
+                await self._git.mirror(repo_id, repo.url, self._auth_for(repo.credential_id))
+            except (GitError, VaultError) as err:
+                _LOGGER.info("Could not fetch %s to look for %s: %s", repo.slug, ref, err)
+                raise first from None
+            return await self._normalise_ref(repo_id, repo.slug, ref, kind)
+
+    async def _normalise_ref(self, repo_id: str, slug: str, ref: str, kind: str) -> str:
+        ref = ref.strip()
+        refs = await self._git.local_refs(repo_id)
+        if kind == "branch":
+            if not any(r.kind == "branch" and r.name == ref for r in refs):
+                raise RepositoryError(f"{ref} is not a branch in {slug}")
+            return ref
+        try:
+            sha = await self._git.resolve(repo_id, ref)
+        except GitError as err:
+            raise RepositoryError(f"{ref} is not a branch, tag or commit in {slug}") from err
+        # A commit is stored in full: an abbreviation can later match a second commit, and for
+        # a short one an attacker can manufacture that.
+        if _HEX.fullmatch(ref) and not any(r.name == ref for r in refs):
+            return sha
+        return ref
 
     async def _manifest(self, repo_id: str, ref: str) -> HacsManifest:
         try:
@@ -533,17 +648,39 @@ class RepositoryStore:
         """
         repo = self.get(repo_id)
         refs = await self._git.local_refs(repo_id)
+        available, available_ref = repo.installed_version, repo.installed_ref
 
         if repo.ref_kind == "tag":
-            available = latest_tag(refs) or repo.installed_version
+            newest = latest_tag(refs)
+            if newest and not _installed_is_newer(repo, refs, newest):
+                available = newest
+                available_ref = next(r.sha for r in refs if r.name == newest)
         else:
             target = repo.pinned_ref or await self._git.default_branch(repo_id)
             head = next((r for r in refs if r.kind == "branch" and r.name == target), None)
-            available = branch_version(target, head.sha) if head else repo.installed_version
+            if head:
+                available, available_ref = branch_version(target, head.sha), head.sha
+
+        pinned_label = None
+        if repo.pinned and repo.pinned_ref:
+            try:
+                sha = await self._git.resolve(repo_id, repo.pinned_ref)
+            except GitError:
+                pinned_label = repo.pinned_ref
+            else:
+                pinned_label = version_label(repo.pinned_ref, sha, refs)
 
         self._db.execute(
             """UPDATE repos
-                  SET available_version = ?, last_checked = datetime('now'), last_error = NULL
+                  SET available_version = ?, available_ref = ?, pinned_label = ?,
+                      last_checked = datetime('now'), last_error = NULL
                 WHERE id = ?""",
-            (available, repo_id),
+            (available, available_ref, pinned_label, repo_id),
         )
+
+
+def _installed_is_newer(repo: Repo, refs: list[Ref], candidate: str) -> bool:
+    """Whether the installed commit carries a tag newer than candidate, as after installing a
+    prerelease by hand. Offering candidate then would be a downgrade, not an update."""
+    installed = [r.name for r in refs if r.kind == "tag" and r.sha == repo.installed_ref]
+    return any(version_key(tag) > version_key(candidate) for tag in installed)

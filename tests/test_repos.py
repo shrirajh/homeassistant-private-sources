@@ -341,3 +341,115 @@ def _fake_version(value: str):
 async def test_unknown_repository(store: RepositoryStore) -> None:
     with pytest.raises(UnknownRepository):
         store.get("missing")
+
+
+def _head(integration_repo: Path, ref: str = "HEAD") -> str:
+    return subprocess.run(
+        ["git", "rev-parse", f"{ref}^{{commit}}"],
+        cwd=integration_repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+async def test_pinning_a_commit_installs_it_and_names_it_after_its_tags(
+    store: RepositoryStore, integration_repo: Path, targets: Targets
+) -> None:
+    first = _head(integration_repo)
+    _release(integration_repo, "1.1.0")
+    repo = await store.add(integration_repo.as_uri())
+
+    pin = await store.check_ref(repo.id, first)
+    store.update_settings(repo.id, pinned_ref=pin)
+    await store.install(repo.id)
+
+    pinned = store.get(repo.id)
+    assert pinned.pinned is True
+    assert pinned.installed_ref == first
+    assert pinned.installed_version == f"v1.0.0 ({first[:7]})"
+    assert pinned.pinned_label == f"v1.0.0 ({first[:7]})"
+    installed = targets.ha_config_dir / "custom_components" / "demo" / "sensor.py"
+    assert installed.read_text(encoding="utf-8") == "VERSION = '1.0.0'"
+    # The newer release is still reported, the pin just does not move to it.
+    assert pinned.available_version == "v1.1.0"
+    assert pinned.update_available is True
+
+
+async def test_an_untagged_commit_is_named_by_its_short_hash(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    (integration_repo / "notes.txt").write_text("untagged", encoding="utf-8")
+    _git(integration_repo, "add", "-A")
+    _git(integration_repo, "commit", "-q", "-m", "untagged")
+    commit = _head(integration_repo)
+    repo = await store.add(integration_repo.as_uri())
+
+    await store.install(repo.id, ref=commit)
+
+    assert store.get(repo.id).installed_version == commit[:7]
+
+
+async def test_check_ref_stores_an_abbreviated_commit_in_full(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    commit = _head(integration_repo)
+    repo = await store.add(integration_repo.as_uri())
+
+    assert await store.check_ref(repo.id, commit[:10]) == commit
+    assert await store.check_ref(repo.id, "v1.0.0") == "v1.0.0"
+    assert await store.check_ref(repo.id, "main", "branch") == "main"
+
+
+async def test_check_ref_rejects_what_the_mirror_does_not_have(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    repo = await store.add(integration_repo.as_uri())
+
+    with pytest.raises(RepositoryError, match="not a branch, tag or commit"):
+        await store.check_ref(repo.id, "f" * 40)
+    with pytest.raises(RepositoryError, match="not a branch"):
+        await store.check_ref(repo.id, "v1.0.0", "branch")
+
+
+async def test_check_ref_fetches_once_for_a_ref_newer_than_the_mirror(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    repo = await store.add(integration_repo.as_uri())
+    _release(integration_repo, "1.1.0")
+
+    assert await store.check_ref(repo.id, "v1.1.0") == "v1.1.0"
+
+
+async def test_add_rejects_a_pin_that_does_not_exist(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    with pytest.raises(RepositoryError, match="not a branch, tag or commit"):
+        await store.add(integration_repo.as_uri(), pinned_ref="v9.9.9")
+    assert store.list() == []
+
+
+async def test_an_installed_prerelease_is_not_offered_an_older_release(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    _release(integration_repo, "2.0.0-rc1")
+    repo = await store.add(integration_repo.as_uri())
+
+    await store.install(repo.id, ref="v2.0.0-rc1")
+
+    after = store.get(repo.id)
+    assert after.installed_version == "v2.0.0-rc1"
+    assert after.update_available is False
+
+
+async def test_a_second_tag_on_the_installed_commit_is_not_an_update(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    repo = await store.add(integration_repo.as_uri())
+    await store.install(repo.id)
+    _git(integration_repo, "tag", "v1.0.1")
+
+    refreshed = await store.refresh(repo.id)
+
+    assert refreshed.available_version == "v1.0.1"
+    assert refreshed.update_available is False
