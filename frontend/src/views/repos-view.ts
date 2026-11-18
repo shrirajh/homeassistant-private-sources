@@ -41,8 +41,24 @@ function heldBack(repo: Repo, ref: GitRef): boolean {
   return !!repo.min_age_days && ref.eligible === false && !ref.exempt;
 }
 
+/** Sort key for a tag, as the add-on ranks them: version tags above anything else (such as the
+ *  "untagged-<hex>" tags draft releases leave), then by number, a prerelease below its release. */
+function tagKey(name: string): number[] {
+  const numbers = (name.replace(/^[vV]+/, "").match(/\d+/g) ?? []).slice(0, 4).map(Number);
+  while (numbers.length < 4) numbers.push(0);
+  const pre = /[-+._](alpha|beta|rc|dev|pre|snapshot)/i.test(name) ? 0 : 1;
+  return [/^[vV]?\d/.test(name) ? 1 : 0, ...numbers, pre];
+}
+
+/** Tags first, newest version on top (they are what gets installed), then branches, most recent first. */
 function refOrder(a: GitRef, b: GitRef): number {
-  if (a.kind !== b.kind) return a.kind === "branch" ? -1 : 1;
+  if (a.kind !== b.kind) return a.kind === "tag" ? -1 : 1;
+  if (a.kind === "tag") {
+    const ka = tagKey(a.name);
+    const kb = tagKey(b.name);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i];
+    return b.name.localeCompare(a.name);
+  }
   return (b.since ?? b.first_seen ?? "").localeCompare(a.since ?? a.first_seen ?? "");
 }
 
@@ -299,8 +315,9 @@ export class ReposView extends LitElement {
                         ${repo.pinned_label ?? repo.pinned_ref}
                       </option>`
                     : nothing}
-                  ${refs
+                  ${[...refs]
                     .filter((r) => r.kind === "tag")
+                    .sort(refOrder)
                     .map(
                       (r) => html`<option value=${r.name} ?selected=${r.name === repo.pinned_ref}>
                         ${r.name}${heldBack(repo, r) ? ` (held until ${when(r.eligible_at)})` : ""}
@@ -313,7 +330,7 @@ export class ReposView extends LitElement {
             <span>Install a specific ref now</span>
             <select @change=${(e: Event) => this.install(repo, (e.target as HTMLSelectElement).value)}>
               <option value="">choose a ref…</option>
-              ${refs.map(
+              ${[...refs].sort(refOrder).map(
                 (r) => html`<option value=${r.name}>
                   ${r.name} (${r.kind}${heldBack(repo, r) ? `, held until ${when(r.eligible_at)}` : ""})
                 </option>`,
@@ -457,7 +474,7 @@ export class ReposView extends LitElement {
           ${[...refs].sort(refOrder).map(
             (r) => html`<tr>
               <td>${r.name} <span class="hint">${r.kind}</span></td>
-              <td class="mono" title=${r.sha}>${r.sha.slice(0, 7)}</td>
+              <td class="mono" style="white-space:nowrap" title=${r.sha}>${r.sha.slice(0, 7)}</td>
               <td
                 title=${r.source === "release"
                   ? `released ${when(r.published_at)}`

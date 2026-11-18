@@ -9,7 +9,10 @@
   it holds back is shown with the date it becomes eligible. A `zip_release` archive must be
   old enough too.
 - Exceptions let one exact commit in early, with a note saying why.
-- The refs list shows how long each branch and tag has been public.
+- The refs list shows how long each branch and tag has been public, tags first with the newest
+  version on top.
+- "Newest tag" only counts tags that name a version: the `untagged-<hash>` tags draft releases
+  leave behind were ranked by the digits in their hash and could be installed as the newest.
 - Pins are checked when set (a pin that does not exist is refused), commits are stored as full
   hashes and shown with their tags, e.g. `v1.2.3 (3f1469c)`. Automatic updates leave a pinned
   repository alone; previously every check reinstalled the pin and reported it as an update.

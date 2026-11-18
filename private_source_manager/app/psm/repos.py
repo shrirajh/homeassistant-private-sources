@@ -41,6 +41,9 @@ _LOGGER = logging.getLogger(__name__)
 _SCP_LIKE = re.compile(r"^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$")
 _NUMBERS = re.compile(r"\d+")
 _PRERELEASE = re.compile(r"[-+._](alpha|beta|rc|dev|pre|snapshot)", re.IGNORECASE)
+# A tag that names a version (v1.2.3, 2024.11.0) rather than something else that happens to hold
+# digits, such as the "untagged-<hex>" tags draft releases leave behind.
+_VERSION_TAG = re.compile(r"^[vV]?\d")
 _HEX = re.compile(r"[0-9a-fA-F]{4,40}")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -118,9 +121,11 @@ def parse_url(url: str) -> tuple[str, str, str]:
 
 
 def version_key(tag: str) -> tuple:
+    """Sort key for tags, newest last. Tags that name a version always sort above tags that do
+    not, so the digits in a hash never outrank a real release."""
     numbers = [int(n) for n in _NUMBERS.findall(tag.lstrip("vV"))[:4]]
     padded = (numbers + [0, 0, 0, 0])[:4]
-    return (padded, 0 if _PRERELEASE.search(tag) else 1, tag)
+    return (bool(_VERSION_TAG.match(tag)), padded, 0 if _PRERELEASE.search(tag) else 1, tag)
 
 
 def latest_tag(refs: list[Ref], *, allow_prerelease: bool = False) -> str | None:
@@ -186,7 +191,7 @@ class AgeException:
 
 
 def _compare_versions(left: str, right: str) -> int:
-    a, b = version_key(left)[0], version_key(right)[0]
+    a, b = version_key(left)[:2], version_key(right)[:2]
     return (a > b) - (a < b)
 
 

@@ -120,6 +120,23 @@ def test_latest_tag_prefers_stable() -> None:
     assert latest_tag(refs, allow_prerelease=True) == "v2.0.0-rc1"
 
 
+def test_latest_tag_ignores_tags_that_are_not_versions() -> None:
+    # draft releases leave "untagged-<hex>" tags whose digits would otherwise outrank everything
+    refs = [
+        Ref("v5.15.7", "tag", "a" * 40),
+        Ref("untagged-5e1f09ab37c2d4e8a611", "tag", "b" * 40),
+        Ref("v5.4.1", "tag", "c" * 40),
+        Ref("untagged-a07c3e91d2b45f68c903", "tag", "c" * 40),
+    ]
+    assert latest_tag(refs) == "v5.15.7"
+    assert max(["untagged-81b2c4d6e0f3a5978c12", "2024.11.0"], key=version_key) == "2024.11.0"
+    # with nothing that looks like a version, the other tags still order among themselves
+    assert (
+        latest_tag([Ref("release-2", "tag", "a" * 40), Ref("release-10", "tag", "b" * 40)])
+        == "release-10"
+    )
+
+
 def test_latest_tag_without_tags() -> None:
     assert latest_tag([Ref("main", "branch", "a" * 40)]) is None
 
