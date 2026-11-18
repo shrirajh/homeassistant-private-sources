@@ -162,7 +162,14 @@ def _candidate_js_names(repo_name: str) -> list[str]:
 def _integration(staging: Path, manifest: HacsManifest, targets: Targets) -> Plan:
     components = targets.ha_config_dir / "custom_components"
 
-    if manifest.content_in_root:
+    # A zip_release archive holds the integration's own files, which HACS unpacks into
+    # custom_components/<domain>; the git-tree fallback still has the usual layout.
+    rooted = manifest.content_in_root or (
+        manifest.zip_release
+        and (staging / "manifest.json").is_file()
+        and not (staging / "custom_components").is_dir()
+    )
+    if rooted:
         domain = _domain_from_manifest(staging / "manifest.json")
         root = components / domain
         return Plan(

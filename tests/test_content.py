@@ -116,6 +116,37 @@ def test_plan_integration_content_in_root(tmp_path: Path, targets: Targets) -> N
     assert result.swap_root == targets.ha_config_dir / "custom_components" / "rooted"
 
 
+def test_plan_integration_zip_release_archive(tmp_path: Path, targets: Targets) -> None:
+    # The release zip holds the integration's own files at its root.
+    staging = _tree(
+        tmp_path / "staging",
+        {"manifest.json": '{"domain": "zipped"}', "__init__.py": "", "translations/en.json": "{}"},
+    )
+
+    result = plan(Category.INTEGRATION, staging, "repo", HacsManifest(zip_release=True), targets)
+
+    assert result.domain == "zipped"
+    assert result.swap_root == targets.ha_config_dir / "custom_components" / "zipped"
+    assert sorted(str(d.relative_to(result.swap_root)) for d in result.destinations) == [
+        "__init__.py",
+        "manifest.json",
+        str(Path("translations/en.json")),
+    ]
+
+
+def test_plan_integration_zip_release_git_fallback(tmp_path: Path, targets: Targets) -> None:
+    # No release archive: the git tree is used, with its custom_components/<domain> layout.
+    staging = _tree(
+        tmp_path / "staging",
+        {"custom_components/zipped/manifest.json": '{"domain": "zipped"}', "README.md": ""},
+    )
+
+    result = plan(Category.INTEGRATION, staging, "repo", HacsManifest(zip_release=True), targets)
+
+    assert result.domain == "zipped"
+    assert [d.name for d in result.destinations] == ["manifest.json"]
+
+
 def test_plan_integration_without_manifest(tmp_path: Path, targets: Targets) -> None:
     staging = _tree(tmp_path / "staging", {"README.md": "nothing here"})
     with pytest.raises(ContentError, match="custom_components"):
