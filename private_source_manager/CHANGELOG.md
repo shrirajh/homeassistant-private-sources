@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+- Minimum release age, per repository and off by default: a release is only installed once
+  it has been public for a number of days. Age comes from the host's release date or from when
+  the add-on first saw the commit, never from git's own dates, and a tag that moves starts a
+  new clock. Updates, automatic updates and every install, pinned or by hand, respect it; what
+  it holds back is shown with the date it becomes eligible. A `zip_release` archive must be
+  old enough too.
+- Exceptions let one exact commit in early, with a note saying why.
+- The refs list shows how long each branch and tag has been public.
+- Pins are checked when set (a pin that does not exist is refused), commits are stored as full
+  hashes and shown with their tags, e.g. `v1.2.3 (3f1469c)`. Automatic updates leave a pinned
+  repository alone; previously every check reinstalled the pin and reported it as an update.
+- Annotated tags are matched to the commit they point at.
+- Updates compare commits: a second tag on the installed commit is no longer an update, and an
+  installed prerelease is no longer offered the older stable release.
+- No new permissions: the AppArmor profile and the add-on's rating are unchanged.
+
 ## 0.3.1
 
 - Integrations published as a `zip_release` archive with their files at the archive's root
