@@ -183,6 +183,16 @@ SAID: Final = 4
 GIVEN: Final = CALLS | CHANGES
 
 
+class _Unsaid:
+    """In the text of a list, for something that is not to say what is in it."""
+
+    def __init__(self, kind: type) -> None:
+        self._text = f"<{kind.__module__}.{kind.__qualname__} object>"
+
+    def __repr__(self) -> str:
+        return self._text
+
+
 class Policy:
     """What the guest may do with what it can reach. Looked at by the host only.
 
@@ -220,6 +230,10 @@ class Policy:
     def said(self, text: Any) -> Any:
         """A text that something was made into."""
         return text
+
+    def speaks(self, value: Any) -> bool:
+        """Whether its text may be part of another. What it is made of can be anything."""
+        return True
 
     def shown(self, owner: Any, name: str, value: Any) -> Any:
         """What an attribute is to be, for one that it may ask for."""
@@ -981,19 +995,24 @@ class Link:
 
     def _as_told(self, value: Any, depth: int = 0) -> Any:
         """The same with everything that is in it, to be made into a text here."""
-        if not isinstance(value, _HOLDERS) or depth > 12:
-            return value
-        value = self._sifted(value)
-        if type(value) is dict:
-            return {k: self._as_told(v, depth + 1) for k, v in value.items()}
-        return type(value)(self._as_told(v, depth + 1) for v in value)
+        kind = next((k for k in _HOLDERS if isinstance(value, k)), None)
+        if kind is None or depth > 12:
+            return value if self._unasked.speaks(value) else _Unsaid(type(value))
+        if self._sifts:
+            value = self._sifted(value)
+        if kind is dict:
+            return {
+                self._as_told(k, depth + 1): self._as_told(v, depth + 1) for k, v in value.items()
+            }
+        return kind(self._as_told(v, depth + 1) for v in value)
 
     def _summed_up(self, owner: Any, name: str, args: tuple) -> Any:
         """How many there are, or all of them as a text."""
         self._words = True
         try:
             if name == "__len__":
-                return len(self._sifted(owner) if isinstance(owner, _GONE_THROUGH) else owner)
+                sifts = self._sifts and isinstance(owner, _GONE_THROUGH)
+                return len(self._sifted(owner) if sifts else owner)
             if type(owner) in _HOLDERS:
                 owner = self._as_told(owner)
             return self._policy.said(getattr(type(owner), name)(owner, *args))
@@ -1252,13 +1271,26 @@ class Link:
         kind = type(err)
         shared = self._shared(kind)
         text, said = "".join(traceback.format_exception(err, limit=-12)), str(err)
-        if self._sifts:
-            text, said = (t.replace(self._policy.phantom, "") for t in (text, said))
         cause = err.__cause__ if isinstance(err.__cause__, Exception) else None
         more = {k: v for k, v in vars(err).items() if not k.startswith("__")} if shared else {}
+        args = tuple(err.args)
+        if self._sifts:
+            text, said, args, more = map(self._worded, (text, said, args, more))
         return [_ERROR, kind.__module__ if shared else "", kind.__qualname__,
-                self._box(tuple(err.args)), self._copy(more), said, text,
+                self._box(args), self._copy(more), said, text,
                 self._box_error(cause) if cause is not None else None]  # fmt: skip
+
+    def _worded(self, value: Any, depth: int = 0) -> Any:
+        """The words of an error, without names that the other side has not said itself. Those have
+        something added to them, which comes off again here."""
+        kind = type(value)
+        if kind is str:
+            return self._policy.said(value).replace(self._policy.phantom, "")
+        if depth < 4 and kind is dict:
+            return {k: self._worded(v, depth + 1) for k, v in value.items()}
+        if depth < 4 and kind in (list, tuple):
+            return kind(self._worded(v, depth + 1) for v in value)
+        return value
 
     def _unbox_error(self, rest: list) -> BaseException:
         module, name, args, more, said, text, cause = rest
@@ -1708,7 +1740,7 @@ class Link:
                 return getattr(type(owner), name)(owner, *args), answers
             if name not in _SPECIALS:
                 raise PermissionError(f"{name} is not available across the boundary")
-            if self._sifts and name in _SUMMED_UP:
+            if self._host and name in _SUMMED_UP:
                 return self._summed_up(owner, name, args), 0
             if name == "__iter__" and (
                 type(owner) in _CONTAINERS or (self._sifts and isinstance(owner, _GONE_THROUGH))

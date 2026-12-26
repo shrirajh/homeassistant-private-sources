@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+from dataclasses import dataclass
 from unittest.mock import MagicMock
 
 import pytest
@@ -142,6 +143,11 @@ async def async_setup(hass, config):
 """
 
 
+@dataclass
+class Heard:
+    what: str
+
+
 async def _marked(hass) -> None:  # noqa: F811
     """Something of everything, and the mark on all of it."""
     hass.http = MagicMock()  # they have addresses, which are of no interest here
@@ -198,6 +204,8 @@ async def _marked(hass) -> None:  # noqa: F811
     hass.auth = await auth_manager_from_config(hass, [], [])
     await hass.auth.async_create_user("Xyzzy Smith")
     hass.data["demo"] = {"token": "xyzzy"}
+    # In something that anybody may look into, and in a list of that as well.
+    hass.data["entity_components"]["xy"] = [Heard("Xyzzy, open the door")]
     hass.states.async_set("sensor.xyzzy", "xyzzy", {"of": "xyzzy"})
 
 
@@ -228,5 +236,5 @@ async def test_nothing_that_it_can_get_at_leads_to_what_is_not_for_it(hass, tmp_
     # It does find what there is, or the other half of this would say nothing.
     for one in ("light.xyzzy", "Xyzzy device", "lock.demo_xyzzy_gone", "light.xyzzy_gone"):
         assert any(one in line for line in said), one
-    for one in ("password", "xyzzy-hook", "at the door", "token"):
+    for one in ("password", "xyzzy-hook", "at the door", "token", "open the door"):
         assert not [line for line in said if one in line], one

@@ -133,6 +133,10 @@ FOR_THREADS: Final = frozenset(
 )  # fmt: skip
 
 
+#: Of these it may read all that there is anyway.
+_SAY_ALL: Final = frozenset({"Context", "Event", "ServiceCall", "State"})
+
+
 class _TooMuch(Exception):
     """It is not to hear of this at all."""
 
@@ -256,6 +260,16 @@ class Reach(Policy):
 
     def said(self, text: Any) -> Any:
         return self.sight.without(text) if isinstance(text, str) else text
+
+    def speaks(self, value: Any) -> bool:
+        kind = type(value)
+        if kind.__module__ == "homeassistant.core" and kind.__name__ in _SAY_ALL:
+            return True
+        try:
+            self.special(value, "__repr__")
+        except PermissionError:
+            return False
+        return True
 
     def shown(self, owner: Any, name: str, value: Any) -> Any:
         """Who has an account here is as good as who lives here."""

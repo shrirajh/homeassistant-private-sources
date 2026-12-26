@@ -22,6 +22,7 @@ from homeassistant.components.media_source.models import (
     PlayMedia,
 )
 from homeassistant.data_entry_flow import FlowHandler
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry
 from test_manager import AddOn, hass  # noqa: F401
 from test_sight import HIDDEN, house  # noqa: F401
@@ -114,6 +115,12 @@ async def async_setup(hass, config):
             found.append(both)
         return found
 
+    async def fails():
+        try:
+            await act("other.fail")
+        except Exception as err:
+            return f"{err!r} {err} {err.args} {vars(err)} {err.__notes__} {err.__cause__!r}"
+
     async def parts():
         return [str(await act("recorder.get_history", None, t, True)) for t in (
             {"area_id": ["kitchen", "hall"]}, {"label_id": "nice"}, {"entity_id": "all"},
@@ -124,7 +131,8 @@ async def async_setup(hass, config):
         for name, one in {"filters": filters(), "triggers": triggers(), "dialogs": dialogs(),
                           "all": to_play(), "cameras": to_play("media-source://camera"),
                           "nvr": to_play("media-source://nvr"),
-                          **{p: played(p) for p in PLAY}, "pairs": pairs(), "parts": parts()}.items():
+                          **{p: played(p) for p in PLAY}, "pairs": pairs(), "parts": parts(),
+                          "fails": fails()}.items():
             try:
                 async with asyncio.timeout(10):
                     said[name] = await one
@@ -186,6 +194,18 @@ async def told_house(house):  # noqa: F811
     acts("recorder.get_history", "homeassistant.components.recorder")
     acts("zha.permit", "homeassistant.components.zha.websocket_api")
     acts("other.do", "custom_components.other")
+
+    async def fail(_call):
+        try:
+            raise ValueError("light.hall")
+        except ValueError as err:
+            raise HomeAssistantError(
+                "light.hall is stuck, and so is lock.front",
+                translation_placeholders={"which": "light.hall"},
+            ) from err
+
+    fail.__module__ = "custom_components.other"
+    house.services.async_register("other", "fail", fail)
     house.config.components.add("media_source")
     sources = {
         "camera": Shows("camera", {"camera.porch": "The porch", "camera.shed": "The shed"}),
@@ -242,7 +262,7 @@ PRIVATE = ("hunter2", "Somebody at the door", "last_night", "1234", "The porch")
 
 @pytest.mark.asyncio
 async def test_nothing_is_said_of_what_is_not_there_for_it(told_house, tmp_path) -> None:
-    found = await tried(told_house, tmp_path, {})
+    found = await tried(told_house, tmp_path, {"shares": {"actions": ["other.fail"]}})
     pairs = found.said.pop("pairs")
     for name, what in {**found.said, **found.told}.items():
         if name.startswith("media-source://"):
@@ -253,6 +273,7 @@ async def test_nothing_is_said_of_what_is_not_there_for_it(told_house, tmp_path)
             there, not_there = there.replace(a, "X"), not_there.replace(b, "X")
         assert there == not_there, (one, other)
     assert found.said["dialogs"] == ["tryout"]
+    assert "unknown is stuck, and so is unknown" in found.said["fails"]
     assert found.said["media-source://tryout/hello"] == "/api/tryout/hello"
 
 
