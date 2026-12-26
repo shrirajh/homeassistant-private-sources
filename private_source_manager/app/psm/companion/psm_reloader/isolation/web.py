@@ -17,9 +17,13 @@ from aiohttp import web
 #: Between the two servers only. Taken out of whatever comes from outside.
 _SECRET: Final = "X-PSM-Secret"  # noqa: S105 - the name of the header
 _USER: Final = "X-PSM-User"
+_PEER: Final = "X-PSM-Peer"
+_SIGNED_IN: Final = "X-PSM-Signed-In"
+_AUTHENTICATED: Final = "ha_authenticated"  # Home Assistant's name for it
 _HOP: Final = frozenset(
     {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
-     "transfer-encoding", "upgrade", "host", "authorization", _SECRET.lower(), _USER.lower()}
+     "transfer-encoding", "upgrade", "host", "authorization", _SECRET.lower(), _USER.lower(),
+     _PEER.lower(), _SIGNED_IN.lower()}
 )  # fmt: skip
 _METHODS: Final = ("get", "post", "put", "patch", "delete", "head", "options")
 
@@ -82,6 +86,9 @@ class Front:
         headers[_SECRET] = self.secret
         if (user := request.get("hass_user")) is not None:
             headers[_USER] = user.id
+        headers[_PEER] = request.remote or ""
+        if request.get(_AUTHENTICATED) is True:
+            headers[_SIGNED_IN] = "1"
         address = f"http://extension{request.rel_url.raw_path_qs}"
         if request.headers.get("Upgrade", "").lower() == "websocket":
             return await self._pass_websocket(request, address, headers)
@@ -154,10 +161,16 @@ class Back:
     async def _who(self, request: web.Request, handler: Any) -> web.StreamResponse:
         if not secrets.compare_digest(request.headers.get(_SECRET, ""), self._secret):
             raise web.HTTPForbidden
-        # Home Assistant has let it through, so whatever the view asks for has been seen to.
-        request["ha_authenticated"] = True
+        # As Home Assistant found it. That it let somebody through says nothing: a view may ask
+        # for no sign-in and look for itself, and then it has to see the truth.
+        request[_AUTHENTICATED] = _SIGNED_IN in request.headers
         if (ident := request.headers.get(_USER)) is not None:
             request["hass_user"] = await self._front.async_user(ident)
+        if peer := request.headers.get(_PEER):
+            # Who is asking, and not the socket between the two of us, which has no address.
+            with contextlib.suppress(AttributeError):
+                request.transport._extra["peername"] = (peer, 0)
+            request._transport_peername = (peer, 0)
         return await handler(request)
 
     def register_view(self, view: Any) -> None:

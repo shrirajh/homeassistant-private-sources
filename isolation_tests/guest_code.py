@@ -1,9 +1,11 @@
 """What runs in the other process in these tests. Ordinary code: nothing in it knows about a link."""
 
 import asyncio
+import datetime as dt
 import functools
 import json
 import time
+import zoneinfo
 
 link = None  # for the tests that look behind the curtain
 kept = {}
@@ -56,6 +58,8 @@ def use_everything(world):
     except KeyError as err:
         out["error"] = err.args, "In the other process" in err.__notes__[0]
     out["default"] = getattr(world, "nothing", "missing"), hasattr(world, "nothing")
+    out["callable"] = callable(world), callable(world.child), callable(world.echo)
+    out["zone"] = world.echo(dt.UTC) is dt.UTC, world.echo(zoneinfo.ZoneInfo("Europe/Paris"))
     out["dict is a dict"] = isinstance(world.settings, dict), dict(world.settings)
     out["changed in place"] = world.settings.setdefault("list", []).append(5)
     return out

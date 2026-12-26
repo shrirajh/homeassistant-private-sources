@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import inspect
 import logging
 import os
 import signal
@@ -61,7 +62,7 @@ class Extension:
         self._environment = environment
         self.hass, self.domain, self.code = hass, domain, code
         self._policy = policy or Policy(
-            modules=("homeassistant",),
+            modules=("homeassistant", "voluptuous", "probatio"),
             # Who there is, and not how they sign in.
             only={"AuthManager": frozenset({"async_get_user", "async_get_users"})},
             hidden=frozenset({"User.credentials", "User.refresh_tokens"}),
@@ -80,6 +81,7 @@ class Extension:
         #: Which process set an entry up, for that is the only one that can take it down again.
         self._entries: dict[str, Link] = {}
         self._classes: dict[tuple, type] = {}
+        self._levels: dict[str, int] = {}
         self._well_since = 0.0
         self._deaths = 0
         self.stopping = False
@@ -127,11 +129,16 @@ class Extension:
             lost=self._lost,
         )  # fmt: skip
         link.adapts("entity", self._entity)
+        link.adapts("provider", self._provider)
         self.link = link
         try:
             async with asyncio.timeout(STARTING):
                 runtime = await link.fetch_async("isolation.guest", "runtime")
-                await runtime.async_begin(self.hass, self.hass.config.config_dir, *self._web())
+                self._levels = {}
+                self._tell_levels(runtime)
+                await runtime.async_begin(
+                    self.hass, self.hass.config.config_dir, *self._web(), _logged
+                )
                 teach(link, self.hass)
                 self._loaded.clear()
                 if self._setup is not None:
@@ -154,6 +161,17 @@ class Extension:
             self._front.moved(path)
         return self._front, path
 
+    def _tell_levels(self, runtime: Any) -> None:
+        """How much of what the extension logs is wanted, where that has changed."""
+        known = logging.root.manager.loggerDict
+        now = {n: g.level for n, g in list(known.items()) if isinstance(g, logging.Logger)}
+        now = {n: level for n, level in now.items() if level or n in self._levels}
+        now[""] = logging.root.level
+        changed = {n: level for n, level in now.items() if self._levels.get(n) != level}
+        if changed:
+            self._levels.update(changed)
+            runtime.set_levels(changed)
+
     def _ping(self, link: Link) -> None:
         if link.closed:
             return
@@ -162,6 +180,8 @@ class Extension:
             link.close(f"Not responding for {silent:.0f} s")
             return
         link.ping()
+        if self.runtime is not None:
+            self._tell_levels(self.runtime)
         self._pinging = self.hass.loop.call_later(self._ping_every, self._ping, link)
 
     @callback
@@ -320,6 +340,17 @@ class Extension:
             body["async_get_options_flow"] = staticmethod(callback(async_get_options_flow))
         return type(ConfigFlow)(about["name"], (ConfigFlow,), body, domain=self.domain)
 
+    def _provider(self, original: Any, about: dict[str, Any]) -> Any:
+        """Home Assistant's own object, that asks the extension's when it is asked."""
+        base = _find(*about["base"])
+        body: dict[str, Any] = {n: _provided(n, kind) for n, kind in about["methods"].items()}
+        body["__init__"] = lambda _self: None
+        made = type(base)(about["name"], (base,), body)()
+        for name, value in about["values"].items():
+            setattr(made, name, value)
+        made._psm_original, made._psm_extension = original, self
+        return made
+
     # --- entities -----------------------------------------------------------------------------
 
     def _entity(self, original: Any, about: dict[str, Any]) -> Any:
@@ -331,12 +362,13 @@ class Extension:
             for name in about["values"]:
                 body[name] = property(functools.partial(_mirrored, name=name))
             for name, kind in about["methods"].items():
-                if name not in _LIFE:
+                if name not in _LIFE and name not in _NOT_OVER_THERE:
                     body[name] = _forwarded(name, kind)
             if {"async_update", "update"} & about["methods"].keys():
                 body["async_update"] = _async_update
             cls = self._classes[key] = type(base)(about["name"], (_IsolatedEntity, base), body)
-        made = cls()
+        # A few of Home Assistant's own want it from the beginning.
+        made = cls(self.hass) if "hass" in inspect.signature(base.__init__).parameters else cls()
         made._psm_original, made._psm_extension, made._psm_now = original, self, {}
         made._psm_take(about["now"])
         return made
@@ -372,6 +404,23 @@ class _IsolatedOptions(OptionsFlow):
         raise AttributeError(name)
 
 
+#: Handed a request of the main process's web server, which is of no use in another. Home
+#: Assistant's own way of doing it asks for one picture after another.
+_NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
+
+
+def _logged(name: str, level: int, message: str, trouble: str | None, where: tuple) -> None:
+    """Something an extension has logged, as if it had done so in here."""
+    logger = logging.getLogger(name)
+    if logger.isEnabledFor(level):
+        path, line, function, created = where
+        record = logger.makeRecord(name, level, path, line, message, (), None, function)
+        record.created, record.exc_text = created, trouble
+        logger.handle(record)
+
+
+_logged._hass_callback = True
+
 _LIFE = frozenset({"async_added_to_hass", "async_will_remove_from_hass", "async_update", "update"})
 
 
@@ -397,6 +446,26 @@ def _forwarded(name: str, kind: str) -> Any:
     return forwarded
 
 
+def _provided(name: str, kind: str) -> Any:
+    if kind == "c":
+
+        async def provided(self: Any, *args: Any, **kwargs: Any) -> Any:
+            return await _psm_ask(self, name, args, kwargs)
+    else:
+
+        def provided(self: Any, *args: Any, **kwargs: Any) -> Any:
+            return getattr(self._psm_original, name)(*args, **kwargs)
+
+    provided.__name__ = name
+    return provided
+
+
+async def _psm_ask(self: Any, name: str, args: tuple, kwargs: dict) -> Any:
+    if (runtime := self._psm_extension.runtime) is None:
+        raise GuestLost(f"{self._psm_extension.domain} is not running")
+    return await runtime.async_method(self._psm_original, name, args, kwargs)
+
+
 async def _async_update(self: Any) -> None:
     self._psm_take(await self._psm_extension.runtime.async_updated(self._psm_original))
 
@@ -409,10 +478,7 @@ class _IsolatedEntity:
     _psm_now: dict[str, Any]
     _psm_values: frozenset[str]
 
-    async def _psm_ask(self, name: str, args: tuple, kwargs: dict) -> Any:
-        if (runtime := self._psm_extension.runtime) is None:
-            raise GuestLost(f"{self._psm_extension.domain} is not running")
-        return await runtime.async_method(self._psm_original, name, args, kwargs)
+    _psm_ask = _psm_ask
 
     def _psm_take(self, changed: dict[str, Any]) -> None:
         for name, value in changed.items():

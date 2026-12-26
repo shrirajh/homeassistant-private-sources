@@ -9,8 +9,53 @@ from .link import Link
 #: Packages whose classes are the same on both sides, and so are not references but names.
 PACKAGES = frozenset(
     {"homeassistant", "voluptuous", "probatio", "aiohttp", "asyncio", "collections", "datetime",
-     "concurrent", "http", "json", "ssl", "socket", "yarl"}
+     "concurrent", "http", "json", "ssl", "socket", "yarl", "webrtc_models"}
 )  # fmt: skip
+
+_VALIDATORS = ("voluptuous", "probatio")
+
+
+def _is_validator(cls: type) -> bool:
+    return cls.__module__.partition(".")[0] in _VALIDATORS
+
+
+def _take_validator(value: Any) -> tuple | None:
+    """What a schema, or a part of one, was made from. What it has worked out since is its own."""
+    has = getattr(value, "__dict__", None)
+    if has is None:
+        return None
+    if "extra" in has and "schema" in has:
+        return "schema", has["schema"], has["required"], has["extra"]
+    if "default" in has and "schema" in has:  # Required, Optional and the like
+        default = has["default"]
+        if callable(default) and default.__module__.partition(".")[0] in _VALIDATORS:
+            default = default()  # one of theirs, around a value that was given
+        return "marker", has["schema"], has.get("msg"), default, has.get("description")
+    if "validators" in has:
+        return "several", list(has["validators"]), has.get("msg"), has.get("required", False)
+    if any(callable(v) and not isinstance(v, type) for v in has.values()):
+        return None
+    return "plain", dict(has)
+
+
+def _make_validator(cls: type, how: str, *parts: Any) -> Any:
+    if how == "schema":
+        return cls(parts[0], required=parts[1], extra=parts[2])
+    if how == "marker":
+        return cls(parts[0], msg=parts[1], default=parts[2], description=parts[3])
+    if how == "several":
+        return cls(*parts[0], msg=parts[1], required=parts[2])
+    return _make_plain(cls, parts[0])
+
+
+def _is_listing(cls: type) -> bool:
+    return any(c.__name__ in ("BrowseMedia", "SearchMedia") for c in cls.__mro__)
+
+
+def _make_plain(cls: type, state: dict[str, Any]) -> Any:
+    made = cls.__new__(cls)
+    made.__dict__.update(state)
+    return made
 
 
 def importable(module: str) -> bool:
@@ -44,5 +89,7 @@ def teach(link: Link, hass: Any) -> None:
         lambda c: (c.hass, c.domain, c.service, dict(c.data), c.context, c.return_response),
         ServiceCall,
     )
+    link.kind("validator", _is_validator, _take_validator, _make_validator)
+    link.kind("listing", _is_listing, lambda b: (dict(vars(b)),), _make_plain)
     for key in (HassKey, HassEntryKey):
         link.record(key, lambda k: (str(k),), key)

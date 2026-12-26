@@ -13,6 +13,7 @@ import faulthandler
 import importlib
 import importlib.machinery
 import inspect
+import logging
 import signal
 import socket
 import sys
@@ -32,6 +33,8 @@ _REMOTE_HELPERS = frozenset(
 )  # fmt: skip
 #: Of a module that is otherwise fine here, the functions that watch what happens over there.
 _REMOTE_FUNCTIONS = {
+    "homeassistant.loader": lambda n: n.startswith(("async_get_", "async_suggest_")),
+    "homeassistant.setup": lambda n: n.startswith("async_"),
     "homeassistant.helpers.event": lambda n: (
         n.startswith("async_track_")
         and not n.startswith(("async_track_time", "async_track_point", "async_track_utc"))
@@ -63,6 +66,21 @@ def _is_remote(module: str) -> Any:
     ):
         return lambda n: not n.startswith("_")
     return None
+
+
+#: What extensions make one of and hand over, for Home Assistant to call later.
+_PROVIDERS = frozenset(
+    {"homeassistant.components.media_source.models.MediaSource",
+     "homeassistant.components.camera.webrtc.CameraWebRTCProvider",
+     "homeassistant.components.repairs.models.RepairsFlow",
+     "homeassistant.components.conversation.models.AbstractConversationAgent",
+     "homeassistant.helpers.intent.IntentHandler",
+     "homeassistant.helpers.llm.API"}
+)  # fmt: skip
+
+
+def _is_provider(value: Any) -> bool:
+    return any(f"{c.__module__}.{c.__qualname__}" in _PROVIDERS for c in type(value).__mro__)
 
 
 class _Finder:
@@ -154,6 +172,25 @@ class _Data(dict):
         return super().pop(key, *default) if self._here(key) else self._there.pop(key, *default)
 
 
+class _Report(logging.Handler):
+    """What is logged here appears in Home Assistant's log."""
+
+    def __init__(self, link: Link, there: Any) -> None:
+        super().__init__()
+        self._link, self._there = link, there
+        self._plain = logging.Formatter()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        trouble = self._plain.formatException(record.exc_info) if record.exc_info else None
+        try:
+            self._link.tell(
+                self._there, record.name, record.levelno, record.getMessage(), trouble,
+                (record.pathname, record.lineno, record.funcName, record.created),
+            )  # fmt: skip
+        except Exception:  # there is nobody left to tell
+            sys.stderr.write(f"{record.name}: {record.getMessage()}\n")
+
+
 class Runtime:
     """What the main process asks of this one, apart from the extension itself."""
 
@@ -161,7 +198,9 @@ class Runtime:
         self.link, self.domain = link, domain
         self.hass: Any = None
 
-    async def async_begin(self, there: Any, config_dir: str, front: Any, web_at: str) -> None:
+    async def async_begin(
+        self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any
+    ) -> None:  # fmt: skip
         from homeassistant import config_entries, core
         from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
 
@@ -183,6 +222,7 @@ class Runtime:
             def is_stopping(self) -> bool:
                 return there.is_stopping
 
+        logging.getLogger().addHandler(_Report(self.link, logged))
         self.hass = hass = GuestHass(config_dir)
         private = {str(v) for m in (aiohttp_client, httpx_client) for k, v in vars(m).items()
                    if k.startswith("DATA_") and isinstance(v, str)}  # fmt: skip
@@ -203,8 +243,14 @@ class Runtime:
 
         self._current_platform = entity_platform.current_platform
         self._unwatched = {}
-        self.link.adapter(entity.Entity, "entity", self._describe_entity)
+        self.link.adapter(lambda v: isinstance(v, entity.Entity), "entity", self._describe_entity)
+        self.link.adapter(_is_provider, "provider", self._describe_provider)
         entity.Entity._async_write_ha_state = lambda of: self._write(of)
+
+    def set_levels(self, levels: dict[str, int]) -> None:
+        """How much is logged is decided in the main process, and may change at any time."""
+        for name, level in levels.items():
+            logging.getLogger(name or None).setLevel(level)
 
     # --- the extension's modules -----------------------------------------------------
 
@@ -273,11 +319,12 @@ class Runtime:
     def _describe_entity(self, entity: Any) -> dict[str, Any]:
         """The class Home Assistant should have one of, and what this one does itself."""
         kind = type(entity)
+        from homeassistant.helpers.entity import Entity
+
         base = next(
             c for c in kind.__mro__
-            if c.__module__.startswith(
+            if issubclass(c, Entity) and c.__module__.startswith(
                 ("homeassistant.components.", "homeassistant.helpers.entity"))
-            and c.__name__.endswith("Entity") and not c.__module__.endswith("update_coordinator")
         )  # fmt: skip
         own: dict[str, Any] = {}
         for cls in kind.__mro__[: kind.__mro__.index(base)]:
@@ -291,9 +338,33 @@ class Runtime:
         methods = {n: _kind_of(v) for n, v in own.items()
                    if not n.startswith("_") and isinstance(v, types.FunctionType)}  # fmt: skip
         entity._psm_values, entity._psm_sent = values, {}
+        # Home Assistant gives it this before it asks for anything, and here is where we ask.
+        entity.hass = self.hass
         return {
             "name": kind.__name__, "base": (base.__module__, base.__qualname__), "values": values,
             "methods": methods, "now": self._changes(entity),
+        }  # fmt: skip
+
+    def _describe_provider(self, provider: Any) -> dict[str, Any]:
+        """Something that Home Assistant keeps and calls when it wants what this provides."""
+        kind = type(provider)
+        base = next(c for c in kind.__mro__ if f"{c.__module__}.{c.__qualname__}" in _PROVIDERS)
+        own = {n: v for c in reversed(kind.__mro__[: kind.__mro__.index(base)])
+               for n, v in vars(c).items() if not n.startswith("_")}  # fmt: skip
+        kept = dict(getattr(provider, "__dict__", {}))
+        if dataclasses.is_dataclass(kind):
+            kept.update({f.name: getattr(provider, f.name) for f in dataclasses.fields(kind)})
+        return {
+            "name": kind.__name__, "base": (base.__module__, base.__qualname__),
+            "methods": {n: _kind_of(v) for n, v in own.items()
+                        if isinstance(v, types.FunctionType)},
+            "values": {
+                **{n: getattr(provider, n) for n, v in own.items()
+                   if not callable(v) and not isinstance(v, (staticmethod, classmethod))},
+                **{n: v for n, v in kept.items()
+                   if not n.startswith("_") and isinstance(v, (str, int, float, bool, tuple))},
+                **({"hass": self.hass} if "hass" in kept else {}),
+            },
         }  # fmt: skip
 
     def _changes(self, entity: Any) -> dict[str, Any]:
@@ -309,7 +380,7 @@ class Runtime:
         if about is not None and about is not entity._psm_sent.get("described"):
             now["entity_description"] = self._description(about)
             entity._psm_sent["described"] = about
-        if (ident := getattr(entity, "entity_id", None)) is not None and entity.hass is None:
+        if (ident := getattr(entity, "entity_id", None)) and not hasattr(entity, "_psm_there"):
             now["entity_id"] = ident
         sent = entity._psm_sent
         changed = {k: v for k, v in now.items() if k not in sent or sent[k] != v}

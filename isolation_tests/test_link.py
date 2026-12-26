@@ -6,6 +6,7 @@ import asyncio
 import gc
 import statistics
 import time
+import zoneinfo
 
 import pytest
 from isolation.link import GuestLost, Policy
@@ -109,6 +110,8 @@ async def test_the_guest_uses_the_hosts_objects_as_its_own(guest, sealed: bool) 
     assert out["identity"] == (True, True) and out["equal"] is True
     assert out["error"] == ((7,), True)
     assert out["default"] == ("missing", False)
+    assert out["callable"] == (False, False, True)
+    assert out["zone"] == (True, zoneinfo.ZoneInfo("Europe/Paris"))
     assert out["dict is a dict"] == (True, {"x": 1})
     # And what it did to them has happened here, to the very objects.
     assert world.held == {"a": 1, "new": 3} and world.colour == "red"
@@ -162,7 +165,7 @@ async def test_callbacks_arrive_in_order(guest) -> None:
 
 async def test_nothing_of_the_guests_runs_in_the_middle_of_its_code(guest) -> None:
     """The host asks while the guest is inside a stretch without an await."""
-    it, world = guest(), World()
+    it, world = guest(deadline=20.0), World()  # it waits for the end of that, however slow we are
     was_inside = await it.link.fetch_async("guest_code", "was_inside")
     atomic = asyncio.create_task(it("atomic", world, 4000))
     seen = []

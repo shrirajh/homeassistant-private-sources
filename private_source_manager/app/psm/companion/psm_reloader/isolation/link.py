@@ -43,6 +43,7 @@ import traceback
 import types
 import uuid
 import weakref
+import zoneinfo
 from collections import deque
 from collections.abc import Callable
 from typing import Any, Final
@@ -79,7 +80,9 @@ class RemoteError(Exception):
     _ERROR,
     _SINGLETON,
     _ADAPTED,
-) = range(17)
+    _KIND,
+    _COROUTINE,
+) = range(19)
 
 # Frames: [kind, id, chain, ...]
 _CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG = range(9)
@@ -102,6 +105,12 @@ _SMALL_TYPES: Final[dict[type, tuple[int, Callable, Callable]]] = {
     dt.datetime: (0, dt.datetime.isoformat, dt.datetime.fromisoformat),
     dt.date: (1, dt.date.isoformat, dt.date.fromisoformat),
     dt.time: (2, dt.time.isoformat, dt.time.fromisoformat),
+    dt.timezone: (
+        13,
+        lambda v: v.utcoffset(None).total_seconds(),
+        lambda v: dt.timezone(dt.timedelta(seconds=v)),
+    ),
+    zoneinfo.ZoneInfo: (14, str, zoneinfo.ZoneInfo),
     dt.timedelta: (3, lambda v: [v.days, v.seconds, v.microseconds], lambda v: dt.timedelta(*v)),
     uuid.UUID: (4, str, uuid.UUID),
     decimal.Decimal: (5, str, decimal.Decimal),
@@ -286,6 +295,11 @@ def _member(link: Link, owner: _Ref, ref: int, name: str, kind: str) -> Callable
     return made
 
 
+def _only_itself(value: Any) -> bool:
+    """Whether a value has nothing but its identity: "not given" and the like."""
+    return type(value) is object or type(value).__name__ in ("sentinel", "Undefined")
+
+
 def is_remote(value: Any) -> bool:
     return issubclass(type(value), _Ref) or hasattr(value, "_psm_link")
 
@@ -356,7 +370,9 @@ class Link:
         self._records: dict[type, tuple[Callable, Callable]] = {}
         #: Classes the other side needs an object of its own for: how to describe one here, and,
         #: over there, what to make of the description.
-        self._adapters: list[tuple[type, str, Callable[[Any], Any]]] = []
+        self._adapters: list[tuple[Callable[[Any], bool], str, Callable[[Any], Any]]] = []
+        #: Whole families of classes that are copied, by rules of their own.
+        self._kinds: dict[str, tuple[Callable[[type], bool], Callable, Callable]] = {}
         self._adapt: dict[str, Callable[[Any, Any], Any]] = {}
         self._adapted: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         self._markers: dict[int, tuple[str, str]] = {}
@@ -377,8 +393,17 @@ class Link:
         """Copy instances of this class, by what ``take`` makes of them. On both sides."""
         self._records[cls] = (take, make)
 
-    def adapter(self, cls: type, name: str, describe: Callable[[Any], Any]) -> None:
-        self._adapters.append((cls, name, describe))
+    def kind(
+        self, name: str, fits: Callable[[type], bool], take: Callable[[Any], tuple | None],
+        make: Callable[..., Any],
+    ) -> None:  # fmt: skip
+        """Copy instances of every class that ``fits``. ``take`` may say None to one after all."""
+        self._kinds[name] = (fits, take, make)
+
+    def adapter(
+        self, fits: Callable[[Any], bool], name: str, describe: Callable[[Any], Any]
+    ) -> None:
+        self._adapters.append((fits, name, describe))
 
     def adapts(self, name: str, make: Callable[[Any, Any], Any]) -> None:
         self._adapt[name] = make
@@ -418,7 +443,7 @@ class Link:
             return [_PROXYMAP, *self._whole(x for pair in value.items() for x in pair)]
         if (there := getattr(value, "_psm_original", None)) is not None and there._psm_link is self:
             return [_YOURS, there._psm_id]
-        if (kind is object or kind.__name__ == "sentinel") and (marker := self._marker(value)):
+        if _only_itself(value) and (marker := self._marker(value)):
             return [_NAMED, *marker]
         for name, one in self.singletons.items():
             if value is one:
@@ -435,9 +460,19 @@ class Link:
             return value.value  # one the other side does not have, and equal to this
         if isinstance(value, tuple) and hasattr(kind, "_fields") and self._shared(kind):
             return [_RECORD, kind.__module__, kind.__qualname__, *map(self._box, value)]
-        for cls, name, describe in self._adapters:
-            if isinstance(value, cls):
+        for name, (fits, take, _make) in self._kinds.items():
+            if fits(kind) and self._shared(kind) and (parts := take(value)) is not None:
+                return [_KIND, name, kind.__module__, kind.__qualname__, *self._whole(parts)]
+        for fits, name, describe in self._adapters:
+            if fits(value):
                 return [_ADAPTED, name, self._export(value), self._copied(describe(value))]
+        if kind is types.CoroutineType:
+            # A task can only be made of a real one, so there will be one that awaits this.
+            async def awaited() -> Any:
+                return await value
+
+            awaited.__name__ = awaited.__qualname__ = value.__qualname__
+            return [_COROUTINE, self._export(awaited)]
         if not self._host and kind is types.GeneratorType:
             return [_LIST, *map(self._box, value)]  # it is gone through once, so why not here
         if (not self._host or self._copying) and kind in (dict, list, set):
@@ -447,7 +482,8 @@ class Link:
             return [_NAMED, value.__module__, value.__qualname__]
         if (
             dataclasses.is_dataclass(kind)
-            and kind.__dataclass_params__.frozen
+            # The host would have to come and ask for what is in one that can change.
+            and (kind.__dataclass_params__.frozen or not self._host)
             and self._shared(kind)
         ):
             fields = [getattr(value, f.name) for f in dataclasses.fields(kind)]
@@ -520,11 +556,11 @@ class Link:
                 methods[name] = _kind_of(found)
             elif isinstance(found, (types.MethodDescriptorType, types.BuiltinFunctionType)):
                 methods[name] = "s"
-        specials = [n for n in _SPECIALS if getattr(kind, n, None) is not None
-                    and (n not in ("__str__", "__repr__", "__eq__", "__ne__", "__format__",
-                                   "__lt__", "__le__", "__gt__", "__ge__")
-                         or getattr(kind, n) is not getattr(object, n))]  # fmt: skip
-        specials += [n for n in (*_ASYNC_SPECIALS, "__await__", "__aiter__") if hasattr(kind, n)]
+        # Looked up on the class itself: every class can be called, and that says nothing of what
+        # it makes.
+        given = {n for c in kind.__mro__[:-1] for n, v in vars(c).items() if v is not None}
+        specials = [n for n in (*_SPECIALS, *_ASYNC_SPECIALS, "__await__", "__aiter__")
+                    if n in given]  # fmt: skip
         bases = [[c.__module__, c.__qualname__] for c in kind.__mro__[:-1]]
         return [kind.__name__, bases, methods, specials]
 
@@ -622,6 +658,14 @@ class Link:
                 return self._unbox_error(rest)
             case 15:
                 return self.singletons[rest[0]]
+            case 18:
+                return self._unbox(rest[0])()
+            case 17:
+                fits, _take, make = self._kinds[rest[0]]
+                cls = self._named(rest[1], rest[2], object)
+                if not fits(cls):
+                    raise PermissionError(f"{cls.__name__} is no {rest[0]}")
+                return make(cls, *(self._unbox(v) for v in rest[3:]))
             case 16:
                 original = self._unbox(rest[1])
                 about = self._unbox(rest[2])
@@ -637,7 +681,7 @@ class Link:
         found = _find(module, name)
         if found is None or (base and not (isinstance(found, type) and issubclass(found, base))):
             raise LookupError(f"{module}.{name} does not exist on this side")
-        if self._host and not isinstance(found, type):
+        if self._host and not isinstance(found, type) and not _only_itself(found):
             self._policy.module(module)  # a function by its name is one the guest may import
         return found
 
@@ -659,12 +703,14 @@ class Link:
         kind = type(err)
         shared = self._shared(kind)
         text = "".join(traceback.format_exception(err, limit=-12))
+        cause = err.__cause__ if isinstance(err.__cause__, Exception) else None
         more = {k: v for k, v in vars(err).items() if not k.startswith("__")} if shared else {}
         return [_ERROR, kind.__module__ if shared else "", kind.__qualname__,
-                self._box(tuple(err.args)), self._copy(more), str(err), text]  # fmt: skip
+                self._box(tuple(err.args)), self._copy(more), str(err), text,
+                self._box_error(cause) if cause is not None else None]  # fmt: skip
 
     def _unbox_error(self, rest: list) -> BaseException:
-        module, name, args, more, said, text = rest
+        module, name, args, more, said, text, cause = rest
         try:
             cls = self._named(module, name, Exception) if module else None
             if (module, name) == ("asyncio.exceptions", "CancelledError"):
@@ -679,6 +725,8 @@ class Link:
             for key, value in self._unbox(more).items():
                 with contextlib.suppress(AttributeError):
                     setattr(made, key, value)
+        if cause is not None:
+            made.__cause__ = self._unbox(cause)
         made.add_note(f"In the other process:\n{text}")
         return made
 
@@ -722,6 +770,13 @@ class Link:
         elif not self.closed:
             self._send([_POST, 0, 0, *self._boxed(what)])
         return None
+
+    def tell(self, function: Any, *args: Any) -> None:
+        """Call one of theirs without waiting for it, whatever it is. From any thread."""
+        if threading.get_ident() != self._thread:
+            self._loop.call_soon_threadsafe(self.tell, function, *args)
+        elif not self.closed:
+            self._send([_POST, 0, 0, *self._boxed((_INVOKE, function._psm_id, args, {}))])
 
     async def _ask_async(self, *what: Any) -> Any:
         self._alive()
@@ -938,7 +993,10 @@ class Link:
         if (
             not self._host
             or not isinstance(found, (types.FunctionType, types.MethodType, functools.partial))
-            or not any(is_remote(a) and callable(a) for a in (*args, *more.values()))
+            or not any(
+                (is_remote(a) and callable(a)) or hasattr(a, "_psm_original")
+                for a in (*args, *more.values())
+            )
         ):
             return found
         done = False
