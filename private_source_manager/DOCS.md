@@ -224,6 +224,10 @@ at the line in the source. What they are worth:
   the code is dropped. What it concludes from that line can be wrong all the same.
 - The page says how many lines it has read, and names what it could not read or has said nothing about.
 
+On the device it takes about 100 MB of memory while it reads, more for a large extension, and none
+otherwise. How long it takes depends on the server: a small extension is a minute, a large one can
+be half an hour.
+
 ### What the marks mean
 
 | | |
