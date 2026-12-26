@@ -137,7 +137,9 @@ def suggest(review: Review) -> dict[str, Any]:
         "devices": [n for n in DEVICES if n in review.of("devices")],
         "network": {"internet": internet, "lan": lan, "hosts": hosts},
         "shares": {
-            "files": [{"path": path, "write": False} for path in sorted(review.of("files"))],
+            # Not all of the secrets because it reads one of them: which, somebody has to say.
+            "files": [{"path": path, "write": False} for path in sorted(review.of("files"))
+                      if path != "secrets.yaml"],
             "secrets": [], "storage": [], "integrations": sorted(review.of("integrations")),
             "own_folder": False,
         },

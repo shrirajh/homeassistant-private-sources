@@ -313,11 +313,21 @@ async def test_an_update_that_wants_more_waits_for_somebody(
     await store.install(repo.id)
     assert store.get(repo.id).installed_version == "v1.1.0", "what it wanted then, it still wants"
 
+    store._reviewer.found = {**WANTS, "files": {"secrets.yaml": ["a.py:4"]}}
+    release(source, "v1.1.1")
+    with pytest.raises(AsksForMore, match=r"Reading secrets\.yaml"):
+        await store.install(repo.id)
+    some = {**allowed, "shares": {"secrets": ["gate"]}}
+    await store.install(repo.id, access=some)
+    release(source, "v1.1.2")
+    await store.install(repo.id)
+    assert store.get(repo.id).installed_version == "v1.1.2", "it has some, and that is settled"
+
     store._reviewer.found = {"permissions": {"dbus": [], "secrets": []}, "devices": {"serial": []}}
     release(source, "v1.2.0")
     with pytest.raises(AsksForMore, match=r"v1\.2\.0 asks for more .*credentials"):
         await store.install(repo.id)
-    assert store.get(repo.id).installed_version == "v1.1.0"
+    assert store.get(repo.id).installed_version == "v1.1.2"
     assert "1.0.0" in (places(targets)[1] / "__init__.py").read_text(), "nothing was touched"
     await store.install(repo.id, access={**allowed, "permissions": ["dbus", "secrets"]})
     assert store.get(repo.id).installed_version == "v1.2.0"

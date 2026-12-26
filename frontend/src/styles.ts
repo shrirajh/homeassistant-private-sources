@@ -186,6 +186,51 @@ export const base = css`
     color: var(--psm-muted);
   }
 
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .chips:empty {
+    display: none;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 4px 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--psm-line);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    color: var(--psm-fg);
+  }
+  button.cross {
+    border: 0;
+    padding: 0 7px;
+    font-size: 15px;
+    line-height: 22px;
+    color: var(--psm-muted);
+  }
+
+  .question {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--psm-line);
+    font-size: 13px;
+  }
+  .question > div:first-child {
+    flex: 1 1 260px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   code,
   .mono {
     font-family: ui-monospace, "Cascadia Code", Consolas, monospace;

@@ -185,14 +185,14 @@ async def test_what_it_wants_of_others_is_found_one_by_one(folder: Path) -> None
     assert set(review.of("permissions")) == {"pages", "secrets"}
     assert set(review.of("files")) == {"secrets.yaml"}
     wants = suggest(review)
-    assert wants["shares"]["files"] == [{"path": "secrets.yaml", "write": False}]
+    assert wants["shares"]["files"] == [], "somebody has to say which of the secrets"
     some = {"permissions": ["pages", "secrets"], "refused": ["integration:garage_door"],
             "shares": {"integrations": ["mqtt", "cloud", "sun_chaser"]}}  # fmt: skip
     assert asks_for_more(review, some) == [
         "Reading secrets.yaml",
         "The settings of fancy_clock and what it keeps, its passwords included",
     ]
-    assert asks_for_more(review, {**wants, "refused": []}) == []
+    assert asks_for_more(review, {**wants, "refused": []}) == ["Reading secrets.yaml"]
 
 
 def test_both_sides_mean_the_same_by_a_building_block() -> None:

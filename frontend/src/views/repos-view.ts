@@ -7,19 +7,21 @@ import {
   type Access,
   type AccessOptions,
   type Credential,
+  type Entries,
   type GitRef,
   type HacsRepository,
   type HelperStatus,
   type InstallResult,
   type Machine,
   type Process,
+  type Question,
   type Repo,
   type Review,
   type VaultStatus,
 } from "../api";
 import { base, tokens } from "../styles";
 import "./access-view";
-import { renderFindings } from "./access-view";
+import { type AccessEditor, renderFindings } from "./access-view";
 
 const CATEGORIES = [
   ["", "detect automatically"],
@@ -103,6 +105,10 @@ export class ReposView extends LitElement {
   @state() private asking?: { id: string; ref?: string };
   @state() private processes: Record<string, Record<string, Process>> = {};
   @state() private machines: Machine[] = [];
+  /** The repository that somebody is about to uninstall, and what is set up for it. */
+  @state() private leaving?: { id: string; forget: boolean; found: Entries };
+  /** The repository whose settled questions are shown. */
+  @state() private settled = "";
   @state() private hacs: HacsRepository[] = [];
   @state() private helper?: HelperStatus;
 
@@ -116,6 +122,7 @@ export class ReposView extends LitElement {
       this.items = await api.repos.list();
       this.options ??= await api.access();
       this.helper = await api.helper.status();
+      this.processes = await api.repos.processes().catch(() => ({}));
       this.hacs = (await api.hacs.list()).repositories.filter((r) => r.supported && !r.ours);
     } catch (err) {
       this.error = err instanceof ApiError ? err.message : String(err);
@@ -332,6 +339,16 @@ export class ReposView extends LitElement {
       permissions: both(now.permissions, review.suggested.permissions),
       devices: both(now.devices, review.suggested.devices),
       network: { ...now.network, hosts: both(now.network?.hosts, review.suggested.network.hosts) },
+      shares: {
+        ...now.shares,
+        integrations: both(now.shares?.integrations, review.suggested.shares?.integrations),
+        files: [
+          ...(now.shares?.files ?? []),
+          ...(review.suggested.shares?.files ?? []).filter(
+            (f) => !now.shares?.files?.some((has) => has.path === f.path),
+          ),
+        ],
+      },
     };
   }
 
@@ -352,6 +369,16 @@ export class ReposView extends LitElement {
                 : nothing}
             </div>
           </div>
+          ${this.questions(repo).length
+            ? html`<button
+                class="pill warn"
+                style="border:0"
+                title="It wanted something that it was not given"
+                @click=${() => open || this.toggle(repo)}
+              >
+                ${this.questions(repo).length} refused
+              </button>`
+            : nothing}
           ${repo.update_available
             ? html`<span class="pill warn">
                 ${repo.pinned
@@ -392,11 +419,12 @@ export class ReposView extends LitElement {
             ${open ? "Hide" : "Details"}
           </button>
           ${repo.installed
-            ? html`<button ?disabled=${working} @click=${() => this.uninstall(repo)}>Uninstall</button>`
+            ? html`<button ?disabled=${working} @click=${() => this.leave(repo, false)}>Uninstall</button>`
             : nothing}
-          <button class="danger" ?disabled=${working} @click=${() => this.deleteRepo(repo)}>Remove</button>
+          <button class="danger" ?disabled=${working} @click=${() => this.leave(repo, true)}>Remove</button>
         </div>
 
+        ${this.leaving?.id === repo.id ? this.renderLeaving(repo, this.leaving) : nothing}
         ${this.asking?.id === repo.id ? this.renderAsking(repo, this.asking.ref) : nothing}
         ${open ? this.renderDetails(repo) : nothing}
       </div>
@@ -446,9 +474,9 @@ export class ReposView extends LitElement {
               ? html`<dt>Not confined</dt><dd>${p.not_confined.join("; ")}</dd>`
               : nothing}
           </dl>
-          ${this.renderTurnedAway(repo, p)}
         `,
       )}
+      ${this.renderQuestions(repo)}
       ${repo.isolation_active && this.machines.length
         ? html`<label style="margin-top:14px">
             <span>Runs on</span>
@@ -477,27 +505,63 @@ export class ReposView extends LitElement {
     `;
   }
 
-  private renderTurnedAway(repo: Repo, process: Process) {
-    const names = Object.entries(process.turned_away.names);
-    const all = [...names.map(([n]) => n), ...process.turned_away.addresses];
+  /** What it wanted and was not given, that nobody has said no to. */
+  private questions(repo: Repo): Question[] {
+    const all = Object.values(this.processes[repo.id] ?? {}).flatMap((p) => p.asked ?? []);
+    return all.filter((q) => !q.settled);
+  }
+
+  private renderQuestions(repo: Repo) {
+    const all = Object.values(this.processes[repo.id] ?? {}).flatMap((p) => p.asked ?? []);
+    const open = all.filter((q) => !q.settled);
+    const settled = all.filter((q) => q.settled);
     if (!all.length) return nothing;
+    const shown = this.settled === repo.id;
     return html`
-      <p class="hint" style="margin:10px 0 6px">It wanted to reach these, and was not let:</p>
-      <div class="scroll">
-        <table class="list">
-          ${all.map(
-            (host) => html`<tr>
-              <td class="mono">${host}</td>
-              <td style="text-align:right">
-                <button class="small" ?disabled=${this.busy !== ""} @click=${() => this.allowHost(repo, host)}>
-                  Allow
-                </button>
-              </td>
-            </tr>`,
-          )}
-        </table>
-      </div>
+      ${open.length
+        ? html`<h4>It wanted this, and was not given it</h4>
+            ${open.map((q) => this.renderQuestion(repo, q))}`
+        : nothing}
+      ${settled.length
+        ? html`<div class="row" style="margin-top:10px">
+              <span class="hint grow">
+                ${settled.length} more ${settled.length === 1 ? "stays" : "stay"} refused, as you said.
+              </span>
+              <button class="small" @click=${() => (this.settled = shown ? "" : repo.id)}>
+                ${shown ? "Hide" : "Show"}
+              </button>
+            </div>
+            ${shown ? settled.map((q) => this.renderQuestion(repo, q)) : nothing}`
+        : nothing}
     `;
+  }
+
+  private renderQuestion(repo: Repo, q: Question) {
+    const busy = this.busy !== "";
+    // One of these is not enough to know: somebody has to say which.
+    const choose = q.allowed_by.secret === "*";
+    return html`<div class="question">
+      <div>
+        ${q.opens ?? html`Nothing allows this, for an integration has no business there`}
+        ${q.opens && q.wanted.length === 1 && q.allowed_by.host
+          ? nothing
+          : html`<div class="hint mono">${q.wanted.join(", ")}</div>`}
+      </div>
+      <div class="row">
+        ${choose
+          ? html`<button class="small" ?disabled=${busy} @click=${this.chooseShares}>Choose…</button>`
+          : q.opens
+            ? html`<button class="small" ?disabled=${busy} @click=${() => this.allowOne(repo, q)}>
+                Allow
+              </button>`
+            : nothing}
+        ${q.settled
+          ? nothing
+          : html`<button class="small" ?disabled=${busy} @click=${() => this.refuseOne(repo, q)}>
+              ${q.opens ? "Keep refusing" : "Dismiss"}
+            </button>`}
+      </div>
+    </div>`;
   }
 
   private renderReview(repo: Repo) {
@@ -907,15 +971,20 @@ export class ReposView extends LitElement {
     );
   }
 
-  private allowHost(repo: Repo, host: string) {
-    const access = repo.access;
-    if (!access) return;
-    const network = { ...access.network, hosts: [...(access.network.hosts ?? []), host] };
-    // A list only counts for a side that goes by the list.
-    const near = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cde])/i.test(host);
-    const side = near ? "lan" : "internet";
-    if (network[side] === "none") network[side] = "listed";
-    this.allow(repo, { permissions: access.permissions, devices: access.devices, network });
+  private allowOne(repo: Repo, q: Question) {
+    void this.act(
+      repo.id,
+      () => api.repos.allow(repo.id, q.allowed_by),
+      ({ note }) => (note ? `Saved, but ${note}` : "Allowed, and it has started again with that"),
+    );
+  }
+
+  private refuseOne(repo: Repo, q: Question) {
+    void this.act(repo.id, () => api.repos.refuse(repo.id, q.name, true), "It stays refused");
+  }
+
+  private chooseShares() {
+    this.renderRoot.querySelector<AccessEditor>("psm-access")?.showShares();
   }
 
   private move(repo: Repo, machine: string | null) {
@@ -952,17 +1021,86 @@ export class ReposView extends LitElement {
     void this.act(repo.id, () => api.repos.refresh(repo.id), `Checked ${repo.slug}`);
   }
 
-  private uninstall(repo: Repo) {
-    void this.act(repo.id, async () => {
-      const result = await api.repos.uninstall(repo.id);
-      if (result.modified.length) {
-        throw new ApiError(409, "Modified", `Locally modified files were left alone: ${result.modified.join(", ")}`);
+  /** With `forget` the repository goes as well. Asks first if something is set up for it. */
+  private async leave(repo: Repo, forget: boolean) {
+    if (repo.category === "integration" && repo.installed) {
+      this.busy = repo.id;
+      this.error = this.notice = "";
+      try {
+        const found = await api.repos.entries(repo.id);
+        if (found.entries.length) {
+          this.leaving = { id: repo.id, forget, found };
+          return;
+        }
+      } catch (err) {
+        this.error = `What is set up for ${repo.slug} could not be found out, and nothing was removed: ${
+          err instanceof ApiError ? err.message : String(err)
+        }`;
+        return;
+      } finally {
+        this.busy = "";
       }
-    }, `Uninstalled ${repo.slug}`);
+    }
+    this.leaveNow(repo, forget, false);
   }
 
-  private deleteRepo(repo: Repo) {
-    void this.act(repo.id, () => api.repos.remove(repo.id), `Removed ${repo.slug}`);
+  private leaveNow(repo: Repo, forget: boolean, entries: boolean) {
+    void this.act(
+      repo.id,
+      async () => {
+        const { modified } = forget
+          ? await api.repos.remove(repo.id, entries)
+          : await api.repos.uninstall(repo.id, entries);
+        if (modified.length) {
+          throw new ApiError(409, "Modified", `Locally modified files were left alone: ${modified.join(", ")}`);
+        }
+        this.leaving = undefined;
+      },
+      `${forget ? "Removed" : "Uninstalled"} ${repo.slug}`,
+    );
+  }
+
+  private renderLeaving(repo: Repo, { forget, found }: { forget: boolean; found: Entries }) {
+    const busy = this.busy !== "";
+    const what = found.entries.map(
+      (e) => `${e.title}${e.entities ? ` (${e.entities} ${e.entities === 1 ? "entity" : "entities"})` : ""}`,
+    );
+    return html`
+      <div style="margin-top:16px; border-top:1px solid var(--psm-line); padding-top:14px">
+        <h3>${forget ? "Remove" : "Uninstall"} ${repo.slug}</h3>
+        <p class="hint" style="margin:4px 0 0">It is set up in Home Assistant as ${what.join(", ")}.</p>
+        <div class="grid2" style="margin-top:12px; gap:16px">
+          <div>
+            <h4 style="margin-top:0">Remove the code only</h4>
+            <p class="hint" style="margin:0 0 10px">
+              Settings, keys and passwords stay in Home Assistant, and so do its entities, which
+              show as unavailable until it is installed again. It then goes on where it was.
+            </p>
+            <button class="primary" ?disabled=${busy} @click=${() => this.leaveNow(repo, forget, false)}>
+              Remove the code
+            </button>
+          </div>
+          <div>
+            <h4 style="margin-top:0">Remove what is set up as well</h4>
+            <p class="hint" style="margin:0 0 10px">
+              <b>Its settings, keys and passwords are gone after that</b>, and its devices and
+              entities disappear.
+              ${found.cleans_up
+                ? "It has a clean-up of its own, which runs then. What that deletes besides cannot be told from here."
+                : "It has no clean-up of its own, so files that it has written stay."}
+              What Home Assistant has recorded of them stays for as long as it keeps history, and
+              their names and areas for 30 days, in case it is set up again.
+            </p>
+            <button class="danger" ?disabled=${busy} @click=${() => this.leaveNow(repo, forget, true)}>
+              Remove everything
+            </button>
+          </div>
+        </div>
+        <div class="actions">
+          <button ?disabled=${busy} @click=${() => (this.leaving = undefined)}>Cancel</button>
+        </div>
+      </div>
+    `;
   }
 
   private patch(repo: Repo, payload: Record<string, unknown>) {

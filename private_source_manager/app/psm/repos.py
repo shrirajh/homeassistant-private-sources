@@ -914,7 +914,8 @@ class RepositoryStore:
         wants = suggest(review)
         if access is not None:
             # What was there to be seen and was not given has been refused, and is not asked again.
-            refused = given(wants) - given(access)
+            refused = given(wants) | {f"file:{path}" for path in review.of("files")}
+            refused -= given(access)
             refused |= set(review.of("changes"))  # which has no effect on Home Assistant from there
             access = {**access, "refused": sorted(refused)}
         elif repo.access is None and review.of("changes"):

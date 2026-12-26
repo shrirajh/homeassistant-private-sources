@@ -79,6 +79,40 @@ export interface Access {
   permissions: string[];
   devices: string[];
   network: { internet: Reach; lan: Reach; hosts: string[] };
+  /** Some of what is kept from everybody otherwise. */
+  shares?: Partial<Shares>;
+}
+
+export interface Shares {
+  /** From the configuration folder, or whole for others. */
+  files: { path: string; write: boolean }[];
+  /** Of secrets.yaml, by name. */
+  secrets: string[];
+  /** What others have stored, by the name of the file in .storage. */
+  storage: string[];
+  /** Whose settings and objects. */
+  integrations: string[];
+  /** In place of the configuration folder that everybody shares. */
+  own_folder: boolean;
+}
+
+/** What it wanted and was not given, by what would allow it. */
+export interface Question {
+  name: string;
+  /** Empty if nothing allows it. */
+  allowed_by: Record<string, string | boolean>;
+  opens: string | null;
+  wanted: string[];
+  times: number;
+  /** Somebody has said no to it. */
+  settled: boolean;
+}
+
+/** What Home Assistant has set up for an integration. */
+export interface Entries {
+  entries: { entry_id: string; domain: string; title: string; entities: number }[];
+  /** Whether it has something to do of its own when one of these is removed. */
+  cleans_up: boolean;
 }
 
 export interface Finding {
@@ -99,6 +133,10 @@ export interface Review {
   /** Libraries that Home Assistant may use as well, and that it changes while it runs. */
   changes: Finding[];
   hosts: Finding[];
+  /** Files that are kept from everybody otherwise. */
+  files: Finding[];
+  /** Others whose settings or objects it goes for. */
+  integrations: Finding[];
   network: Finding[];
   programs: Finding[];
   unclear: Finding[];
@@ -118,6 +156,8 @@ export interface Review {
 export interface AccessOptions {
   permissions: Record<string, string>;
   devices: Record<string, string>;
+  /** What there is to share, by its name. */
+  names: { secrets: string[]; storage: string[]; integrations: string[] };
 }
 
 export interface Process {
@@ -127,7 +167,7 @@ export interface Process {
   memory: number | null;
   not_confined: string[];
   ended: { why: string; at: number } | null;
-  turned_away: { names: Record<string, number>; addresses: string[] };
+  asked: Question[];
 }
 
 export interface Machine {
@@ -314,9 +354,9 @@ export const api = {
     add: (payload: Record<string, unknown>) => request<Repo>("api/repos", "POST", payload),
     patch: (id: string, payload: Record<string, unknown>) =>
       request<Repo>(`api/repos/${id}`, "PATCH", payload),
-    remove: (id: string, force = false) =>
+    remove: (id: string, entries = false) =>
       request<{ deleted: boolean; modified: string[] }>(
-        `api/repos/${id}?force=${force ? 1 : 0}`,
+        `api/repos/${id}?entries=${entries ? 1 : 0}`,
         "DELETE",
       ),
     refs: (id: string) => request<GitRef[]>(`api/repos/${id}/refs`),
@@ -327,15 +367,21 @@ export const api = {
     review: (id: string, ref?: string) =>
       request<Review>(`api/repos/${id}/review${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`),
     process: (id: string) => request<Record<string, Process>>(`api/repos/${id}/process`),
+    processes: () => request<Record<string, Record<string, Process>>>("api/processes"),
+    allow: (id: string, allowed_by: Question["allowed_by"]) =>
+      request<{ repo: Repo; note: string | null }>(`api/repos/${id}/allow`, "POST", { allowed_by }),
+    refuse: (id: string, name: string, refused: boolean) =>
+      request<Repo>(`api/repos/${id}/refuse`, "POST", { name, refused }),
+    entries: (id: string) => request<Entries>(`api/repos/${id}/entries`),
     setAccess: (id: string, access: Access) =>
       request<{ repo: Repo; note: string | null }>(`api/repos/${id}/access`, "PUT", access),
     setMachine: (id: string, machine: string | null) =>
       request<{ repo: Repo; note: string | null }>(`api/repos/${id}/machine`, "PUT", { machine }),
-    uninstall: (id: string, force = false) =>
+    uninstall: (id: string, entries = false) =>
       request<{ removed: number; missing: number; modified: string[] }>(
         `api/repos/${id}/uninstall`,
         "POST",
-        { force },
+        { entries },
       ),
     addException: (id: string, sha: string, note: string) =>
       request<Repo>(`api/repos/${id}/age-exceptions`, "POST", { sha, note }),
