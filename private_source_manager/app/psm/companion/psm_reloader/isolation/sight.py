@@ -112,6 +112,8 @@ class About:
 class _Known:
     sees: bool
     controls: bool
+    #: Whether that is so because somebody has allowed it.
+    allowed: bool = False
 
 
 @dataclass
@@ -208,7 +210,8 @@ class Sight:
                 controls = about.within(self.control) and all(
                     self.controls(m) for m in about.members
                 )
-                known = _Known(controls or about.within(self.see), controls)
+                sees = controls or about.within(self.see)
+                known = _Known(sees, controls, allowed=sees)
             self._known[entity_id] = known
         return known
 
@@ -218,6 +221,8 @@ class Sight:
 
     def sees(self, entity_id: str) -> bool:
         known = self._look(entity_id)
+        if known is not None and known.allowed:
+            self.used("see")
         return known is None or known.sees
 
     def controls(self, entity_id: str) -> bool:

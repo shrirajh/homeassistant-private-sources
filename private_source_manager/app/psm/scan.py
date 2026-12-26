@@ -108,7 +108,9 @@ _PATHS: Final[tuple[tuple[str, str], ...]] = (
 )  # fmt: skip
 _SERVICES: Final = {
     "hassio": "supervisor", "backup": "supervisor", "shell_command": "commands",
-    "python_script": "commands", "notify": "notify", "persistent_notification": "notify",
+    "python_script": "commands",
+    **dict.fromkeys(("html5", "mastodon", "matrix", "notify", "ntfy", "persistent_notification",
+                     "prowl", "pushover", "smtp", "telegram_bot"), "notify"),
     "script": "scripts", "automation": "scripts", "scene": "scripts", "ai_task": "assistant",
     "assist_pipeline": "assistant", "assist_satellite": "assistant", "conversation": "assistant",
 }  # fmt: skip

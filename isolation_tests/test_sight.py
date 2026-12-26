@@ -414,6 +414,8 @@ async def test_some_of_them_and_no_other(house, tmp_path) -> None:
     assert said["a_trigger"] == ["light.kitchen"]
     # The group has one in it that is not for it, and so has the area, and the label.
     assert on(house) == {"light.kitchen"}
+    process = (await house.data["psm_reloader"]["manager"].async_about())["tryout"]
+    assert process["uses"].keys() == {"see", "control"}, "and when it last did that"
     assert said["turn_on_kitchen"] == said["turn_on_area"] == said["turn_on_all"] == "done"
     assert said["turn_on_group"].startswith("PermissionError")
     assert said["rename_kitchen"] == "done"
@@ -545,6 +547,20 @@ def test_only_all_of_it_is_everything() -> None:
     whole = {"ha": "all", "ext": "all", "sens": list(SENSITIVE)}
     assert Scope.of(whole).whole and not Scope.of({**whole, "sens": ["locks"]}).whole
     assert not Scope.of({**whole, "rules": [["deny", "entity", "light.a"]]}).whole
+
+
+def test_a_message_is_one_whoever_carries_it(house) -> None:
+    from isolation.objects import Reach, Refusals, kinds
+
+    for permissions, may in (([], False), (["notify"], True)):
+        access = {"permissions": permissions, "control": {"ha": "all", "ext": "all"}}
+        reach = Reach("tryout", access, Refusals(), kinds=kinds(house), hass=house)
+        for whole in ("telegram_bot.send_message", "smtp.send_message", "notify.somebody"):
+            if may:
+                assert reach.do(whole, {"message": "x"}, entities=False)
+                continue
+            with pytest.raises(PermissionError):
+                reach.do(whole, {"message": "x"}, entities=False)
 
 
 def test_topics_that_cover_others() -> None:

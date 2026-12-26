@@ -23,7 +23,9 @@ _LOOKS: Final = frozenset(
 _STARTS: Final = ("automation", "scene", "script")
 _ASSISTANT: Final = ("ai_task", "assist_pipeline", "assist_satellite", "conversation",
                      "intent_script")  # fmt: skip
-_NOTIFY: Final = ("notify", "persistent_notification")
+#: Whatever these do goes to somebody, or takes away what has gone there.
+_NOTIFY: Final = ("html5", "mastodon", "matrix", "notify", "ntfy", "persistent_notification",
+                  "prowl", "pushover", "smtp", "telegram_bot")  # fmt: skip
 _TARGET: Final = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 #: What Home Assistant says of itself, and is no news about anything in the house.
 _OF_THE_HOUSE: Final = frozenset(

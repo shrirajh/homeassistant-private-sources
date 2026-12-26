@@ -1157,10 +1157,10 @@ def _shown(entity: Any, name: str, value: Any) -> Any:
     if name.endswith("content_type") and value and content_type((value,)) is None:
         reach.note(f"a picture that is a page ({value[:40]})", permission="pages")
         return "application/octet-stream"
-    if name.endswith(("_url", "picture")) and value and not rules.is_link(value):
-        if not value.startswith("data:image/"):
-            reach.note(f"a link that is a script: {value[:80]}", permission="pages")
-            return None
+    is_link = not value or rules.is_link(value) or value.startswith("data:image/")
+    if name.endswith(("_url", "picture")) and not is_link:
+        reach.note(f"a link that is a script: {value[:80]}", permission="pages")
+        return None
     return value
 
 

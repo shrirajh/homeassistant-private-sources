@@ -186,9 +186,9 @@ def _read_script(text: str, name: str, tell: Tell, first_line: int) -> None:
     for at, (kind, what, where) in enumerate(found):
         if kind == "text":
             _of_text(what, where, flag)
-            if (server := _OUTSIDE.match(what)) and not _NO_SERVER.search(server[1].lower()):
-                if at and found[at - 1][1] in ("from", "import"):
-                    flag("loads-code", where, what)
+            server = _OUTSIDE.match(what) if at and found[at - 1][1] in ("from", "import") else None
+            if server and not _NO_SERVER.search(server[1].lower()):
+                flag("loads-code", where, what)
         elif kind == "name":
             before = found[at - 1][1] if at else ""
             if what in _SIGN_IN_NAMES and not (is_sign(at + 1, "=") and before in (
