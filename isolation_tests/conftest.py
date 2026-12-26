@@ -42,16 +42,40 @@ asyncio.run(main())
 """
 
 
+def certificate(name: str, room: Path) -> None:
+    """One that nobody has signed but itself, for the other side to know it by."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    who = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+    now = dt.datetime.now(dt.UTC)
+    made = (
+        x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(hours=1))
+        .not_valid_after(now + dt.timedelta(days=2))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )  # fmt: skip
+    (room / f"{name}.crt").write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    (room / f"{name}.key").write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+
+
 def over_tls() -> tuple[ssl.SSLSocket, subprocess.Popen]:
     """As to another machine: TCP, and each side shows the other that it is who it should be."""
     room = Path(tempfile.mkdtemp(prefix="psm-tls-"))
     for who in ("host", "guest"):
-        subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-             "-nodes", "-days", "2", "-subj", f"/CN={who}", "-addext", f"subjectAltName=DNS:{who}",
-             "-keyout", room / f"{who}.key", "-out", room / f"{who}.crt"],
-            check=True, capture_output=True,
-        )  # fmt: skip
+        certificate(who, room)
     listening = socket.create_server(("127.0.0.1", 0))
     code = GUEST.replace("socket.socket(fileno=int(sys.argv[1]))", "sealed(sys.argv[1:])").replace(
         "async def main():",

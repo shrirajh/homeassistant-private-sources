@@ -35,7 +35,7 @@ from .db import Database
 from .gitops import Auth, Git, GitError, Ref
 from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
-from .installer import Installer, InstallResult, RemovalResult
+from .installer import Installer, InstallResult, RemovalResult, sha256_file
 from .review import Review, Reviewer, asks_for_more, suggest
 from .vault import VaultError
 
@@ -669,6 +669,70 @@ class RepositoryStore:
         _LOGGER.info("Installed %s at %s", repo.slug, version)
         return result
 
+    async def adopt(
+        self, repo_id: str, versions: list[str], *, follow: str | None = None
+    ) -> list[str]:
+        """Record what somebody else has installed as installed from here, and change no file.
+
+        ``versions`` says what it is, best first: tags, branches or commits. One that was
+        installed from a branch goes on following it. Answers with the files that are not as they
+        were released."""
+        repo = self.get(repo_id)
+        refs = await self._git.local_refs(repo_id)
+        for ref in versions:
+            try:
+                sha = await self._git.resolve(repo_id, ref)
+                break
+            except GitError:
+                continue
+        else:
+            raise RepositoryError(
+                f"{' or '.join(versions) or 'the version that is installed'} is not known in "
+                f"{repo.slug}, so it cannot be told what is installed"
+            )
+        tagged = any(r.kind == "tag" and r.name == ref for r in refs)
+        target = Target(ref, sha, version_label(ref, sha, refs))
+        manifest = await self._manifest(repo_id, sha)
+        with tempfile.TemporaryDirectory(prefix="psm-adopt-") as tmp:
+            staging = Path(tmp) / "tree"
+            if manifest.zip_release:
+                book = dataclasses.replace(self._book(repo, refs), min_age_days=None)
+                await self._fetch_zip_release(repo, target, manifest, staging, Path(tmp), book)
+            else:
+                await self._git.export(repo_id, sha, staging)
+            layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
+            there = [(source, dest) for source, dest in layout.files if dest.is_file()]
+            if not there:
+                raise RepositoryError(
+                    f"none of its files are where {repo.slug} would have them, such as "
+                    f"{layout.files[0][1]}"
+                )
+            modified = sorted(
+                [str(dest) for source, dest in there if sha256_file(source) != sha256_file(dest)]
+                + [str(dest) for _, dest in layout.files if not dest.is_file()]
+            )
+            self._installer.record(repo_id, [dest for _, dest in there])
+
+        branches = {r.name for r in refs if r.kind == "branch"}
+        self._db.execute(
+            """UPDATE repos
+                  SET installed_ref = ?, installed_version = ?, ref_kind = ?, pinned_ref = ?,
+                      isolation_active = 0, isolation_note = ?, updated_at = datetime('now')
+                WHERE id = ?""",
+            (
+                sha, target.version, "tag" if tagged else "branch",
+                None if tagged or follow not in branches else follow,
+                "it was there before. Install it again to move it into a process of its own"
+                if repo.category == Category.INTEGRATION.value else None,
+                repo_id,
+            ),
+        )  # fmt: skip
+        if layout.resource_url:
+            await self._after_install(layout.resource_url, None, target.version)
+            await self._drop_resource(repo, "/hacsfiles")
+        await self.refresh_available(repo_id)
+        return modified
+
     async def uninstall(self, repo_id: str, *, force: bool = False) -> RemovalResult:
         repo = self.get(repo_id)
         domains = self._domains(repo_id) if repo.isolation_active else []
@@ -1152,8 +1216,8 @@ class RepositoryStore:
         if addon_slug:
             await self._safe(self._hass.reload_store())
 
-    async def _drop_resource(self, repo: Repo) -> None:
-        url = f"/local/community/{repo.name}/"
+    async def _drop_resource(self, repo: Repo, where: str = "/local/community") -> None:
+        url = f"{where}/{repo.name}/"
         for item in await self._resources():
             if str(item.get("url", "")).startswith(url):
                 await self._safe(self._hass.remove_resource(str(item["url"])))

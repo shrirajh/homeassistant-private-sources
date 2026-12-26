@@ -123,6 +123,13 @@ class HomeAssistant:
         """Ask the helper to end the process of an integration that has been removed."""
         await self._command({"type": "psm_reloader/stop", "domain": domain})
 
+    async def release_from_hacs(self, ident: str) -> bool:
+        """Have HACS forget that it has installed something. False if there is no HACS running."""
+        answer = await self._command(
+            {"type": "psm_reloader/release_from_hacs", "repository": ident}
+        )
+        return bool(answer["released"])
+
     async def apply_certificates(self) -> dict[str, Any]:
         """Ask the helper to have Home Assistant trust the certificates there are now."""
         return await self._command({"type": "psm_reloader/certificates"})

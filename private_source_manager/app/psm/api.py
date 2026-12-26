@@ -16,6 +16,7 @@ from .context import (
     CERTIFICATES,
     CREDENTIALS,
     GIT,
+    HACS,
     HASS,
     HELPER,
     REPOS,
@@ -555,6 +556,28 @@ async def remove_certificate(request: web.Request) -> web.Response:
     return await _certificates(request, await certificates.apply())
 
 
+async def list_hacs(request: web.Request) -> web.Response:
+    """What HACS has installed, and what of that is managed from here by now."""
+    installed = await asyncio.to_thread(request.app[HACS].installed)
+    if installed is None:
+        return web.json_response({"present": False, "repositories": []})
+    ours = {f"{r.owner}/{r.name}".lower() for r in request.app[REPOS].list() if r.installed}
+    return web.json_response(
+        {
+            "present": True,
+            "repositories": [
+                {**i.as_dict(), "ours": i.full_name.lower() in ours} for i in installed
+            ],
+        }
+    )
+
+
+async def take_over(request: web.Request) -> web.Response:
+    done = await request.app[HACS].take_over(request.match_info["hid"])
+    repo = request.app[REPOS].get(done.repo_id)
+    return web.json_response({"repo": repo.as_dict(), "modified": done.modified, "note": done.note})
+
+
 async def restart_core(request: web.Request) -> web.Response:
     await request.app[HASS].restart_core()
     return web.json_response({"restarting": True})
@@ -600,6 +623,8 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/core/restart", restart_core)
     app.router.add_get("/api/helper", helper_status)
     app.router.add_post("/api/helper/install", install_helper)
+    app.router.add_get("/api/hacs", list_hacs)
+    app.router.add_post("/api/hacs/{hid}/take-over", take_over)
     app.router.add_get("/api/certificates", list_certificates)
     app.router.add_post("/api/certificates", add_certificate)
     app.router.add_delete("/api/certificates/{fingerprint}", remove_certificate)

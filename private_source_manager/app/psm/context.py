@@ -9,6 +9,7 @@ from .config import Settings
 from .credentials import CredentialStore
 from .db import Database
 from .gitops import Git
+from .hacs import Hacs
 from .hass import HomeAssistant
 from .helper import Helper
 from .hosts import Hosts
@@ -29,3 +30,4 @@ REPOS: web.AppKey[RepositoryStore] = web.AppKey("repos", RepositoryStore)
 UPDATER: web.AppKey[Updater] = web.AppKey("updater", Updater)
 HELPER: web.AppKey[Helper] = web.AppKey("helper", Helper)
 CERTIFICATES: web.AppKey[Certificates] = web.AppKey("certificates", Certificates)
+HACS: web.AppKey[Hacs] = web.AppKey("hacs", Hacs)

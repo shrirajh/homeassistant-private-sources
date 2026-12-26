@@ -78,7 +78,7 @@ class Installer:
         else:
             self._write_each(plan)
 
-        self._record(repo_id, plan)
+        self.record(repo_id, plan.destinations)
         _LOGGER.info("Installed %d files for %s", len(plan.files), repo_id)
         return InstallResult(
             files=len(plan.files),
@@ -185,8 +185,9 @@ class Installer:
             shutil.copy2(source, temporary)
             os.replace(temporary, dest)
 
-    def _record(self, repo_id: str, plan: Plan) -> None:
-        rows = [(repo_id, str(dest), sha256_file(dest)) for _, dest in plan.files]
+    def record(self, repo_id: str, files: list[Path]) -> None:
+        """These are what is installed of it."""
+        rows = [(repo_id, str(path), sha256_file(path)) for path in files]
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM installed_files WHERE repo_id = ?", (repo_id,))
             conn.executemany(

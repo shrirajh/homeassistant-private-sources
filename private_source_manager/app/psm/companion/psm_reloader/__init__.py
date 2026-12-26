@@ -58,7 +58,7 @@ class ReloadError(Exception):
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Before any integration that runs in a process of its own, for they all depend on this."""
-    for command in (ws_info, ws_reload, ws_stop, ws_certificates):
+    for command in (ws_info, ws_reload, ws_stop, ws_certificates, ws_release_from_hacs):
         websocket_api.async_register_command(hass, command)
     state = hass.data.setdefault(DOMAIN, {})
     state.update(lock=asyncio.Lock(), manager=None)
@@ -184,6 +184,40 @@ async def ws_stop(
     if (manager := hass.data[DOMAIN].get("manager")) is not None:
         await manager.async_drop(msg["domain"])
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "psm_reloader/release_from_hacs", vol.Required("repository"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_release_from_hacs(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """HACS is to forget that it has installed something, now that the add-on manages it."""
+    released = await async_release_from_hacs(hass, msg["repository"])
+    connection.send_result(msg["id"], {"released": released})
+
+
+async def async_release_from_hacs(hass: HomeAssistant, ident: str) -> bool:
+    """What HACS does itself when it removes something, but for deleting the files."""
+    if (hacs := hass.data.get("hacs")) is None:
+        return False
+    repository = hacs.repositories.get_by_id(ident)
+    if repository is None:
+        return False
+    data = repository.data
+    data.installed, data.installed_version, data.installed_commit = False, None, None
+    data.selected_tag = None
+    hacs.async_dispatch(
+        "hacs_dispatch_repository",
+        {"id": 1337, "action": "uninstall", "repository": data.full_name,
+         "repository_id": data.id},
+    )  # fmt: skip
+    await repository.async_remove_entity_device()
+    await hacs.data.async_write()
+    _LOGGER.info("HACS has let go of %s", data.full_name)
+    return True
 
 
 async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str, Any]:

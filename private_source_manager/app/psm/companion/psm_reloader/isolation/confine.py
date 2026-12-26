@@ -291,8 +291,12 @@ def put_right(pid: int, room: str, limits: dict[str, list[str]]) -> None:
     devices = _devices(limits["devices"], "/dev")
     lines = Path(f"/proc/{pid}/mountinfo").read_text().splitlines()
     mounted = {line.split()[4].encode().decode("unicode_escape") for line in lines}
+    root = os.open(f"/proc/{pid}/root", os.O_PATH)
     with open(f"/proc/{pid}/ns/mnt") as mounts:
         _call("setns", mounts.fileno(), _NEWNS)
+    # That leads to where those mounts begin, which need not be where the process has its root.
+    os.fchdir(root)
+    os.chroot(".")
     there = _devices(limits["devices"], "/dev")
     _make_devices({n: d for n, d in devices.items() if there.get(n) != d}, "/dev")
     for name in there.keys() - devices.keys():
