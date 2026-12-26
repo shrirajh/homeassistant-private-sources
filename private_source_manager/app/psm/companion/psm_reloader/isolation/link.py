@@ -430,6 +430,10 @@ class Link:
         self._poll.register(sock, select.POLLIN)
 
         self._in = bytearray()
+        # Both are large, and to get and give back that much memory for each message can take longer
+        # than all the rest of it.
+        self._piece = memoryview(bytearray(1 << 18))
+        self._packer = msgpack.Packer(autoreset=True)
         self._out = bytearray()
         self._writing = False
         self._frames: deque[list] = deque()
@@ -1354,7 +1358,7 @@ class Link:
     def _send(self, frame: list) -> None:
         if self.closed:
             return
-        data = msgpack.packb(frame, use_bin_type=True)
+        data = self._packer.pack(frame)
         self._out += struct.pack("<I", len(data)) + data
         self._write()
 
@@ -1377,11 +1381,11 @@ class Link:
 
     def _read(self) -> None:
         try:
-            while data := self._sock.recv(1 << 18):
+            while size := self._sock.recv_into(self._piece):
                 self.heard += 1
-                self._in += data
+                self._in += self._piece[:size]
                 # Over TLS a record is all there is at once, and more may be waiting inside.
-                if len(data) < 1 << 18 and not self._sealed:
+                if size < len(self._piece) and not self._sealed:
                     break
             else:
                 self.close("The other process ended")
