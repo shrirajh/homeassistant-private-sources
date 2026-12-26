@@ -503,6 +503,44 @@ def test_what_is_within(scope: dict, entity: About, fits: bool) -> None:
     assert entity.within(Scope.of(scope)) is fits
 
 
+@pytest.mark.asyncio
+async def test_nobody_moves_a_device_to_where_he_may_look(house, monkeypatch) -> None:
+    """Before 2026.11 anybody could add himself to a device whose address he knew."""
+    from isolation import rules
+    from isolation import sight as module
+    from isolation.objects import Reach, Refusals, kinds
+
+    devices, entities = device_registry.async_get(house), entity_registry.async_get(house)
+    entry = await add_entry_quietly(house, "demo")
+    front = {("demo", "front")}
+    lock = devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers=front)
+    entities.async_update_entity("lock.front", device_id=lock.id, area_id=None)
+    some = [["allow", "area", "kitchen"], ["allow", "label", "nice"]]
+    access = {"see": {"ha": "list", "rules": some}}
+    reach = Reach("tryout", access, Refusals(), kinds=kinds(house), hass=house)
+    sight = reach.sight
+    assert not sight.sees("lock.front") and not sight.sees_device(lock.id)
+
+    for one in (module, rules):
+        monkeypatch.setattr(one, "whose_device", lambda _hass, _device: {"demo", "tryout"})
+    devices.async_update_device(lock.id, labels={"nice"}, area_id="kitchen")
+    sight.forget()
+    assert not sight.sees("lock.front"), "by whatever way it got there"
+    for change in ({"area_id": "kitchen"}, {"labels": {"nice"}}):
+        with pytest.raises(PermissionError):
+            reach.call(devices, "async_update_device", [lock.id], dict(change))
+    assert reach.call(devices, "async_update_device", [lock.id], {"sw_version": "2"}) is None
+
+    # It counts if it is there of the user's own accord, and it always counts against it.
+    entities.async_update_entity("lock.front", area_id="kitchen")
+    sight.forget()
+    assert sight.sees("lock.front")
+    entities.async_update_entity("lock.front", area_id=None)
+    no = {"see": {"ha": "all", "sens": ["locks"], "rules": [["deny", "label", "nice"]]}}
+    kept = Reach("tryout", no, Refusals(), kinds=kinds(house), hass=house).sight
+    assert not kept.sees("lock.front")
+
+
 def test_only_all_of_it_is_everything() -> None:
     whole = {"ha": "all", "ext": "all", "sens": list(SENSITIVE)}
     assert Scope.of(whole).whole and not Scope.of({**whole, "sens": ["locks"]}).whole

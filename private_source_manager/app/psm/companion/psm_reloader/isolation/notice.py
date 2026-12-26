@@ -7,7 +7,9 @@ in ``confine``. What it does by way of other programs or C is not seen."""
 
 from __future__ import annotations
 
+import errno
 import fnmatch
+import functools
 import os
 import sys
 from collections.abc import Callable
@@ -39,11 +41,50 @@ class Notices:
         self._told: dict[tuple[str, bool], None] = {}
         self._tell: Callable[[str, bool], None] | None = None
         sys.addaudithook(self._look)
+        self._ask_before()
 
     def begin(self, tell: Callable[[str, bool], None]) -> None:
         self._tell = tell
         for path, write in list(self._told):
             tell(path, write)
+
+    def _ask_before(self) -> None:
+        """Many look whether a file is there before they open it, and nobody is told of that. And
+        one that is shown to it by itself cannot be replaced by another one, which is how many save
+        a file: what is in the new one goes into it instead."""
+        stat, singles = os.stat, {p for p in self._shown if os.path.isfile(p)}
+
+        @functools.wraps(stat)
+        def ask(path: Any, *args: Any, **more: Any) -> os.stat_result:
+            try:
+                return stat(path, *args, **more)
+            except FileNotFoundError:
+                if self._config is not None and "dir_fd" not in more:
+                    self._look_at(path, False)
+                raise
+
+        def into(replace: Callable[..., None]) -> Callable[..., None]:
+            @functools.wraps(replace)
+            def replaced(src: Any, dst: Any, **more: Any) -> None:
+                try:
+                    return replace(src, dst, **more)
+                except OSError as err:
+                    there = os.path.abspath(os.fsdecode(dst)) if not more else None
+                    if err.errno not in (errno.EBUSY, errno.EXDEV) or there not in singles:
+                        raise
+                with open(src, "rb") as new, open(dst, "r+b") as old:
+                    data = new.read()
+                    old.write(data)
+                    old.truncate()
+                os.unlink(src)
+
+            return replaced
+
+        for known in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks):
+            if stat in known:
+                known.add(ask)
+        os.stat = ask  # type: ignore[assignment]
+        os.replace, os.rename = into(os.replace), into(os.rename)
 
     def _look(self, event: str, args: tuple) -> None:
         if event in _LOOKS:

@@ -6,11 +6,23 @@
   or crashes no longer takes Home Assistant with it, and updates need no restart. Integrations that
   are installed already stay where they are until you move them, in their details, which takes one
   restart.
-- **Permissions:** an integration in its own process has no way to credentials, sign-ins, the
-  settings of other integrations, the Supervisor, the system's devices or other processes, unless
-  you allow it. Pages and cards of its own are a permission as well.
-- **Some of it, and not all:** single files and folders, secrets by name, what one other integration
-  has stored or keeps, and a folder of its own in place of the one that everybody shares.
+- **Permissions, like on a phone:** an integration in its own process has its own entities, settings
+  and folder, and everything else is off until you allow it: seeing entities, controlling them,
+  starting scripts and automations, the assistant, notifications, MQTT, the internet, your home
+  network, files, secrets, devices, the settings of others, the Supervisor.
+- **Which entities:** none, some or everything, by extension, area, label, kind or single entity, for
+  seeing and for controlling. One that an integration may not see does not exist for it: not in
+  history, events, templates, areas or groups.
+- **Pages and cards** are a permission as well, and among the riskiest, for they can do all that you
+  can. Without it an integration cannot show or replace any page, card or script. The code of cards
+  is searched for what stands out, such as going for your sign-in.
+- **New pages:** one for each extension, one that shows who has which permission, and a review before
+  anything is installed or an update wants more, with only what needs a decision. Each finding leads
+  to its line in the source, and can be copied for an AI to look into.
+- **You are told** by Home Assistant itself when an extension may do more than before, and by whom.
+  The history is kept.
+- **A folder of its own** for each integration, in place of the one with everybody's configuration.
+  Single files and folders, secrets by name, and what others have stored can be shared with it.
 - **What it may use of Home Assistant** is a list that was gone through one by one. Everything else is
   refused, and so is whatever a later version of Home Assistant adds, until it has been looked at or
   you allow it. That goes for functions, objects and actions, such as those that save files, run

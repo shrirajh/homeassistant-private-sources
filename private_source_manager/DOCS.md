@@ -50,7 +50,7 @@ add-on then creates its entry by itself. It only answers administrators and the 
 Normally every integration runs inside Home Assistant. One that hangs stops everything, one that
 crashes in a compiled library takes everything down, and any of them can read every password there
 is. An integration that is installed here gets a process of its own instead, unless you switch
-that off for it (**Details → Process**). Home Assistant and the integration do not notice: entities,
+that off for it (**Where it runs**, on its page). Home Assistant and the integration do not notice: entities,
 devices, setup dialogs, actions and events work as before.
 
 - **It hangs or crashes:** its entities become unavailable after a few seconds, its process is
@@ -63,48 +63,150 @@ devices, setup dialogs, actions and events work as before.
 Some integrations cannot work like that, because they reach into Home Assistant's own workings
 from inside. Those that replace parts of Home Assistant while it runs are the usual case. Others
 that need it are those that sign in through the browser (OAuth2), that bring a kind of entity of
-their own, or that other integrations bring parts along for. **Read it now** in their details says
-so if it finds any of that. Switch it off for them.
+their own, or that other integrations bring parts along for. The review says so if it finds any of
+that. Switch it off for them, and know that **nothing limits what runs inside Home Assistant**.
 
 Integrations that were installed before version 0.6.0, and those taken over from HACS, stay where
-they are until you move them, under **Process** in their details. Moving one, in either direction,
+they are until you move them, on their page. Moving one, in either direction,
 takes one restart of Home Assistant, for the old code is still running inside it.
 
 ### What it may do
 
-Before an integration is installed, its code is read, and you are shown what it wants and why: the
-file and line where that was found. You decide what it gets. All of it can be changed later in the
-details, and what you refused is not asked again.
+An integration in its own process always has its own entities, devices, settings, storage and
+actions, and a folder of its own for files. **Everything else is off until you allow it**, much as on
+a phone or in a browser. Before it is installed, its code is read, and the review page shows only
+what needs a decision, with the file and line where that was found. All of it can be changed later on
+its page, and what you refused is not asked again.
 
-An integration can always use Home Assistant as integrations do: states, actions, events, its own
-entities, devices, settings, storage and web addresses. These it can only do if you allow it:
+As powerful as Home Assistant or you:
 
 | | |
 |---|---|
-| Pages | Pages and cards of its own in Home Assistant. They run in your browser, with your rights |
-| The Supervisor | Add-ons, backups, the system itself |
-| Accounts | Users' sign-ins, and the Home Assistant Cloud account. The names of users it may always see |
-| Credentials | `secrets.yaml`, `.storage`, private keys, the database. Its own storage it always has |
-| Configuration | Changing `configuration.yaml`, automations and the like |
-| Commands | All actions of `shell_command`, `command_line` and `python_script`. Single ones can be allowed instead |
-| Home Assistant itself | Changing how it works while it runs |
-| D-Bus, Bluetooth adapter, raw network | Past Home Assistant, to the system. Bluetooth through Home Assistant needs no permission |
+| Change the configuration | Automations, scripts, blueprints, packages and everything they include. **Home Assistant runs what is in there with its own rights, so this lets an integration do anything that Home Assistant can.** The same goes for changing a single one of these files |
+| Run commands | All actions of `shell_command`, `command_line` and `python_script`. Anything that Home Assistant can, too |
+| Supervisor | Add-ons, backups, the system itself |
+| Users and sign-ins | Accounts, their tokens, the Home Assistant Cloud account. Names of users it may always see |
+| Pages and cards | They run in your browser with your rights: see below |
+| Change how Home Assistant works | Replacing parts of it while it runs |
+| What nobody has reviewed | Single functions and actions, one by one: see below |
+
+Your home, and what it can reach:
+
+| | |
+|---|---|
+| See entities | States, history, statistics, events and camera pictures |
+| Control entities | Switch, set, open, rename. What it may control it also sees |
+| Start scripts and automations | Also scenes, tags, and events that your automations listen for. All, or single ones |
+| Use the assistant or an AI | Conversation, voice commands, voice pipelines, AI tasks. An integration that *is* an assistant, a voice or a tool for one does not need it |
+| Internet, home network | Everything, nothing, or a list: see below |
+| MQTT | All topics, or single ones such as `beeper/#` |
+| Send notifications | To your phone and to the bell in Home Assistant |
+
+Files, secrets and hardware:
+
+| | |
+|---|---|
+| Secrets | All of them, or single ones by name, and what others have stored |
+| Other extensions | Their settings, passwords included, one by one |
+| Files | Single files and folders of yours, to read or to change |
 | Devices | Serial ports, cameras, graphics, sound, GPIO, USB, each for itself |
+| Bluetooth adapter, D-Bus, raw network | Past Home Assistant, to the system. Bluetooth through Home Assistant needs no permission |
 
-Files, devices and processes are kept from it by the operating system: the process sees no other
-processes, its files are mounted read-only except the configuration folder and its own places, and
-credentials are not there at all. If some of that cannot be had on your system, the details say
-what is **not confined**. Python packages that it needs are installed by a process that is held to the
-same limits, into a folder that only this integration uses.
+### Which entities
 
-What this does not cover:
+For seeing and for controlling, each for itself, you choose none, some or everything, separately for
+the entities of Home Assistant's own integrations and for those of other extensions. Some means by
+extension, area, label, kind or single entity. A rule with **Never** always wins, also over
+everything. Locks and alarms, garage and other doors, cameras, people, and calendars and lists stay
+out of "everything" unless you tick them.
 
-- A page or card that you allow runs in your browser with your rights.
-- An integration may call Home Assistant's ordinary actions, for that is what integrations do: one
-  that can switch your lights can also unlock your door, and one that can send a notification can
-  send what it knows.
-- Actions that come from your scripts, or from other integrations that you have added, are for every
-  integration to call, whatever they do.
+**An entity that it may not see does not exist for it.** It is in no list, history, event, template,
+area, group or error, and asking for it gives the same answer as for one that there is not. An action
+that is aimed at an area, a label or "all" reaches only those it may control. A group counts only if
+the integration may control everything that is in it.
+
+Some routes cannot be closed, and it is better to know them:
+
+- A script or automation that it may start does what is in it, also to entities that it may not
+  control itself. So does an action of another integration.
+- Devices that it reaches directly, over the network, Bluetooth or a serial port, are not covered by
+  the lists for entities. Neither is what somebody sends over MQTT.
+- An entity that combines others and does not say which, such as some templates, counts as one.
+- While you talk to an assistant that an integration provides, that sees and controls what you have
+  exposed to assistants, for that is its job.
+- What an integration may see it can also pass on, if it may reach the internet or send
+  notifications.
+- If it wants to call an entity of its own by a name that is taken, it learns that it is taken.
+
+### Pages and cards
+
+A page or card runs in the browser of whoever looks at it, and **nothing can limit what it does
+there**: it sees and controls all that you can, it can change settings, and it can change the
+permissions of extensions. That goes for cards that are installed on their own as well.
+
+Without this permission an integration cannot show, add or replace any page, card or script: not at
+an address of its own, not at one that belongs to Home Assistant or to somebody else, and not by
+putting it into `www`. Pictures, sound and data are no pages, and need none.
+
+The code of pages and cards is searched for what stands out: going for your sign-in, for this add-on
+or for commands of administrators, reaching into Home Assistant's own page, loading or putting
+together code while it runs, sending something to other servers. That is a guess from reading the
+text. It also says so if a file was made small or unreadable, for then little can be told. What is
+new in an update is shown when you review that.
+
+### Looking into it yourself, or having somebody look
+
+Each finding leads to its line in the source. **Copy for an AI** copies one finding with the lines
+around it, and **Copy the whole report for an AI** all of them, with what the extension is, what
+limits it and what it may do. Paste it into any assistant outside of Home Assistant, or give it to a
+person. The report has lines of the code in it, so think twice if that is a private repository of
+somebody else.
+
+### What the marks mean
+
+| | |
+|---|---|
+| Enforced | The sandbox holds it to this, whatever its code says |
+| Tried while running | It did this, and was refused |
+| Guessed from the code | Read without running it. It may be wrong, and something may be missing |
+| Declared by the add-on | The Supervisor holds an add-on to what it declares |
+| Not enforced | It runs inside Home Assistant or is a card, and nothing holds it to anything |
+
+**Everything** in a red frame means that it has all there is, also what you add later. **List** means
+only what is on it. The **Permissions** tab shows it the other way round: pick a permission, and see
+who has it, was refused it, or never asked.
+
+### When something may do more than before
+
+Whenever an extension may do more than it could, Home Assistant shows a notice, outside of this
+add-on's page: what is new, and who allowed it. An extension cannot take that notice away. All
+changes are kept in the history on its page. If you see one that you did not make, take the
+permission away and look at which pages and cards you have installed.
+
+### How it is held to that
+
+Files, devices, processes and connections are kept from it by the operating system. The process sees
+no other processes, its files are mounted read-only except for its own places, and credentials are
+not there at all. If some of that cannot be had on your system, its page says what does not hold it.
+Python packages that it needs are installed by a process that is held to the same limits, into a
+folder that only this integration uses.
+
+Everything that it asks of Home Assistant goes through one gate, which knows its permissions. It
+cannot reach Home Assistant's own web server from its process, whatever network access it has: if
+you let your home network sign in without a password, it would sign in as you. For the same reason
+Home Assistant asks for a password if a request comes from its own machine by way of a proxy.
+
+### Its files
+
+The integration has a folder of its own in place of the configuration folder, in
+`psm_isolated/<integration>/config`. Files that are named after it move there when it is installed,
+and back when it runs inside Home Assistant again. A file that `configuration.yaml` includes stays
+where it is, and the integration can read it. `/media`, `/share`, `/ssl`, `/addon_configs` and
+`/backup` it sees only if you share something of them.
+
+If it hands one of its files to an action, such as a picture to a notification, that action gets a
+copy. An integration that runs on another machine has its folder there, and files that you list are
+those of that machine. Secrets are sent along.
 
 ### What it may use of Home Assistant
 
@@ -114,12 +216,12 @@ list of the functions, objects and actions that integrations may use, and each o
 at with that question. **Whatever is not on it is refused**, and that includes everything that a
 later version of Home Assistant adds.
 
-What is refused shows up among what the integration was refused (below), and you can allow that one
-function or action. It then runs with Home Assistant's own rights, so do that only for an
-integration that you would also let run inside Home Assistant. Not on the list are, for example,
-actions that save files (`camera.snapshot`), run commands (`shell_command`), fetch what they are told
-to (`downloader`), install updates or restart Home Assistant. An action that is on the list is still
-refused if it is given a file that the integration may not see itself.
+What is refused shows up on the integration's page, and you can allow that one function or action. It
+then runs with Home Assistant's own rights, so do that only for an integration that you would also
+let run inside Home Assistant. Not on the list are, for example, actions that save files
+(`camera.snapshot`), run commands (`shell_command`), fetch what they are told to (`downloader`),
+install updates or restart Home Assistant. An action that is on the list is still refused if it is
+given a file that the integration may not see itself.
 
 An integration also cannot take the place of others: change the state of an entity that belongs to
 another integration, answer a voice command that is taken, or replace an action.
@@ -128,40 +230,18 @@ another integration, answer a voice command that is taken, or replace an action.
 been moved are found again. If the code behind some has changed since somebody looked at it, the
 Settings tab says how many, and they go on working. Something new stays refused until an update of
 this add-on, or until you allow it. If a version of Home Assistant is on offer that the add-on was
-not made for, the list of repositories says so before you install it.
+not made for, the list of extensions says so before you install it.
 
 If integrations cannot run in processes of their own any more after an update, Home Assistant shows
 that under **Settings → System → Repairs**. There you can have single ones run inside Home Assistant
 until the next update, where nothing limits what they do.
 
-### Some of it, and not all
-
-Often an integration needs one thing out of many. Under **Show everything that can be allowed** you
-can give it just that:
-
-- **Files and folders**, to read, or also to change. That includes single files in `.storage`.
-- **Secrets, by name.** It finds a `secrets.yaml` with only those in it.
-- **What others have stored**, by the name of the file in `.storage`, for integrations that use
-  Home Assistant's own functions for this.
-- **Other integrations**, one by one: their settings, passwords included, and the objects that they
-  keep in Home Assistant.
-- **Actions**, one by one, that not every integration may call.
-- **Functions of Home Assistant**, one by one, that nobody has reviewed yet.
-- **A folder of its own.** It then no longer sees the configuration folder that everybody shares,
-  nor `/media`, `/share`, `/ssl` and `/backup`, but for what you list.
-  Files that are named after the integration move into its folder, and back when you switch this
-  off. They are in `psm_isolated/<integration>/config`.
-
-An integration that runs on another machine always has a folder of its own there. Files that you
-list are those of that machine. Secrets are sent along.
-
 ### What it was refused
 
-If an integration wants something that it was not given, the list of repositories says how many
-things that were, and its details say what: a file, a device, another integration's settings, a
-host. **Allow** gives it exactly that and starts it again. **Keep refusing** is remembered, and you
-are not shown it again as something to decide. Some things nothing allows, because no integration
-has any business there. They are shown all the same.
+If an integration wants something that it was not given, the list says so, and its page says what: an
+entity, a file, a device, another extension's settings, a host. **Allow** gives it exactly that and
+starts it again. **Keep denied** is remembered, and you are not asked again. Some things nothing
+allows, because no integration has any business there. They are shown all the same.
 
 The list begins anew each time the integration is started. It does not see everything: what a
 program that the integration starts, or a library in C, opens and does not get, only that one knows.
@@ -174,7 +254,7 @@ For the internet and for your home network, each for itself: everything, nothing
 a list. The list takes names (`api.example.com`), all names below one (`*.example.com`), addresses
 and ranges of them (`192.168.1.0/24`).
 
-The details show what an integration wanted to reach and was not let, with a button to allow it.
+Its page shows what an integration wanted to reach and was not let, with a button to allow it.
 That is also the way to find out what belongs on the list.
 
 - The system's kernel decides, for the integration and every program it starts. Each time it starts,
@@ -196,14 +276,13 @@ who wants to hide something will. Places where the search could not follow are l
 what protects you: the limits above are, and they hold whether or not something was found.
 
 An add-on is the exception. It has to declare its rights and the Supervisor holds it to them, so
-that list is exact. A card is only searched for the obvious: addresses, and code that goes for
-the sign-in of whoever looks at it.
+that list is exact.
 
 ### Updates that want more
 
 An update that wants something the integration was neither given nor refused is not installed by
-itself. The notification says what it wants, and the page asks you. That includes a new address, if
-the internet is limited to a list.
+itself. The notification says what it wants, and the review page asks you: only about what is new,
+with what else has changed below. That includes a new address, if the internet is limited to a list.
 
 ## Other machines
 

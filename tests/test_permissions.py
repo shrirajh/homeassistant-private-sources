@@ -168,6 +168,14 @@ def test_who_wants_no_entities_controlled_is_not_asked_about_each() -> None:
     assert of(look(allowed, asked=asked(allowed, process)), "see")["asking"] == []
 
 
+def test_topics_of_one_device_are_one_question() -> None:
+    topics = ["shaker/a", "shaker/b/state", "shaker/c", "beeper/x", "beeper/y", "#"]
+    refused = [{"what": t, "allowed_by": {"topic": t}, "times": 1} for t in topics]
+    found = {one["name"]: one for one in asked({}, {"refused": refused})}
+    assert set(found) == {"topic:shaker/#", "topic:beeper/x", "topic:beeper/y", "topic:#"}
+    assert found["topic:shaker/#"]["times"] == 3 and len(found["topic:shaker/#"]["wanted"]) == 3
+
+
 def test_inside_home_assistant_nothing_holds_it_back() -> None:
     found = look({"permissions": []}, review=REVIEW, how=NOTHING)
     assert {one["how"] for one in found} == {"none"}

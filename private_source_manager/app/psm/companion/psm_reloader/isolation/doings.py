@@ -135,6 +135,8 @@ def do(reach: Any, whole: str, given: dict[str, Any], *, entities: bool, its: bo
     if its or whole in reach.actions or sight.unlimited:
         return True
     if domain in _NOTIFY:
+        if domain == "persistent_notification":
+            _not_ours(reach, given.get("notification_id"), all_=name == "dismiss_all")
         return _notifies(reach, whole, quiet=domain == "persistent_notification")
     if domain in _ASSISTANT and name != "reload":
         return _asks_assistant(reach, whole)
@@ -337,7 +339,15 @@ def _asks_for_intent(reach: Any, said: Any) -> None:
         _asks_assistant(reach, "a voice command")
 
 
-def _tells(reach: Any, _said: Any) -> tuple[Any, int] | None:
+def _not_ours(reach: Any, ident: Any, *, all_: bool = False) -> None:
+    """What we tell the user is about extensions, and none of them is to take it away or to put
+    something in its place."""
+    if all_ or str(ident).startswith("psm_"):
+        raise reach.refuse("taking away a notice that is not its own")
+
+
+def _tells(reach: Any, said: Any) -> tuple[Any, int] | None:
+    _not_ours(reach, said.get("notification_id"))
     return None if _notifies(reach, "a notification", quiet=True) else (None, 0)
 
 

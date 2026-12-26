@@ -347,6 +347,12 @@ def _can_be_allowed(by: dict[str, Any]) -> bool:
         return False
 
 
+def _together(topics: list[str]) -> dict[str, str]:
+    """Those of a device or a program begin the same, and one question is enough for all of them."""
+    first = [t.partition("/")[0] for t in dict.fromkeys(topics) if "/" in t]
+    return {name: f"{name}/#" for name in first if first.count(name) >= 3 and name not in "+#"}
+
+
 def asked(access: dict[str, Any], process: dict[str, Any]) -> list[dict[str, Any]]:
     """What it wanted and was not given, by what would allow it, the latest first. ``settled`` is
     what somebody has said no to."""
@@ -359,9 +365,13 @@ def asked(access: dict[str, Any], process: dict[str, Any]) -> list[dict[str, Any
           for address in away.get("addresses") or ()),
     ]  # fmt: skip
     refused = set(access.get("refused") or ())
+    many = _together([str(one["allowed_by"]["topic"]) for one in every
+                      if one["allowed_by"].get("topic")])  # fmt: skip
     found: dict[str, dict[str, Any]] = {}
     for one in every:
         by = one["allowed_by"] if _can_be_allowed(one["allowed_by"]) else {}
+        if (all_of := many.get(str(by.get("topic")).partition("/")[0])) and by.get("topic"):
+            by = {"topic": all_of}
         name = name_of(by, one["what"])
         entry = found.setdefault(name, {
             "name": name, "allowed_by": by, "opens": opens(by), "wanted": [], "times": 0,

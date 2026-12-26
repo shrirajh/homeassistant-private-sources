@@ -30,6 +30,7 @@ from homeassistant.config_entries import ConfigEntry
 from . import doings
 from .handed import texts_in, with_copies
 from .link import is_remote
+from .sight import whose_device
 
 _MISSING: Final = object()
 
@@ -541,9 +542,12 @@ def _of_device(reach: Any, said: Said) -> None:
     device = device_registry.async_get(reach.hass).async_get(ident)
     if device is None:
         return
-    entries = [reach.hass.config_entries.async_get_entry(e) for e in device.config_entries]
-    whose = {e.domain for e in entries if e is not None}
-    if not any(map(reach.allowed, whose)) and not _may_all(reach):
+    whose = whose_device(reach.hass, device)
+    if _may_all(reach) or all(map(reach.allowed, whose)):
+        return
+    # Where a device is and how it is labelled goes for the entities of all that are on it.
+    of_all = [n for n in ("area_id", "disabled_by", "labels", "name_by_user") if n in said]
+    if of_all or not any(map(reach.allowed, whose)):
         raise reach.refuse(f"changing the device {device.name or ident}", control="*")
 
 

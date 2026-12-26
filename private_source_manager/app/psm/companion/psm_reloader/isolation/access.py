@@ -12,7 +12,6 @@ import json
 import os
 import posixpath
 import re
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Final
 
@@ -83,8 +82,8 @@ def limits(access: dict[str, Any], config: str, domain: str, own: str) -> dict[s
             shown.append([f"{config}/www", True])
         if _has(access, "secrets"):
             shown += [[p, False] for p in confine.each(secrets) if p.startswith(f"{config}/")]
-        shown += [[str(p), False] for p in sorted(included(Path(config)))
-                  if p.parent == Path(config) and _is_called(p.name, domain, ())]  # fmt: skip
+        shown += [[path, write] for path, write in _by_hand(Path(config), domain)
+                  if path not in {p for p, _ in shown}]  # fmt: skip
     found["shown"] = shown
     if _has(access, "dbus") or _has(access, "bluetooth_adapter"):
         found["hidden"].remove("/run/dbus")
@@ -216,24 +215,45 @@ def _is_called(name: str, domain: str, others: tuple[str, ...]) -> bool:
     )  # fmt: skip
 
 
-def settle_folder(access: dict[str, Any], config: str, domain: str, others: Iterable[str]) -> None:
+def _longer(config: Path, domain: str) -> tuple[str, ...]:
+    """Other integrations, of the user's or Home Assistant's, whose names begin like this one."""
+    import homeassistant
+
+    built_in = Path(homeassistant.__file__).with_name("components")
+    found = {p.name for where in (config / "custom_components", built_in)
+             for p in where.glob(f"{domain}*")}  # fmt: skip
+    return tuple(found - {domain})
+
+
+def _by_hand(config: Path, domain: str) -> list[list]:
+    """Files of this extension's that are written by people: it finds them where they are, and may
+    change them, but for those that Home Assistant's configuration is made of."""
+    orders, others = included(config), _longer(config, domain)
+    found = [p for pattern in ("*.yaml", "*.yml") for p in sorted(config.glob(pattern))]
+    return [
+        [str(p), p not in orders] for p in found
+        if p.is_file() and not p.is_symlink() and _is_called(p.name, domain, others)
+    ]  # fmt: skip
+
+
+def settle_folder(access: dict[str, Any], config: str, domain: str) -> None:
     """Before it is started. It has a folder of its own for its files, or, if it may change Home
-    Assistant's configuration, they are in the one that everybody shares. ``others`` are other
-    integrations."""
+    Assistant's configuration, they are in the one that everybody shares."""
     shared, own = Path(config), own_folder(config, domain)
-    longer = tuple(o for o in others if o.startswith(domain) and o != domain)
+    longer = _longer(shared, domain)
     if _has(access, "configuration"):
         if not own.is_dir():
             return
         source, target, stay = own, shared, set()
     else:
         own.mkdir(parents=True, exist_ok=True)
-        shown = [path for path, _ in _shared(access, config)]
+        shown = [p for p, _ in (*_shared(access, config), *_by_hand(shared, domain))]
         if (access.get("shares") or {}).get("secrets"):
             shown.append(f"{config}/secrets.yaml")
         _clear_places(own, [posixpath.relpath(p, config) for p in shown if p.startswith(config)])
-        # What Home Assistant reads as well stays where it looks for it.
-        source, target, stay = shared, own, included(shared)
+        # What somebody edits or Home Assistant reads as well stays where they look for it.
+        source, target = shared, own
+        stay = {Path(path) for path, _ in _by_hand(shared, domain)}
     for path in list(source.iterdir()):
         if path not in stay and _is_called(path.name, domain, longer) and (
             not (target / path.name).exists()

@@ -416,8 +416,7 @@ class Extension:
             room = self._make_room()
             own = str(self.code / "custom_components" / self.domain)
             config = self.hass.config.config_dir
-            others = [p.name for p in Path(config, "custom_components").glob("*")]
-            allowed.settle_folder(self.access, config, self.domain, others)
+            allowed.settle_folder(self.access, config, self.domain)
             limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
             self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
             return limits, allowed.environment(self.access) | self._environment(Path(room))

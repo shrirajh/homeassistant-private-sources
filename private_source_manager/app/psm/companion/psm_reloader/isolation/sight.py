@@ -71,6 +71,9 @@ class About:
     areas: frozenset[str] = frozenset()
     labels: frozenset[str] = frozenset()
     members: tuple[str, ...] = ()
+    #: Areas and labels that it has only by a device that the extension has added itself to, and so
+    #: may have changed. They can keep it from something, and not give it anything.
+    doubtful: frozenset[str] = frozenset()
 
     @property
     def kind(self) -> str:
@@ -92,7 +95,8 @@ class About:
 
     def within(self, scope: Scope) -> bool:
         how = scope.ext if self.custom else scope.ha
-        if any(d == "deny" and self.fits(b, v) for d, b, v in scope.rules):
+        if any(d == "deny" and (self.fits(b, v) or (b in ("area", "label") and v in self.doubtful))
+               for d, b, v in scope.rules):  # fmt: skip
             return False
         allowed = {b for d, b, v in scope.rules if d == "allow" and self.fits(b, v)}
         # These are meant one by one. An area or a label has entities of both sides.
@@ -165,21 +169,31 @@ class Sight:
             whose = self.domain
         attributes = state.attributes if state is not None else {}
         areas, labels, of = set(), set(), attributes.get("device_class") or ""
+        doubtful: set[str] = set()
         if entry is not None:
             areas.add(entry.area_id)
             labels |= entry.labels
             of = entry.device_class or entry.original_device_class or of
             device = device_registry.async_get(self.hass).async_get(entry.device_id or "")
             if device is not None:
-                labels |= device.labels
-                areas |= {device.area_id} if entry.area_id is None else set()
+                on_it = {device.area_id} if entry.area_id is None else set()
+                if whose != self.domain and self._is_on(device):
+                    doubtful = {*device.labels, *filter(None, on_it)}
+                else:
+                    labels |= device.labels
+                    areas |= on_it
         members = attributes.get("entity_id")
         return About(
             entity_id, whose, is_custom(self.hass, whose or entity_id.partition(".")[0]), str(of),
             frozenset(filter(None, areas)), frozenset(labels),
             tuple(m for m in members if isinstance(m, str) and m != entity_id)
-            if isinstance(members, (list, tuple, set)) else (),
+            if isinstance(members, (list, tuple, set)) else (), frozenset(doubtful),
         )  # fmt: skip
+
+    def _is_on(self, device: Any) -> bool:
+        """Whether the extension has added itself to this device. Anybody can who knows its address
+        or its serial number."""
+        return self.domain in whose_device(self.hass, device)
 
     def _look(self, entity_id: str) -> _Known | None:
         if (known := self._known.get(entity_id)) is None:
@@ -231,8 +245,7 @@ class Sight:
             device = device_registry.async_get(self.hass).async_get(ident)
             if device is None:
                 return True
-            entries = [self.hass.config_entries.async_get_entry(e) for e in device.config_entries]
-            whose = {e.domain for e in entries if e is not None}
+            whose = whose_device(self.hass, device)
             known = bool(whose & {self.domain, *self.others}) or any(
                 self.sees(e.entity_id) for e in entity_registry.async_entries_for_device(
                     entity_registry.async_get(self.hass), ident, include_disabled_entities=True)
@@ -276,6 +289,14 @@ class Sight:
             found = [self.unknown(v, depth + 1) for v in value]
             return value if all(a is b for a, b in zip(found, value, strict=True)) else kind(found)
         return value
+
+
+def whose_device(hass: Any, device: Any) -> set[str]:
+    """The integrations that it belongs to. Since 2026.11 that is one, and before there could be
+    several, each of which had added itself."""
+    ident = getattr(device, "config_entry_id", None)
+    entries = map(hass.config_entries.async_get_entry, [ident] if ident else device.config_entries)
+    return {entry.domain for entry in entries if entry is not None}
 
 
 def is_custom(hass: Any, integration: str) -> bool:

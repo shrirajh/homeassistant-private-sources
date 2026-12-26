@@ -58,12 +58,17 @@ code into `psm_isolated/<domain>/`, with what it may do in `isolation.json`, and
 | `nursery.py` | Loads Home Assistant's code once and forks the processes, which share that memory |
 | `access.py`, `confine.py` | What is allowed, and how the system enforces it |
 | `objects.py`, `rules.py` | What it may do with what Home Assistant has |
+| `sight.py` | Which entities there are for it, and which it may control |
+| `doings.py` | Starting scripts, firing events, messages, the assistant |
+| `handed.py` | Copies of its files for actions that open them |
+| `history.py` | What each may do, what has changed, and telling the user |
 | `reviewed.json`, `reviewed.py` | The list that this goes by |
 | `trace.py`, `compared.py` | Reading Home Assistant's code, and comparing it with the list |
 | `packages.py` | Installing Python packages within the same limits |
 | `parts.py`, `stand_in.py` | Doing without what Home Assistant no longer has |
 | `network.py`, `names.py` | Where it may connect to, by BPF programs and a resolver |
-| `web.py`, `files.py`, `radio.py` | Pages, storage and Bluetooth |
+| `web.py`, `addresses.py` | Its web addresses, and what is no page |
+| `files.py`, `radio.py` | Storage and Bluetooth |
 | `agent.py`, `machines.py` | Running on another machine |
 | `gate.py` | Home Assistant's part of the network limits, on another machine |
 
@@ -73,6 +78,22 @@ enforces, which is skipped otherwise:
 ```bash
 python -m pytest -o asyncio_mode=auto --rootdir=isolation_tests isolation_tests
 ```
+
+### Permissions
+
+`app/psm/permissions.py` has all of them, with what they are called and in what order they are shown.
+`app/psm/access.py` checks and changes what one extension has, which is written to its
+`isolation.json`. What the page knows by a name there (`see:lock.front`, `topic:beeper/#`) is what a
+refusal in the helper says would allow it (`{"see": "lock.front"}`).
+
+An entity that an extension does not see is taken out at one place, where answers and calls leave
+for its process (`Policy.hides`, `_sifted` and `_may_hear` in `link.py`), whatever they come from. If
+it asks for one by its name, that name is changed on the way in, so that Home Assistant itself says
+that there is none. So a new function needs nothing done for this, unless it gives away how many
+there are or a text with names in it.
+
+`scan.py` and `scan_js.py` read code before it is installed. They run in a process of their own,
+import nothing of ours, and are guesses: nothing may depend on them that the sandbox does not hold.
 
 ### What extensions may use of Home Assistant
 

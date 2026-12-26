@@ -460,3 +460,31 @@ def test_files_in_what_an_action_is_given(hass, tmp_path, monkeypatch) -> None: 
         (tmp_path / "x").mkdir(exist_ok=True)
         with pytest.raises(PermissionError, match="with the file"):
             call(message="hello", data={"photo": [{"file": hidden}]})
+
+
+async def test_a_notice_about_it_stays(hass) -> None:  # noqa: F811
+    """That it may do more now, for one. Whoever may send notifications could dismiss it."""
+    from homeassistant.components import persistent_notification
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "persistent_notification", {})
+    persistent_notification.async_create(hass, "It may do more", "x", "psm_access_tryout")
+    from isolation.objects import Reach, Refusals, kinds
+
+    access = {"permissions": ["notify"], "control": {"ha": "all", "ext": "all"}}
+    reach = Reach("tryout", access, Refusals(), kinds=kinds(hass), hass=hass)
+    there = persistent_notification
+    for function, args in (
+        (there.async_create, [hass, "Nothing", "x", "psm_access_tryout"]),
+        (there.async_dismiss, [hass, "psm_access_tryout"]),
+        (there.create, [hass, "Nothing", "x", "psm_access_tryout"]),
+    ):
+        with pytest.raises(PermissionError, match="not its own"):
+            reach.call(None, function, args, {})
+    for action, data in (
+        ("create", {"message": "Nothing", "notification_id": "psm_access_tryout"}),
+        ("dismiss", {"notification_id": "psm_access_tryout"}), ("dismiss_all", {}),
+    ):  # fmt: skip
+        with pytest.raises(PermissionError):
+            reach.call(hass.services, "async_call", ["persistent_notification", action, data], {})
+    assert reach.call(None, there.async_create, [hass, "Mine", "x", "tryout"], {}) is None

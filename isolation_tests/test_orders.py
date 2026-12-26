@@ -16,6 +16,8 @@ from isolation import access as allowed
 from isolation.confine import each, usual
 from test_manager import AddOn, add_entry, hass, helper  # noqa: F401
 
+from conftest import until
+
 only_root = pytest.mark.skipif(
     os.geteuid() != 0, reason="only root can give a process its own view of files"
 )
@@ -184,7 +186,7 @@ def test_nothing_of_the_houses_is_anybodys_by_its_name(tmp_path, domain) -> None
         (tmp_path / name).write_text("x")
     (tmp_path / f"{domain}.db").write_text("its")
     before = {p.name for p in tmp_path.iterdir()}
-    allowed.settle_folder({}, str(tmp_path), domain, [])
+    allowed.settle_folder({}, str(tmp_path), domain)
     gone = before - {p.name for p in tmp_path.iterdir()}
     assert gone <= {f"{domain}.db"} and bool(gone) == (not allowed.is_of_everybody(f"{domain}.db"))
 
@@ -273,3 +275,59 @@ async def test_what_others_are_to_open_is_a_copy(hass, tmp_path) -> None:  # noq
     folder = tmp_path / "psm_isolated/tryout/handed"
     assert all(folder in Path(path).parents for name, (path, _) in got.items()
                if name != "on the pages")  # fmt: skip
+
+
+BY_HAND = """
+import os
+from pathlib import Path
+
+async def async_setup_entry(hass, entry):
+    there, said = Path(hass.config.config_dir), {}
+
+    def attempt(name, what):
+        try:
+            said[name] = what()
+        except OSError as err:
+            said[name] = type(err).__name__
+
+    attempt("its own", lambda: (there / "tryout.yaml").read_text())
+    (there / "new").write_text("saved as a whole")
+    attempt("replaced", lambda: os.replace(there / "new", there / "tryout.yaml"))
+    attempt("after", lambda: (there / "tryout.yaml").read_text())
+    attempt("another's", lambda: (there / "tryout_more.yaml").read_text())
+    attempt("looked for", lambda: (there / "house.yaml").is_file())
+    attempt("a folder", lambda: os.path.isdir(there / "letters"))
+    attempt("nothing", lambda: (there / "nowhere.yaml").exists())
+    hass.states.async_set("tryout.said", "x", said)
+    return True
+
+async def async_unload_entry(hass, entry):
+    return True
+"""
+
+
+@only_root
+async def test_what_people_write_stays_where_they_do(hass, tmp_path) -> None:  # noqa: F811
+    (tmp_path / "custom_components/tryout_more").mkdir(parents=True)
+    (tmp_path / "letters").mkdir()
+    for name in ("tryout.yaml", "tryout.db", "tryout_more.yaml", "house.yaml"):
+        (tmp_path / name).write_text(name)
+    AddOn(tmp_path).install("1.0.0", access={})
+    code = tmp_path / "psm_isolated/tryout/custom_components/tryout/__init__.py"
+    code.write_text(BY_HAND)
+    entry = await add_entry(hass)
+    assert entry.state.value == "loaded", entry.reason
+    said = hass.states.get("tryout.said").attributes
+    assert said["its own"] == "tryout.yaml" and said["after"] == "saved as a whole"
+    assert (tmp_path / "tryout.yaml").read_text() == "saved as a whole"
+    assert not (tmp_path / "tryout.db").exists(), "which nobody opens in an editor"
+    assert said["another's"] == "FileNotFoundError" and said["looked for"] is False
+    # Whoever only looks whether something is there wants it as well.
+    refusals = hass.data["psm_reloader"]["manager"].extensions["tryout"].refusals
+
+    def wanted() -> dict:
+        return {one["what"]: one["allowed_by"] for one in refusals.all()}
+
+    await until(lambda: len(wanted()) >= 3)
+    assert wanted() == {name: {"file": name} for name in
+                        ("tryout_more.yaml", "house.yaml", "letters")}  # fmt: skip
