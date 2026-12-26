@@ -422,6 +422,28 @@ async def test_a_key_is_for_the_server_that_it_was_given_for(
     assert asked() is None and not kept["has_key"]
 
 
+async def test_nothing_of_it_stays_when_the_repository_goes(
+    client: TestClient,
+    house,
+    model: Model,
+    tmp_path: Path,  # noqa: F811
+) -> None:
+    rid = await added(client, tmp_path / "demo")
+    await client.put("/api/ai", json={"url": model.url})
+    model.wait = asyncio.Event()  # it does not get to an end
+    await begin(client, rid)
+    async with asyncio.timeout(30):
+        while not model.asked:
+            await asyncio.sleep(0.02)
+    cache = client.app[AI]._folder.parent
+    there = [p for p in cache.rglob("*.py") if rid in p.parts]
+    assert {p.relative_to(cache).parts[0] for p in there} == {"ai", "sources"}
+    assert (await client.delete(f"/api/repos/{rid}")).status == 200
+    assert not [p for p in cache.rglob("*") if rid in p.parts]
+    assert not client.app[DB].all("SELECT * FROM ai_reviews")
+    model.wait.set()
+
+
 def test_what_it_is_tried_with_is_plain_to_see(monkeypatch) -> None:
     seen = set()
     for kind in harness._PROBES:

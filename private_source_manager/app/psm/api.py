@@ -746,6 +746,8 @@ async def delete_repo(request: web.Request) -> web.Response:
     result = await request.app[REPOS].delete(
         request.match_info["rid"], force=force, entries=entries
     )
+    if result.clean:
+        await request.app[AI].forget(request.match_info["rid"])
     return web.json_response(
         {"deleted": result.clean, "modified": result.modified},
         status=200 if result.clean else 409,

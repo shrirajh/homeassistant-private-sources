@@ -307,6 +307,12 @@ class Reviews:
             except Exception as err:  # noqa: BLE001 - one of them must not keep the others
                 _LOGGER.info("Could not go on with the review of %s: %s", row["repo_id"], err)
 
+    async def forget(self, repo_id: str) -> None:
+        """With its code, which may be private. What was said goes with its row."""
+        if (run := self._running.pop(repo_id, None)) is not None:
+            await self._halt(run, "paused")
+        await asyncio.to_thread(shutil.rmtree, self._folder / repo_id, ignore_errors=True)
+
     async def close(self) -> None:
         for run in self._running.values():
             await self._halt(run, "waiting")

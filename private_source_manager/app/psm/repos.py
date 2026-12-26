@@ -856,6 +856,8 @@ class RepositoryStore:
         result = await self.uninstall(repo_id, force=force, entries=entries)
         if result.clean:
             self._git.forget_mirror(repo_id)
+            if self.sources is not None:
+                self.sources.forget(repo_id)
             self._db.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
         return result
 
