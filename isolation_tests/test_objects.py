@@ -13,6 +13,7 @@ pytest.importorskip("homeassistant")
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from isolation.access import allows
 from isolation.objects import Reach, Refusals
 from test_manager import AddOn, add_entry, hass, helper  # noqa: F401
 
@@ -243,3 +244,25 @@ def test_only_so_many_refusals_are_kept() -> None:
         refusals.add(f"thing {i}", {})
     refusals.add("thing 99", {})
     assert len(refusals.all()) == 40 and refusals.all()[0]["times"] == 2
+
+
+def test_a_file_is_called_what_it_is() -> None:
+    """By the time somebody reads it, for that name comes from the process of the extension."""
+    config = "/config"
+    assert allows("/config/www/../.storage/auth", False, config) == (
+        ".storage/auth", {"file": ".storage/auth"},
+    )  # fmt: skip
+    for path in ("/config/www/\u202egpj.exe", "/config/" + "a" * 400, "/config/a\nb"):
+        assert allows(path, False, config)[1] == {}
+    for path in ("/config/../etc/shadow", "/config/www/../psm_remote/key", "/proc/1/environ"):
+        assert allows(path, True, config)[1] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_process_can_only_report_so_much(hass, tmp_path, other) -> None:  # noqa: F811
+    await attack(hass, tmp_path, {})
+    [extension] = hass.data["psm_reloader"]["manager"].extensions.values()
+    for i in range(1000):
+        extension._missed(f"/config/{i}", False)
+        extension._missed(b"not text", False)
+    assert len(extension._reported) == 200

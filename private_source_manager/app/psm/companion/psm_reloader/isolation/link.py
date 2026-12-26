@@ -1022,7 +1022,10 @@ class Link:
                 return self._unbox(rest[0])()
             case 19:
                 original, inside = map(self._unbox, rest)
-                held = next(k for b, k in _HOLDS if type(inside) is b)(inside)
+                kind = next((k for b, k in _HOLDS if type(inside) is b), None)
+                if kind is None or not issubclass(type(original), _Ref):
+                    raise ValueError("nothing that can be held")
+                held = kind(inside)
                 held._psm_original = original
                 return held
             case 17:

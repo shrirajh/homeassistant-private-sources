@@ -57,6 +57,8 @@ PING_EVERY: Final = 1.0
 STARTING: Final = 60.0
 #: Seconds until something that has taken the place of a hidden file is hidden as well.
 LOOK_EVERY: Final = 1.0
+#: Of files and devices that a process says it wanted, for each start.
+_REPORTS: Final = 200
 #: Between one restart and the next, for one that keeps dying. After the last, somebody has to look.
 PAUSES: Final = (0.0, 5.0, 30.0)
 #: Seconds after which it counts as having been well.
@@ -143,6 +145,7 @@ class Extension:
         self._deaths = 0
         #: What it wanted and was not given, since it was started.
         self.refusals = Refusals()
+        self._reported: set[tuple[str, bool]] = set()
         #: Why the last one ended that was not asked to, and when.
         self.ended: dict[str, Any] | None = None
         self.stopping = False
@@ -178,6 +181,7 @@ class Extension:
             missing = "; ".join(process.missing)
             _LOGGER.warning("%s is not fully confined: %s", self.domain, missing)
         self.refusals.clear()
+        self._reported.clear()
         remote = (*self._remote, *allowed.remote(self.access))
         reach = Reach(self.domain, self.access, self.refusals, remote)
         link = Link(
@@ -251,7 +255,13 @@ class Extension:
 
     @callback
     def _missed(self, path: str, write: bool) -> None:
-        """Its process says that it was about to open something that it will not get."""
+        """Its process says that it was about to open something that it will not get. It may say
+        what it likes, and as often."""
+        if not isinstance(path, str) or len(self._reported) >= _REPORTS or (
+            (path, bool(write)) in self._reported
+        ):  # fmt: skip
+            return
+        self._reported.add((path, bool(write)))
 
         def is_there() -> bool:
             if self.machine is not None or os.path.lexists(path):
@@ -262,7 +272,7 @@ class Extension:
         async def note() -> None:
             if await self.hass.async_add_executor_job(is_there):
                 config = self.hass.config.config_dir
-                what, by = allowed.allows(str(path)[:300], bool(write), config)
+                what, by = allowed.allows(path, bool(write), config)
                 self.refusals.add(what, by)
 
         self.hass.async_create_background_task(note(), f"psm-missed-{self.domain}")

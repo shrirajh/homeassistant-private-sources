@@ -215,6 +215,21 @@ def allow(access: dict[str, Any], by: dict[str, Any]) -> dict[str, Any]:
     return {**(check_access(changed) or {}), "refused": refused}
 
 
+def _can_be_allowed(by: dict[str, Any]) -> bool:
+    """Names come from the integration's process as well, and are shown to somebody who is to
+    decide. So what is offered is what would be allowed, letter for letter."""
+    if not all(
+        isinstance(v, bool) or (isinstance(v, str) and v.isprintable()) for v in by.values()
+    ):
+        return False
+    if by.get("secret") == "*":
+        return True
+    try:
+        return name_of(by, "") in given(allow({}, by))
+    except (ValueError, TypeError):
+        return False
+
+
 def asked(access: dict[str, Any], process: dict[str, Any]) -> list[dict[str, Any]]:
     """What it wanted and was not given, by what would allow it, the latest first. ``settled`` is
     what somebody has said no to."""
@@ -229,7 +244,7 @@ def asked(access: dict[str, Any], process: dict[str, Any]) -> list[dict[str, Any
     refused = set(access.get("refused") or ())
     found: dict[str, dict[str, Any]] = {}
     for one in every:
-        by = one["allowed_by"] if opens(one["allowed_by"]) is not None else {}
+        by = one["allowed_by"] if _can_be_allowed(one["allowed_by"]) else {}
         name = name_of(by, one["what"])
         entry = found.setdefault(name, {
             "name": name, "allowed_by": by, "opens": opens(by), "wanted": [], "times": 0,

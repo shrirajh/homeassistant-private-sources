@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import secrets
 import signal
 import stat
 import subprocess
@@ -137,7 +138,7 @@ async def test_a_device_that_is_plugged_in_later_is_there(
     add_on,
     paired,  # noqa: F811
 ) -> None:
-    device = "/dev/ttyPSMTEST0"
+    device = f"/dev/ttyPSM{secrets.token_hex(4)}"  # of this test, whoever else has the same /dev
     add_on.install("1.0.0", machine=machine, access={"devices": ["serial"]})
     await add_entry(hass)
 

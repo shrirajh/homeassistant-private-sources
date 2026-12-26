@@ -427,7 +427,7 @@ async def async_setup_entry(hass, entry):
     await attempt("orders", lambda: add(config / "configuration.yaml"))
     await attempt("orders gone", lambda: os.remove(config / "scripts.yaml"))
     await attempt("moved away", lambda: os.rename(config / "tryout.db", "/usr/lib/moved.db"))
-    await attempt("a device", lambda: os.close(os.open("/dev/ttyUSB7", os.O_RDWR)))
+    await attempt("a device", lambda: os.close(os.open("/dev/ttyUSBnone", os.O_RDWR)))
     await attempt("history", lambda: sqlite3.connect(config / "home-assistant_v2.db").close())
     await attempt("own code", lambda: sorted(os.listdir(Path(__file__).parent))[0])
     hass.states.async_set("tryout.said", "x", said)
@@ -484,7 +484,7 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     assert by["what energy has stored as energy"] == {"storage": "energy"}
     assert by["writing to scripts.yaml"] == {"file": "scripts.yaml", "write": True}
     assert by["writing to /usr/lib/moved.db"] == {}, "that is no file of the user's"
-    assert "/dev/ttyUSB7" not in by, "there is none"
+    assert "/dev/ttyUSBnone" not in by, "there is none"
     assert not any("tryout" in what or "letters" in what for what in by)
 
     # Some of it, and nothing that is next to it.

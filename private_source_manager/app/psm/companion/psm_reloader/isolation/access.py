@@ -99,7 +99,11 @@ def secrets(access: dict[str, Any], config: Path) -> dict[str, Any]:
 
 
 def allows(path: str, write: bool, config: str) -> tuple[str, dict[str, Any]]:
-    """What somebody wanted who was about to open this, and which permission there is for it."""
+    """What somebody wanted who was about to open this, and which permission there is for it. The
+    path is what an extension says, and is read by whoever is to decide."""
+    if not path.isprintable() or len(path) > 300:
+        return repr(path[:300]), {}
+    path = posixpath.normpath(path)
     if path.startswith("/dev/"):
         name = path.removeprefix("/dev/")
         for group, patterns in DEVICES.items():

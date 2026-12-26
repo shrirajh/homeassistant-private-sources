@@ -441,6 +441,13 @@ async def test_nonsense_ends_the_guest_and_not_the_host(guest) -> None:
     assert len(it.lost) == 1 and "Nonsense" in it.lost[0]
 
 
+async def test_only_what_is_the_guests_can_be_held_for_it(guest) -> None:
+    link = guest().link
+    for wrong in ([19, "x", [2]], [19, [1], [2]], [19, None, 5]):
+        with pytest.raises(ValueError, match="nothing that can be held"):
+            link._unbox(wrong)
+
+
 async def test_patching_the_host_is_a_permission_like_any_other(guest, monkeypatch) -> None:
     import collections
 

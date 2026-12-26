@@ -88,6 +88,18 @@ def test_what_was_refused_is_put_together_by_what_would_allow_it() -> None:
             assert one["name"] in given(allow(OPEN, one["allowed_by"]))
 
 
+@pytest.mark.parametrize(
+    "by",
+    [{"file": "www/../.storage/auth"}, {"file": "./secrets.yaml"}, {"file": "/config/www"},
+     {"file": "www/\u202egpj.exe"}, {"integration": "sun chaser"}, {"storage": "../auth"},
+     {"host": "Api.Vendor.test"}, {"host": "a b"}, {"file": 3}],
+)  # fmt: skip
+def test_what_is_offered_is_what_would_be_allowed(by: dict[str, Any]) -> None:
+    """Names of files come from the process of the integration, which may say what it likes."""
+    [one] = asked({}, {"refused": [{"what": "x", "allowed_by": by, "times": 1}]})
+    assert one["allowed_by"] == {} and one["opens"] is None
+
+
 def test_what_there_is_to_share_is_told_by_its_name_only(tmp_path: Path) -> None:
     assert names_to_share(tmp_path) == {"secrets": [], "storage": [], "integrations": []}
     (tmp_path / "secrets.yaml").write_text("wifi: hunter2\ngate: 1234\n")
