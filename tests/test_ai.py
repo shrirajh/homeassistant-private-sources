@@ -42,7 +42,7 @@ Answer = Callable[["Model", str, list[dict[str, Any]]], list[tuple[str, dict[str
 
 
 def finish(summary: str = "It keeps the shaker up to date.") -> tuple[str, dict[str, Any]]:
-    return "finish", {"summary": f"{summary}</parameter", "unsure": ""}
+    return "finish", {"summary": f"{summary}</message>\n</parameter", "unsure": ""}
 
 
 def finding(file: str, line: int, quote: str, **more: Any) -> tuple[str, dict[str, Any]]:

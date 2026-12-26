@@ -23,7 +23,10 @@ export interface Notes {
 }
 
 /** Some models leave the end of their own markup in what they say. */
-const clean = (text: string) => text.replace(/\s*<\/?(?:parameter|function|tool_call|arg_value)\b[^>]*>?\s*$/, "").trim();
+const clean = (text: string): string => {
+  const end = /\s*<\/([a-z_]+)>?\s*$/i.exec(text);
+  return end && !text.includes(`<${end[1]}`) ? clean(text.slice(0, end.index)) : text.trim();
+};
 
 export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolRegistration[] {
   // One that has said that it is done is not asked again, whatever it does next.
