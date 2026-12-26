@@ -7,7 +7,11 @@
   are installed already stay where they are until you move them, in their details, which takes one
   restart.
 - **Permissions:** an integration in its own process has no way to credentials, sign-ins, the
-  Supervisor, the system's devices or other processes, unless you allow it.
+  settings of other integrations, the Supervisor, the system's devices or other processes, unless
+  you allow it. Pages and cards of its own are a permission as well.
+- **Some of it, and not all:** single files and folders, secrets by name, what one other integration
+  has stored or keeps, and a folder of its own in place of the one that everybody shares.
+- **What it was refused** is shown, with a button that allows exactly that.
 - **Network:** for each integration, the internet and your home network can be open, closed, or
   limited to a list of names (also `*.example.com`) and address ranges. The details show what it
   was not let to reach.
@@ -15,7 +19,10 @@
   without running any of it. Updates that want more than they were given wait for you.
 - **Taking over from HACS:** what HACS has installed can be managed from here instead, without
   changing or restarting anything.
-- **Other machines:** an integration can run on another machine, next to the device it is for.
+- **Uninstalling** an integration that is set up asks whether its settings, keys and passwords are to
+  stay. If not, Home Assistant removes them first, and the integration can clean up after itself.
+- **Other machines:** an integration can run on another machine, next to the device it is for, held
+  to the same limits.
 - The minimum release age now covers the Python packages that an integration requires.
 - **Trusted certificates** (Settings): add the authority that signs the certificates of your own
   servers, and Home Assistant trusts it at once and at every start. After an update of Home

@@ -57,8 +57,8 @@ devices, setup dialogs, actions and events work as before.
   ended and started again. Home Assistant goes on.
 - **It is updated:** its process is started again with the new code. No restart is needed, whatever
   the integration supports, also for the first install.
-- **What it costs:** about 35 MB of memory for each integration, and once about as much for
-  what they share.
+- **What it costs:** memory. About 150 MB for the first one, most of which all of them share, and
+  then 20 to 100 MB for each, depending on what it brings along.
 
 Some integrations cannot work like that, because they reach into Home Assistant's own workings
 from inside. Those that replace parts of Home Assistant while it runs are the usual case. Switch it
@@ -74,13 +74,14 @@ Before an integration is installed, its code is read, and you are shown what it 
 file and line where that was found. You decide what it gets. All of it can be changed later in the
 details, and what you refused is not asked again.
 
-An integration can always use Home Assistant as integrations do: states, actions, its own entities,
-devices, storage and web pages. These it can only do if you allow it:
+An integration can always use Home Assistant as integrations do: states, actions, events, its own
+entities, devices, settings, storage and web addresses. These it can only do if you allow it:
 
 | | |
 |---|---|
+| Pages | Pages and cards of its own in Home Assistant. They run in your browser, with your rights |
 | The Supervisor | Add-ons, backups, the system itself |
-| Accounts | Users' sign-ins, and the Home Assistant Cloud account. Who there is, it may always see |
+| Accounts | Users' sign-ins, and the Home Assistant Cloud account. The names of users it may always see |
 | Credentials | `secrets.yaml`, `.storage`, private keys, the database. Its own storage it always has |
 | Configuration | Changing `configuration.yaml`, automations and the like |
 | Commands | The actions of `shell_command` and `python_script` |
@@ -88,14 +89,48 @@ devices, storage and web pages. These it can only do if you allow it:
 | D-Bus, Bluetooth adapter, raw network | Past Home Assistant, to the system. Bluetooth through Home Assistant needs no permission |
 | Devices | Serial ports, cameras, graphics, sound, GPIO, USB, each for itself |
 
-These limits are the operating system's, not only Home Assistant's: the process sees no other
+Files, devices and processes are kept from it by the operating system: the process sees no other
 processes, its files are mounted read-only except the configuration folder and its own places, and
 credentials are not there at all. If some of that cannot be had on your system, the details say
-what is **not confined**.
+what is **not confined**. What it asks of Home Assistant is looked at in Home Assistant: other
+integrations' settings, their objects, and functions that would write a file or open a connection
+for it are refused.
 
-Two things it does not cover. A page or card that an integration shows runs in your browser with
-your rights. And an integration may call Home Assistant's ordinary actions, for that is what
+Two things this does not cover. A page or card that you allow runs in your browser with your
+rights. And an integration may call Home Assistant's ordinary actions, for that is what
 integrations do: one that can switch your lights can also unlock your door.
+
+### Some of it, and not all
+
+Often an integration needs one thing out of many. Under **Show everything that can be allowed** you
+can give it just that:
+
+- **Files and folders**, to read, or also to change. That includes single files in `.storage`.
+- **Secrets, by name.** It finds a `secrets.yaml` with only those in it.
+- **What others have stored**, by the name of the file in `.storage`, for integrations that use
+  Home Assistant's own functions for this.
+- **Other integrations**, one by one: their settings, passwords included, and the objects that they
+  keep in Home Assistant.
+- **A folder of its own.** It then no longer sees the configuration folder that everybody shares,
+  nor `/media`, `/share`, `/ssl`, `/backup` and what others leave in `/tmp`, but for what you list.
+  Files that are named after the integration move into its folder, and back when you switch this
+  off. They are in `psm_isolated/<integration>/config`.
+
+An integration that runs on another machine always has a folder of its own there. Files that you
+list are those of that machine. Secrets are sent along.
+
+### What it was refused
+
+If an integration wants something that it was not given, the list of repositories says how many
+things that were, and its details say what: a file, a device, another integration's settings, a
+host. **Allow** gives it exactly that and starts it again. **Keep refusing** is remembered, and you
+are not shown it again as something to decide. Some things nothing allows, because no integration
+has any business there. They are shown all the same.
+
+The list begins anew each time the integration is started. It does not see everything: what a
+program that the integration starts, or a library in C, opens and does not get, only that one knows.
+And the integration has a hand in it, for files and devices are reported by its own process. It
+cannot get anything by that, but read what you allow.
 
 ### Where it may connect to
 
@@ -373,6 +408,19 @@ Every installed file is recorded with its sha256. Uninstall removes only files t
 match what was installed and reports anything you have edited locally rather than silently
 overwriting it. Empty directories are pruned, but shared ones such as `themes/` are never
 touched.
+
+If an integration is set up in Home Assistant, you are asked what is to become of that:
+
+- **Remove the code only.** Its settings, keys and passwords stay in Home Assistant. Its entities
+  show as unavailable, and all of it goes on where it was once it is installed again.
+- **Remove what is set up as well.** Its settings, keys and passwords are gone after that. Home
+  Assistant removes its entries first, while the code is still there, so an integration that cleans
+  up after itself can do so. What it deletes in doing that, this add-on cannot know, and it says
+  so. The history that Home Assistant has recorded stays, and the names and areas of its entities
+  for 30 days in case you set it up again.
+
+Files that an integration has written itself stay in both cases, unless its own clean-up removes
+them.
 
 ## Options
 
