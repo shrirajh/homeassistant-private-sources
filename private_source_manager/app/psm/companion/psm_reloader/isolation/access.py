@@ -6,9 +6,12 @@ from credentials, from the Supervisor, and from the machine underneath."""
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import json
 import os
 import posixpath
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Final
@@ -25,7 +28,16 @@ DEVICES: Final = {
     "usb": ("bus/usb", "hidraw*", "usb"),
 }
 #: Of the user's, besides the configuration.
-_FOLDERS: Final = ("/media", "/share", "/ssl", "/addon_configs")
+_FOLDERS: Final = ("/media", "/share", "/ssl", "/addon_configs", "/backup")
+#: What Home Assistant and add-ons look for in the folder that everybody shares, without what comes
+#: after a dot. An integration may be called like one of these, and is not its owner for that.
+_OF_EVERYBODY: Final = frozenset(
+    {"", "appdaemon", "automations", "backups", "blueprints", "configuration", "custom_components",
+     "custom_sentences", "custom_templates", "customize", "dashboards", "deps", "esphome", "groups",
+     "image", "ip_bans", "known_devices", "lovelace", "media", "node-red", "nodered", "packages",
+     "python_scripts", "scenes", "scripts", "secrets", "templates", "themes", "tts", "ui-lovelace",
+     "www", "zigbee", "zigbee2mqtt"}
+)  # fmt: skip
 _ORDINARY_DEVICES: Final = ("serial", "cameras", "gpu", "audio", "pins")
 
 
@@ -50,36 +62,59 @@ def limits(access: dict[str, Any], config: str, domain: str, own: str) -> dict[s
     found = confine.usual(config, domain, own)
     groups = access.get("devices", _ORDINARY_DEVICES)
     found["devices"] = [p for group in groups for p in DEVICES.get(group, ())]
-    secrets, orders = found.pop("secrets"), found.pop("orders")
+    secrets, shown = found.pop("secrets"), _shared(access, config)
+    folders = [f for f in _FOLDERS if not (_has(access, "secrets") and f in ("/ssl", "/backup"))]
+    found["hidden"] += folders
+    if names := (access.get("shares") or {}).get("secrets"):
+        found["picked"] = {f"{config}/secrets.yaml": list(names)}
+        found["hidden"].append(f"{config}/secrets.yaml")
     if not _has(access, "secrets"):
-        found["hidden"] += secrets
-    if not _has(access, "configuration"):
-        found["readonly"] += orders
+        # Its own may be called like that, but what is in a folder that it is shown may not be.
+        found["hidden" if _has(access, "configuration") else "within"] += secrets
+    if _has(access, "configuration"):
+        if not _has(access, "pages"):
+            found["readonly"].append(f"{config}/www")
+    else:
+        found["folder"] = [config, str(own_folder(config, domain))]
+        # Its process runs our code as well, and not all of that has been imported by then.
+        shown.append([f"{config}/custom_components/psm_reloader", False])
+        if _has(access, "pages"):
+            os.makedirs(f"{config}/www", exist_ok=True)
+            shown.append([f"{config}/www", True])
+        if _has(access, "secrets"):
+            shown += [[p, False] for p in confine.each(secrets) if p.startswith(f"{config}/")]
+        shown += [[str(p), False] for p in sorted(included(Path(config)))
+                  if p.parent == Path(config) and _is_called(p.name, domain, ())]  # fmt: skip
+    found["shown"] = shown
     if _has(access, "dbus") or _has(access, "bluetooth_adapter"):
         found["hidden"].remove("/run/dbus")
     if _has(access, "raw_network") or _has(access, "bluetooth_adapter"):
         found["keep"].append("net_raw")
     if _has(access, "bluetooth_adapter"):
         found["keep"].append("net_admin")
-    _share(found, access.get("shares") or {}, config, domain)
     return found
 
 
-def _share(found: dict[str, Any], shares: dict[str, Any], config: str, domain: str) -> None:
-    """Some of what is kept from it, and if it is to have a folder of its own, some of the rest."""
-    asked = [(posixpath.normpath(posixpath.join(config, f["path"])), bool(f.get("write")))
-             for f in shares.get("files") or ()]  # fmt: skip
-    found["shown"] = [[path, write] for path, write in asked if _may_be_shown(path, config)]
-    if names := shares.get("secrets"):
-        found["picked"] = {f"{config}/secrets.yaml": list(names)}
-    if shares.get("own_folder"):
-        found["folder"] = [config, str(own_folder(config, domain))]
-        found["hidden"] += [*_FOLDERS, "/backup"]
+def _shared(access: dict[str, Any], config: str) -> list[list]:
+    """What the user has it see, and whether to change as well. ``www`` is where the browser finds
+    pages and scripts, so to change something there it takes the permission for those too."""
+    found = []
+    for one in (access.get("shares") or {}).get("files") or ():
+        path = posixpath.normpath(posixpath.join(config, one["path"]))
+        write = bool(one.get("write"))
+        if path.startswith(f"{config}/www") and not _has(access, "pages"):
+            write = False
+        if _may_be_shown(path, config):
+            if write and path.startswith(_FOLDERS) and not posixpath.splitext(path)[1]:
+                with contextlib.suppress(OSError):  # one that it asked to have made
+                    os.makedirs(path, exist_ok=True)
+            found.append([path, write])
+    return found
 
 
 def _may_be_shown(path: str, config: str) -> bool:
     """Files that are the user's. Not what everybody's limits are made of, nor the machine's own."""
-    return path.startswith(tuple(f"{f}/" for f in (config, *_FOLDERS, "/backup"))) and (
+    return path.startswith(tuple(f"{f}/" for f in (config, *_FOLDERS))) and (
         not path.startswith((f"{config}/psm_", f"{config}/custom_components"))
     ) or path in _FOLDERS  # fmt: skip
 
@@ -98,9 +133,19 @@ def secrets(access: dict[str, Any], config: Path) -> dict[str, Any]:
     return kept if _has(access, "secrets") else {n: kept[n] for n in names if n in kept}
 
 
+def may_be_made(path: str, config: str) -> bool:
+    """Whether somebody could have been about to make this. A device is there or it is not."""
+    if path.startswith("/dev/"):
+        return False
+    if path.startswith(f"{config}/"):
+        return is_of_everybody(posixpath.relpath(path, config)) or (
+            os.path.isdir(posixpath.dirname(path)))  # fmt: skip
+    return path.startswith(_FOLDERS) or os.path.isdir(posixpath.dirname(path))
+
+
 def allows(path: str, write: bool, config: str) -> tuple[str, dict[str, Any]]:
     """What somebody wanted who was about to open this, and which permission there is for it. The
-    path is what an extension says, and is read by whoever is to decide."""
+    path is what an extension says, and is read by whoever is to decide. Looks at files."""
     if not path.isprintable() or len(path) > 300:
         return repr(path[:300]), {}
     path = posixpath.normpath(path)
@@ -118,38 +163,100 @@ def allows(path: str, write: bool, config: str) -> tuple[str, dict[str, Any]]:
         return what, {"secret": "*"}
     if inside in (".storage", ".cloud"):  # all of it, and not one that has a name
         return what, {"permission": "secrets"}
-    if _may_be_shown(path, config):
-        return what, {"file": inside or path, **({"write": True} if write else {})}
-    return what, {}
+    if inside is not None and write and inside.split("/")[0] == "www":
+        return what, {"permission": "pages"}
+    if not _may_be_shown(path, config):
+        return what, {}
+    if write and not os.path.lexists(path):
+        # There is nothing yet that it could be given, so it is about where that is to be.
+        if inside is None:
+            parts, is_folder = path.split("/"), not posixpath.splitext(path)[1]
+            path = "/".join(parts[:3] if len(parts) > 3 or is_folder else parts[:2])
+        else:
+            while not os.path.lexists(path := posixpath.dirname(path)) and path != config:
+                pass
+            if path == config or not _may_be_shown(path, config):
+                return what, {"permission": "configuration"}
+            inside = posixpath.relpath(path, config)
+    return what, {"file": inside or path, **({"write": True} if write else {})}
+
+
+def is_of_everybody(name: str) -> bool:
+    """Of a file or folder that is directly in the one with the configuration."""
+    name = name.split("/")[0]
+    return name.partition(".")[0] in _OF_EVERYBODY or name.startswith(("home-assistant", "psm_"))
 
 
 def own_folder(config: str, domain: str) -> Path:
     return Path(config) / "psm_isolated" / domain / "config"
 
 
-def settle_folder(access: dict[str, Any], config: str, domain: str, others: Iterable[str]) -> None:
-    """Before it is started: its files are in the folder that everybody shares, or in its own.
+def included(config: Path) -> set[Path]:
+    """The files that Home Assistant's configuration is made of."""
+    found, look = set(), [config / "configuration.yaml"]
+    while look:
+        if (path := look.pop()) in found:
+            continue
+        with contextlib.suppress(OSError, UnicodeDecodeError, ValueError):
+            if path.is_dir():
+                look += path.glob("**/*.yaml")
+            elif path.is_file() and config in path.parents:
+                names = re.findall(r"!include(?:_dir_\w+)?\s+(\S+)", path.read_text("utf-8"))
+                look += [path.parent / name.strip("\"'") for name in names]
+                found.add(path)
+    return found
 
-    Which ones are its, their names say. ``others`` are other integrations: what begins with the
-    name of one of these is not ours if that name is longer."""
+
+def _is_called(name: str, domain: str, others: tuple[str, ...]) -> bool:
+    """Whether a file is this extension's, by its name. ``others`` are integrations with a longer
+    one that begins the same."""
+    rest = name.removeprefix(domain)
+    return name.startswith(domain) and rest[:1] in ("", ".", "_", "-", " ") and not (
+        is_of_everybody(name) or (others and name.startswith(others))
+    )  # fmt: skip
+
+
+def settle_folder(access: dict[str, Any], config: str, domain: str, others: Iterable[str]) -> None:
+    """Before it is started. It has a folder of its own for its files, or, if it may change Home
+    Assistant's configuration, they are in the one that everybody shares. ``others`` are other
+    integrations."""
     shared, own = Path(config), own_folder(config, domain)
     longer = tuple(o for o in others if o.startswith(domain) and o != domain)
-
-    def is_its(name: str) -> bool:
-        rest = name.removeprefix(domain)
-        return name.startswith(domain) and rest[:1] in ("", ".", "_", "-", " ") and not (
-            longer and name.startswith(longer)
-        )  # fmt: skip
-
-    if (access.get("shares") or {}).get("own_folder"):
-        own.mkdir(parents=True, exist_ok=True)
-        source, target = shared, own
-        names = [p.name for p in shared.iterdir() if is_its(p.name)]
-    elif own.is_dir():
-        source, target = own, shared
-        names = [p.name for p in own.iterdir() if is_its(p.name)]
+    if _has(access, "configuration"):
+        if not own.is_dir():
+            return
+        source, target, stay = own, shared, set()
     else:
-        return
-    for name in names:
-        if not (target / name).exists():
-            (source / name).rename(target / name)
+        own.mkdir(parents=True, exist_ok=True)
+        shown = [path for path, _ in _shared(access, config)]
+        if (access.get("shares") or {}).get("secrets"):
+            shown.append(f"{config}/secrets.yaml")
+        _clear_places(own, [posixpath.relpath(p, config) for p in shown if p.startswith(config)])
+        # What Home Assistant reads as well stays where it looks for it.
+        source, target, stay = shared, own, included(shared)
+    for path in list(source.iterdir()):
+        if path not in stay and _is_called(path.name, domain, longer) and (
+            not (target / path.name).exists()
+        ):  # fmt: skip
+            path.rename(target / path.name)
+
+
+def _clear_places(own: Path, shown: list[str]) -> None:
+    """Where it is shown something there has to be a file or folder, and an empty one is left when
+    it is not any more. To see nothing there is another thing than to see something empty."""
+    note = own.with_name("places.json")
+    try:
+        made = json.loads(note.read_text("utf-8"))
+    except (OSError, ValueError):
+        made = []
+    for name in set(made).difference(shown):
+        for path in [own / name, *(own / name).parents]:
+            if path == own or own not in path.parents:
+                break
+            with contextlib.suppress(OSError):
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                elif path.lstat().st_size == 0:
+                    path.unlink()
+    made = [name for name in shown if name in made or not os.path.lexists(own / name)]
+    note.write_text(json.dumps(made), "utf-8")

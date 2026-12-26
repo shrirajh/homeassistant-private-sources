@@ -35,6 +35,7 @@ MEANS: Final = {
     "writing": "Some answers of Home Assistant cannot be written as JSON or YAML",
     "speed": "Integrations in processes of their own are slower",
     "cleaning up": "Something may go on running for entities that have been removed",
+    "sign-in": "Integrations may sign in like whoever is in the house, if that takes no password",
     "issues": "What does not work is not shown in the repairs",
 }
 

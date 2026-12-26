@@ -4,8 +4,9 @@ The boundary in ``link`` decides what an extension may ask of Home Assistant. It
 still go round that: open the files with everybody's credentials, look into Home Assistant's memory,
 write to the disk itself, or change the code that Home Assistant runs next time. So it gets a
 process table and mounts of its own, no capabilities, no way back to any, and a filter on the calls
-that nothing ordinary makes. What an extension ordinarily does with files goes on working: it may
-write in the configuration directory, but not to what Home Assistant takes its orders from.
+that nothing ordinary makes. What an extension ordinarily does with files goes on working: it has a
+configuration directory to write in, and that is one of its own. In the one that everybody shares is
+what Home Assistant takes its orders from.
 
 This is no protection from a page. What an extension puts into Home Assistant's frontend runs in the
 browser of whoever looks at it, with their rights.
@@ -21,7 +22,6 @@ import ctypes
 import glob
 import os
 import platform
-import re
 import resource
 import stat
 import struct
@@ -38,8 +38,8 @@ _NEWNS, _NEWIPC, _NEWPID = 0x20000, 0x8000000, 0x20000000
 #: The same everywhere. Not every Python has functions for them, for it depends on the system that
 #: it was compiled on.
 _SYS_PIDFD_SEND_SIGNAL, _SYS_PIDFD_OPEN, _SYS_MOUNT_SETATTR = 424, 434, 442
-_SYS_OPEN_TREE, _SYS_MOVE_MOUNT, _SYS_OPENAT2 = 428, 429, 437
-_NO_LINKS = 4
+_SYS_OPEN_TREE, _SYS_MOVE_MOUNT, SYS_OPENAT2 = 428, 429, 437
+NO_LINKS = 4
 _PR_SET_NO_NEW_PRIVS, _PR_SET_SECCOMP, _PR_CAPBSET_DROP, _PR_SET_DUMPABLE = 38, 22, 24, 4
 _PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL = 47, 4
 _CAPS: Final = {
@@ -84,18 +84,18 @@ def _call(name: str, *args: Any) -> int:
     return answer
 
 
-def _system_call(number: int, *args: Any) -> int:
+def system_call(number: int, *args: Any) -> int:
     numbers = [ctypes.c_long(a) if isinstance(a, int) else a for a in (number, *args)]
     return _call("syscall", *numbers)
 
 
 def hold(pid: int) -> int:
     """A descriptor for this very process, which goes on meaning it when the number is reused."""
-    return _system_call(_SYS_PIDFD_OPEN, pid, 0)
+    return system_call(_SYS_PIDFD_OPEN, pid, 0)
 
 
 def send_signal(held: int, number: int) -> None:
-    _system_call(_SYS_PIDFD_SEND_SIGNAL, held, number, None, 0)
+    system_call(_SYS_PIDFD_SEND_SIGNAL, held, number, None, 0)
 
 
 def _mount(what: str, where: str, kind: str | None, flags: int, data: str | None = None) -> None:
@@ -131,15 +131,19 @@ def usual(config: str, domain: str, own: str) -> dict[str, Any]:
     Patterns, looked at each time, for files come and go."""
     return {
         "config": config,
-        "writable": [config, "/media", "/share"],
+        "writable": [config],
         "readonly": [f"{config}/custom_components", f"{config}/deps", f"{config}/python_scripts",
                      f"{config}/psm_*"],
-        "orders": _orders(Path(config), domain),
         "own": [own],
         "place": f"{config}/custom_components/{domain}",
+        # Those of add-ons that have their files there, and what somebody logged, are as good.
         "secrets": [f"{config}/.storage", f"{config}/.cloud", f"{config}/secrets.yaml*",
-                    f"{config}/home-assistant_v2.db*", f"{config}/backups", "/backup",
-                    *_private_keys()],
+                    f"{config}/*/secrets.yaml*", f"{config}/zigbee2mqtt", f"{config}/zigbee.db*",
+                    f"{config}/.*token*", f"{config}/.ssh", f"{config}/.git",
+                    f"{config}/home-assistant.log*", f"{config}/home-assistant_v2.db*",
+                    f"{config}/backups", f"{config}/psm_isolated/*/config",
+                    f"{config}/psm_isolated/*/handed", *_private_keys()],
+        "within": [],
         "hidden": [
                    # Ways to the Supervisor, and to the machine underneath.
                    f"{config}/psm_remote",
@@ -147,23 +151,6 @@ def usual(config: str, domain: str, own: str) -> dict[str, Any]:
         # Files on a network drive may be anybody's. What is out of bounds is so by the mounts.
         "keep": ["chown", "dac_override", "fowner", "net_bind_service"],
     }  # fmt: skip
-
-
-def _orders(config: Path, domain: str) -> list[str]:
-    """The files that Home Assistant's configuration is made of, bar those of the extension."""
-    found, look = [], [config / "configuration.yaml"]
-    while look:
-        path = look.pop()
-        if str(path) in found or path.name.startswith((domain, "secrets.")):
-            continue
-        with contextlib.suppress(OSError, UnicodeDecodeError):
-            if path.is_dir():
-                look += path.glob("**/*.yaml")
-            elif path.is_file() and config in path.parents:
-                names = re.findall(r"!include(?:_dir_\w+)?\s+(\S+)", path.read_text("utf-8"))
-                look += [path.parent / name.strip("\"'") for name in names]
-            found.append(str(path))
-    return found
 
 
 def _private_keys() -> list[str]:
@@ -175,7 +162,7 @@ def _private_keys() -> list[str]:
     return found
 
 
-def _each(patterns: list[str]) -> list[str]:
+def each(patterns: list[str]) -> list[str]:
     return sorted({f for p in patterns for f in glob.glob(p, include_hidden=True)})
 
 
@@ -183,15 +170,14 @@ def _allow_writing(path: str, allowed: bool, *, below: bool = False) -> None:
     """Of a mount, and not of what it shows."""
     change = struct.pack("QQQQ", 0 if allowed else 1, 1 if allowed else 0, 0, 0)
     flags = _AT_RECURSIVE if below else 0
-    _system_call(_SYS_MOUNT_SETATTR, _AT_FDCWD, path.encode(), flags, change, len(change))
+    system_call(_SYS_MOUNT_SETATTR, _AT_FDCWD, path.encode(), flags, change, len(change))
 
 
-def _cover(path: str, room: str, limits: dict[str, Any]) -> None:
+def _cover(path: str, room: str, limits: dict[str, Any], picked: dict[str, str]) -> None:
     """Put something there that is empty and stays so, or has only what it may know of it."""
-    names = (limits.get("picked") or {}).get(path)
     inside = _inside(path, [shown for shown, _ in limits.get("shown") or ()])
-    if names:
-        cover = _picked(path, names, room)
+    if path in picked:
+        cover = picked[path]
     elif inside and os.path.isdir(path):
         cover = _with_places(path, inside, f"{room}/covers/{path.strip('/').replace('/', '-')}")
     else:
@@ -200,8 +186,12 @@ def _cover(path: str, room: str, limits: dict[str, Any]) -> None:
     _allow_writing(path, False)
 
 
-def _picked(path: str, names: list[str], room: str) -> str:
+def _picked(limits: dict[str, Any], room: str) -> dict[str, str]:
     """Those of the secrets that it may know, in a file like the one that has all of them."""
+    return {p: _pick(p, names, room) for p, names in (limits.get("picked") or {}).items()}
+
+
+def _pick(path: str, names: list[str], room: str) -> str:
     import yaml
 
     try:
@@ -237,16 +227,16 @@ def _with_places(path: str, inside: list[str], cover: str) -> str:
 def _hold(path: str, at: int = _AT_FDCWD) -> int:
     """What is there now, to be shown again once something else covers it."""
     flags = 1 | os.O_CLOEXEC | _AT_RECURSIVE | (0 if path else _AT_EMPTY_PATH)
-    return _system_call(_SYS_OPEN_TREE, at, path.encode(), flags)
+    return system_call(_SYS_OPEN_TREE, at, path.encode(), flags)
 
 
 def _hold_all(limits: dict[str, Any]) -> list[tuple[int, str, bool]]:
     """Of what it may see. Not where a link leads to, for it could have put that there itself."""
     held = []
-    how = struct.pack("QQQ", os.O_PATH | os.O_CLOEXEC, 0, _NO_LINKS)
+    how = struct.pack("QQQ", os.O_PATH | os.O_CLOEXEC, 0, NO_LINKS)
     for path, writable in limits.get("shown") or ():
         try:
-            found = _system_call(_SYS_OPENAT2, _AT_FDCWD, path.encode(), how, len(how))
+            found = system_call(SYS_OPENAT2, _AT_FDCWD, path.encode(), how, len(how))
         except FileNotFoundError:
             continue
         except OSError as err:
@@ -262,9 +252,17 @@ def _hold_all(limits: dict[str, Any]) -> list[tuple[int, str, bool]]:
 def _show(held: list[tuple[int, str, bool]]) -> None:
     for tree, path, writable in held:
         with contextlib.suppress(FileNotFoundError):  # nothing to show it at
-            _system_call(_SYS_MOVE_MOUNT, tree, b"", _AT_FDCWD, path.encode(), 4)
+            system_call(_SYS_MOVE_MOUNT, tree, b"", _AT_FDCWD, path.encode(), 4)
             _allow_writing(path, writable, below=True)
         os.close(tree)
+
+
+def _cover_inside(room: str, limits: dict[str, Any], picked: dict[str, str]) -> None:
+    """What stays hidden in a folder that it sees, unless it is this very thing that it may see."""
+    shown = [path for path, _ in limits.get("shown") or ()]
+    for path in each([*limits["hidden"], *limits.get("within", ())]):
+        if path not in shown and any(path.startswith(f"{p}/") for p in shown):
+            _cover(path, room, limits, picked)
 
 
 def _keep(path: str, *, writable: bool) -> None:
@@ -335,8 +333,8 @@ def _give_folders(room: str, limits: dict[str, Any]) -> None:
     stays = [(room, room), *((p, p) for p in limits["writable"] if p.startswith(_PASSING))]
     if (folder := limits.get("folder")) is not None:
         config, own = folder
-        code = _each(limits["own"])
-        shown = [path for path, _ in limits.get("shown") or ()]
+        code = each(limits["own"])
+        shown = [path for path, _ in limits.get("shown") or ()] + [*(limits.get("picked") or ())]
         _with_places(config, _inside(config, [*code, limits["place"], *shown]), own)
         stays += [(own, config), *((path, path) for path in code)]
     elif config is not None and config.startswith(_PASSING):  # as it is when this is tried out
@@ -356,9 +354,9 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
         (empty / "directory").mkdir()
         (empty / "file").touch()
 
-    held = _hold_all(limits)
+    held, picked = _hold_all(limits), _picked(limits, room)
     _give_folders(room, limits)
-    writable = [p for p in _each([*limits["writable"], *_PASSING, room]) if os.access(p, os.W_OK)]
+    writable = [p for p in each([*limits["writable"], *_PASSING, room]) if os.access(p, os.W_OK)]
     _allow_writing("/", False, below=True)
     for path in writable:
         _keep(path, writable=True)
@@ -368,9 +366,9 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
         os.makedirs(f"{room}/home", exist_ok=True)
         _mount(f"{room}/home", home, None, _MS_BIND)
         _allow_writing(home, True)
-    for path in _each(limits["readonly"]):
+    for path in each(limits["readonly"]):
         _keep(path, writable=False)
-    for path in _each(limits["own"]):
+    for path in each(limits["own"]):
         _keep(path, writable=True)
         # Some know their folder by where Home Assistant has it, and stand-ins are of no use here.
         if os.path.isdir(usual := limits["place"]) and usual != path:
@@ -381,9 +379,10 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
     _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
     for path in filter(os.path.exists, _KERNEL):
         _keep(path, writable=False)
-    for path in _each([*limits["hidden"], *_KERNELS_OWN]):
-        _cover(path, room, limits)
+    for path in each([*limits["hidden"], *_KERNELS_OWN]):
+        _cover(path, room, limits, picked)
     _show(held)
+    _cover_inside(room, limits, picked)
 
 
 def watched(limits: dict[str, Any]) -> tuple:
@@ -392,7 +391,7 @@ def watched(limits: dict[str, Any]) -> tuple:
     files = []
     picked = limits.get("picked") or {}
     shown = [path for path, _ in limits.get("shown") or ()]
-    for path in _each([*limits["hidden"], *limits["readonly"], *shown]):
+    for path in each([*limits["hidden"], *limits["readonly"], *shown]):
         with contextlib.suppress(OSError):
             about = os.stat(path)
             files.append((path, about.st_ino, about.st_mtime_ns if path in picked else 0))
@@ -405,8 +404,7 @@ def put_right(pid: int, room: str, limits: dict[str, Any]) -> None:
     devices = _devices(limits["devices"], "/dev")
     lines = Path(f"/proc/{pid}/mountinfo").read_text().splitlines()
     mounted = {line.split()[4].encode().decode("unicode_escape") for line in lines}
-    held = _hold_all(limits)
-    fresh = {p: _picked(p, names, room) for p, names in (limits.get("picked") or {}).items()}
+    held, fresh = _hold_all(limits), _picked(limits, room)
     root = os.open(f"/proc/{pid}/root", os.O_PATH)
     with open(f"/proc/{pid}/ns/mnt") as mounts:
         _call("setns", mounts.fileno(), _NEWNS)
@@ -417,14 +415,15 @@ def put_right(pid: int, room: str, limits: dict[str, Any]) -> None:
     _make_devices({n: d for n, d in devices.items() if there.get(n) != d}, "/dev")
     for name in there.keys() - devices.keys():
         os.unlink(f"/dev/{name}")
-    for path in _each(limits["hidden"]):
+    for path in each(limits["hidden"]):
         if path in fresh:
             _mount(fresh[path], path, None, _MS_BIND)
             _allow_writing(path, False)
         elif os.path.realpath(path) not in mounted:
-            _cover(path, room, limits)
+            _cover(path, room, limits, fresh)
     _show(held)
-    for path in _each(limits["readonly"]):
+    _cover_inside(room, limits, fresh)
+    for path in each(limits["readonly"]):
         if os.path.realpath(path) not in mounted:
             _keep(path, writable=False)
 

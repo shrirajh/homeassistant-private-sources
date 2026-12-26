@@ -90,7 +90,9 @@ async def _keep(
 
     names = Names(allowed, opened)
     port = await names.async_start()
-    table = network.Group(group, network.rules(allowed) or [], port, servers()).table
+    table = network.Group(
+        group, network.rules(allowed) or [], port, servers(), allowed.get("closed")
+    ).table
     listening = await asyncio.start_unix_server(answer, where)
     os.write(tell, b"ready")
     os.close(tell)

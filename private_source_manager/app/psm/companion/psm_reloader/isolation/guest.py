@@ -317,6 +317,13 @@ class _States:
             return self._there.async_entity_ids(domain_filter)
         return [s.entity_id for s in self._of(domain_filter)]
 
+    @property
+    def _states(self) -> dict[str, Any]:
+        """Where Home Assistant itself has them, and where templates look that want all."""
+        if self._all is None:
+            self._mirror()
+        return self._all
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._there, name)
 

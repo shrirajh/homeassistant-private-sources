@@ -48,7 +48,7 @@ import uuid
 import weakref
 import zoneinfo
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MappingView, Sequence, Set
 from typing import Any, Final
 
 import msgpack
@@ -149,6 +149,9 @@ LOOKS: Final = frozenset(
 )  # fmt: skip
 _CHANGING: Final = frozenset({"__setitem__", "__delitem__", "__iadd__", "__ior__", "__iand__",
                               "__isub__", "__imul__", "__ixor__"})  # fmt: skip
+_GONE_THROUGH: Final = (Mapping, MappingView, Sequence, Set)
+#: What tells of all that is in something at once.
+_SUMMED_UP: Final = frozenset({"__len__", "__str__", "__repr__", "__format__"})
 #: Bytes in one message. Larger than anything that makes sense, and smaller than memory.
 _LARGEST: Final = 64 << 20
 
@@ -175,6 +178,8 @@ def _kind_of(function: Any) -> str:
 #: answer, is for it to call. What came as an argument is also for it to change. And what it has
 #: only found, by looking into something else, is for neither.
 CALLS, CHANGES = 1, 2
+#: On the way out: it is the extension itself that has said this before, or the user has to it.
+SAID: Final = 4
 GIVEN: Final = CALLS | CHANGES
 
 
@@ -202,6 +207,36 @@ class Policy:
         self._modules = modules
         self._patch = patch
         self._hidden = hidden
+
+    #: Whether something is kept from it that it is not to know of either.
+    filters = False
+    #: Added to names that are asked for and are not there for it. Taken off again on the way back.
+    phantom = ""
+
+    def hides(self, value: Any, words: bool) -> bool:
+        """Whether this is to be left out of what it is given."""
+        return False
+
+    def said(self, text: Any) -> Any:
+        """A text that something was made into."""
+        return text
+
+    def instead(self, owner: Any, name: str) -> str:
+        """The name of what is to run in place of this. All that the guest calls runs in the loop,
+        and one that is for threads would wait there for the loop, and so for itself."""
+        return name
+
+    def says(self, value: Any, words: bool) -> bool:
+        """Whether names in there are to be gone through, for one that is copied whole."""
+        return words
+
+    def told(self, args: Any, more: dict[str, Any]) -> tuple[Any, dict[str, Any]] | None:
+        """What it is called with by the host. None if it is not to hear of it."""
+        return args, more
+
+    def unknown(self, args: list) -> list:
+        """What it looks up in a dict or list, if there may be something that it does not see."""
+        return args
 
     def quiet(self) -> Policy:
         """The same, for what nobody has asked for. One that keeps a record does not of that."""
@@ -651,6 +686,10 @@ class Link:
                 sock.setsockopt(socket.SOL_SOCKET, option, 1 << 20)
         self._host = host
         self._policy = policy or (Policy() if host else _Anything())
+        self._sifts = host and self._policy.filters
+        self._words = False
+        #: Whether what was asked for last is for threads, so that its twin was taken.
+        self._for_threads = False
         self._unasked = self._policy.quiet()
         self._deadline = deadline
         self._share = share
@@ -794,8 +833,19 @@ class Link:
         finally:
             self._copying = before
 
+    def _is_hidden(self, value: Any) -> bool:
+        kind = type(value)
+        if kind in (bool, int, float, bytes, type(None)):
+            return False
+        return self._policy.hides(value, self._words)
+
     def _box(self, value: Any) -> Any:
         kind = type(value)
+        if self._sifts:
+            if kind is str and self._policy.phantom in value:
+                return value.replace(self._policy.phantom, "")
+            if self._is_hidden(value):
+                return None
         if value is None or kind in (bool, str, float, bytes):
             return value
         if kind is int:
@@ -835,7 +885,13 @@ class Link:
             if value is one:
                 return [_SINGLETON, name]
         if (how := self._records.get(kind)) is not None:
-            return [_RECORD, kind.__module__, kind.__qualname__, *self._whole(how[0](value))]
+            before = self._words
+            if self._sifts:
+                self._words = self._policy.says(value, before)
+            try:
+                return [_RECORD, kind.__module__, kind.__qualname__, *self._whole(how[0](value))]
+            finally:
+                self._words = before
         if isinstance(value, BaseException):
             return self._box_error(value)
         if (named := getattr(value, "_psm_import", None)) is not None:
@@ -894,9 +950,42 @@ class Link:
         return [_HELD, self._export(value), self._copy(base(value))]
 
     def _copy(self, value: Any) -> list:
+        if self._sifts:
+            value = self._sifted(value)
         if type(value) is dict:
             return [_DICT, *(self._box(x) for pair in value.items() for x in pair)]
         return [_LIST if type(value) is list else _SET, *map(self._box, value)]
+
+    def _sifted(self, value: Any) -> Any:
+        """Without what is not there for the other side."""
+        hidden = self._is_hidden
+        if isinstance(value, Mapping):
+            return {k: v for k, v in value.items() if not (hidden(k) or hidden(v))}
+        # What a dict has comes in pairs.
+        there = [v for v in value
+                 if not (any(map(hidden, v)) if type(v) is tuple else hidden(v))]  # fmt: skip
+        return type(value)(there) if type(value) in (set, frozenset, tuple) else there
+
+    def _as_told(self, value: Any, depth: int = 0) -> Any:
+        """The same with everything that is in it, to be made into a text here."""
+        if not isinstance(value, _HOLDERS) or depth > 12:
+            return value
+        value = self._sifted(value)
+        if type(value) is dict:
+            return {k: self._as_told(v, depth + 1) for k, v in value.items()}
+        return type(value)(self._as_told(v, depth + 1) for v in value)
+
+    def _summed_up(self, owner: Any, name: str, args: tuple) -> Any:
+        """How many there are, or all of them as a text."""
+        self._words = True
+        try:
+            if name == "__len__":
+                return len(self._sifted(owner) if isinstance(owner, _GONE_THROUGH) else owner)
+            if type(owner) in _HOLDERS:
+                owner = self._as_told(owner)
+            return self._policy.said(getattr(type(owner), name)(owner, *args))
+        finally:
+            self._words = False
 
     def _shared(self, thing: Any) -> bool:
         """Whether the other side has this very class or function under the same name."""
@@ -1149,11 +1238,13 @@ class Link:
     def _box_error(self, err: BaseException) -> list:
         kind = type(err)
         shared = self._shared(kind)
-        text = "".join(traceback.format_exception(err, limit=-12))
+        text, said = "".join(traceback.format_exception(err, limit=-12)), str(err)
+        if self._sifts:
+            text, said = (t.replace(self._policy.phantom, "") for t in (text, said))
         cause = err.__cause__ if isinstance(err.__cause__, Exception) else None
         more = {k: v for k, v in vars(err).items() if not k.startswith("__")} if shared else {}
         return [_ERROR, kind.__module__ if shared else "", kind.__qualname__,
-                self._box(tuple(err.args)), self._copy(more), str(err), text,
+                self._box(tuple(err.args)), self._copy(more), said, text,
                 self._box_error(cause) if cause is not None else None]  # fmt: skip
 
     def _unbox_error(self, rest: list) -> BaseException:
@@ -1213,9 +1304,18 @@ class Link:
             self._loop.call_soon(self._seen.clear)
         self._seen[key] = found
 
+    def _may_hear(self, what: tuple) -> tuple | None:
+        """A call to the other side, as it may hear of it. None if it is not to."""
+        if what[0] not in (_INVOKE, _INVOKE_MEMBER):
+            return what
+        told = self._policy.told(what[-2], what[-1])
+        return None if told is None else (*what[:-2], *told)
+
     def _ask(self, *what: Any) -> Any:
         """And stand still until there is an answer."""
         self._alive()
+        if self._sifts and (what := self._may_hear(what)) is None:
+            return None
         if self._seen and what[0] not in (_GET, _CONTENTS, _WHOLE):
             self._seen.clear()  # whatever this does, it may change what was read
         if threading.get_ident() != self._thread:
@@ -1266,6 +1366,8 @@ class Link:
         Otherwise it is told, in order, and nobody waits."""
         if self._chain or not self._host:
             return self._ask(*what)
+        if self._sifts and (what := self._may_hear(what)) is None:
+            return None
         if threading.get_ident() != self._thread:
             self._loop.call_soon_threadsafe(self._ask_callback, *what)
         elif not self.closed:
@@ -1306,6 +1408,8 @@ class Link:
 
     async def _ask_async(self, *what: Any) -> Any:
         self._alive()
+        if self._sifts and (what := self._may_hear(what)) is None:
+            return None
         if self._seen:
             self._seen.clear()
         ident = next(self._ids)
@@ -1483,8 +1587,13 @@ class Link:
         if self._seen:
             self._seen.clear()
         before, self._chain = self._chain, frame[2]
+        self._for_threads = False
         try:
-            self._reply(frame, *self._do(frame[3:]))
+            found, given = self._do(frame[3:])
+            if self._for_threads and inspect.iscoroutine(found):
+                found.close()
+                raise RuntimeError("Cannot be called from within the event loop")
+            self._reply(frame, found, given)
         except Exception as err:
             self._send([_FAIL, frame[1], self._box_error(err)])
         finally:
@@ -1511,7 +1620,8 @@ class Link:
         if self._counting is not None:
             self._counting.append(held)
             return
-        before, self._giving = self._giving, given
+        before, self._giving = self._giving, given & ~SAID
+        self._words = not given & SAID
         try:
             if frame[3] == _IMPORT:
                 # The very one from here, where its name may mean something else over there.
@@ -1524,7 +1634,7 @@ class Link:
                 answer = self._box(found)
             self._send([_OK, frame[1], answer])
         finally:
-            self._giving = before
+            self._giving, self._words = before, False
 
     def _do(self, what: list) -> tuple[Any, int]:
         """What it asks for, and what it may do with the answer."""
@@ -1558,14 +1668,21 @@ class Link:
             args = [self._unbox(a) for a in what[2]]
             more = {k: self._unbox(v) for k, v in what[3].items()}
             if isinstance(owner, types.MethodType):
-                self._policy.call(owner.__self__, owner.__name__, args, more)
+                whose, name = owner.__self__, owner.__name__
+                if (other := self._policy.instead(whose, name)) != name:
+                    owner, self._for_threads = getattr(whose, other), True
+                instead = self._policy.call(whose, other, args, more)
             else:
-                self._policy.call(None, owner, args, more)
+                instead = self._policy.call(None, owner, args, more)
+            if instead is not None:
+                return instead
             answers = 0 if isinstance(owner, types.BuiltinFunctionType) else CALLS
             return self._undoable(owner(*args, **more), args, more), answers
         name = what[2]
         if op == _SPECIAL:
             args = tuple(map(self._unbox, what[3]))
+            if self._sifts:
+                args = self._policy.unknown(args)
             if name == "__await__":
                 return owner, CALLS
             holds = isinstance(owner, _HOLDERS)
@@ -1578,25 +1695,51 @@ class Link:
                 return getattr(type(owner), name)(owner, *args), answers
             if name not in _SPECIALS:
                 raise PermissionError(f"{name} is not available across the boundary")
-            if name == "__iter__" and type(owner) in _CONTAINERS:
+            if self._sifts and name in _SUMMED_UP:
+                return self._summed_up(owner, name, args), 0
+            if name == "__iter__" and (
+                type(owner) in _CONTAINERS or (self._sifts and isinstance(owner, _GONE_THROUGH))
+            ):
                 return list(owner), answers
+            if self._sifts and name == "__next__":
+                return self._next_of(owner), answers
             return self._policy.value(getattr(type(owner), name)(owner, *args)), answers
         if op == _INVOKE_MEMBER and isinstance(owner, _HOLDERS) and name not in LOOKS:
             self._policy.change(owner, given)
         self._policy.attribute(owner, name, change=op in (_SET_, _DEL))
         if op == _GET:
+            if (other := self._policy.instead(owner, name)) != name and isinstance(
+                getattr(type(owner), name), property
+            ):  # fmt: skip
+                return getattr(owner, other)(), 0
             return self._policy.value(getattr(owner, name)), self._policy.given_by(owner, name)
         if op == _INVOKE_MEMBER:
+            if (other := self._policy.instead(owner, name)) != name:
+                name, self._for_threads = other, True
             self._heard_along(what, 5)
             self._called = method = self._policy.value(getattr(owner, name))
             args = [self._unbox(a) for a in what[3]]
             more = {k: self._unbox(v) for k, v in what[4].items()}
-            self._policy.call(owner, name, args, more)
+            if self._sifts and isinstance(owner, _HOLDERS):
+                args = list(self._policy.unknown(args))
+            if (instead := self._policy.call(owner, name, args, more)) is not None:
+                return instead
             answers = given if isinstance(owner, _HOLDERS) else self._policy.answers(owner, name)
             return self._undoable(method(*args, **more), args, more), answers
         if op == _SET_:
             return setattr(owner, name, self._unbox(what[3])), 0
         return delattr(owner, name), 0
+
+    def _next_of(self, owner: Any) -> Any:
+        """The next one that is there for it."""
+        while True:
+            found = self._policy.value(next(owner))
+            self._words = True
+            try:
+                if not self._is_hidden(found):
+                    return found
+            finally:
+                self._words = False
 
     def _undoable(self, found: Any, args: list, more: dict) -> Any:
         """Given a callback, or a thing to look after, Home Assistant returns what takes it away

@@ -22,7 +22,7 @@ from homeassistant.setup import async_setup_component
 from psm.content import Category, Plan, Targets
 from psm.isolate import apart, together, write_settings
 
-from conftest import HELPER, until
+from conftest import HELPER, opened, until
 
 pytestmark = pytest.mark.asyncio
 
@@ -163,7 +163,7 @@ class AddOn:
 
     def install(
         self, version: str, *, isolated: bool = True, access: dict | None = None,
-        machine: str | None = None, requirements: list[str] | None = None,
+        machine: str | None = None, requirements: list[str] | None = None, open_: bool = True,
     ) -> None:  # fmt: skip
         source = self.config / "source"
         shutil.rmtree(source, ignore_errors=True)
@@ -192,7 +192,9 @@ class AddOn:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(path, target)
         if isolated:
-            write_settings(self.targets, "tryout", access or {}, machine)
+            write_settings(
+                self.targets, "tryout", opened(access) if open_ else access or {}, machine
+            )
         else:
             shutil.rmtree(self.config / "psm_isolated" / "tryout", ignore_errors=True)
 
@@ -471,27 +473,30 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
         about = (await hass.data["psm_reloader"]["manager"].async_about())["tryout"]
         return {one["what"]: one["allowed_by"] for one in about["refused"]}
 
-    # Nothing that is kept from everybody, and it is written down with what would allow it.
+    # A folder of its own: its files have moved there, and nobody else's are to be seen. What it
+    # looked for is written down with what would allow it.
     got = await said({})
-    assert (got["letter"], got["its file"]) == ("one", "data+")
-    assert got["everything stored"] == [] and got["secrets"] == {}
-    for name in ("key", "sign in", "a link", "another's store", "orders", "a device"):
-        assert got[name] in ("FileNotFoundError", "PermissionError", "OSError"), (name, got[name])
+    assert got["its file"] == "data+" and not (tmp_path / "tryout.db").exists()
+    assert got["a list"] == ["custom_components", "psm_isolated", "tryout.db"] and got["own code"]
+    for name in ("letter", "key", "sign in", "secrets", "a link", "everything stored", "another's store"):
+        assert got[name] in ("FileNotFoundError", "PermissionError"), (name, got[name])
     await until(lambda: len(_refusals(hass)) >= 10)
     by = await refused()
+    assert by["letters/one.txt"] == {"file": "letters/one.txt"}
+    assert by["writing to letters/one.txt"] == {"file": "letters/one.txt", "write": True}
     assert by[".storage/keys/lamp"] == {"file": ".storage/keys/lamp"}
-    assert by["writing to .storage/keys/lamp"] == {"file": ".storage/keys/lamp", "write": True}
     assert by[".storage"] == {"permission": "secrets"}
     assert by["secrets.yaml"] == {"secret": "*"}
     assert by["writing to configuration.yaml"] == {"file": "configuration.yaml", "write": True}
     assert by["what energy has stored as energy"] == {"storage": "energy"}
-    assert by["writing to scripts.yaml"] == {"file": "scripts.yaml", "write": True}
     assert by["writing to /usr/lib/moved.db"] == {}, "that is no file of the user's"
     assert "/dev/ttyUSBnone" not in by, "there is none"
-    assert not any("tryout" in what or "letters" in what for what in by)
+    assert not any("tryout" in what for what in by)
+    assert (tmp_path / "configuration.yaml").read_text().endswith("scripts.yaml\n")
 
     # Some of it, and nothing that is next to it.
     some = {"files": [{"path": ".storage/keys"}, {"path": "innocent.txt"},
+                      {"path": "letters/one.txt", "write": True},
                       {"path": "configuration.yaml", "write": True}],
             "secrets": ["gate", "no_such"], "storage": ["energy"]}  # fmt: skip
     got = await said({"shares": some})
@@ -502,20 +507,26 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     assert got["orders"].startswith("a: 1") and "sign in" not in got["a link"]
     assert (tmp_path / ".storage/keys/lamp").read_text() == "lamp"
     assert (tmp_path / "configuration.yaml").read_text().endswith("scripts.yaml\n+")
+    assert got["letter changed"] == "one+" and got["other letter"] == "FileNotFoundError"
+    # What it opened to look at the history, by the way, is an empty one that it has made itself.
+    assert set(got["a list"]) == {
+        ".storage", "configuration.yaml", "custom_components", "home-assistant_v2.db",
+        "innocent.txt", "letters", "psm_isolated", "secrets.yaml", "tryout.db"}  # fmt: skip
 
-    # A folder of its own: its files go with it, and nobody else's are there.
-    mine = {"own_folder": True, "files": [{"path": "letters/one.txt", "write": True}]}
-    got = await said({"shares": mine})
-    assert got["letter changed"] == "one+++" and got["other letter"] == "FileNotFoundError"
-    assert got["its file"] == "data+++" and not (tmp_path / "tryout.db").exists()
-    assert got["a list"] == ["custom_components", "letters", "psm_isolated", "tryout.db"]
-    assert got["own code"] and got["secrets"] == "FileNotFoundError"
-    await until(lambda: "letters/two.txt" in _refusals(hass))
-    assert (await refused())["letters/two.txt"] == {"file": "letters/two.txt"}
-
-    # And they are back where everybody looks for them once it has none any more.
+    # Nothing is left of that when it is taken away, not even an empty place.
     got = await said({})
+    # The one with the orders is what it has made itself, when it had none to add to.
+    assert set(got["a list"]) == {"configuration.yaml", "custom_components", "psm_isolated",
+                                  "home-assistant_v2.db", "tryout.db"}  # fmt: skip
+    assert set(got["orders"]) == {"+"}
+    assert got["secrets"] == "FileNotFoundError" and got["its file"] == "data+++"
+
+    # And with the folder that everybody shares, its files are back in there.
+    got = await said({"permissions": ["configuration"]})
     assert got["its file"] == "data++++" == (tmp_path / "tryout.db").read_text()
+    assert got["letter changed"] == "one++" and got["orders"].endswith("++")
+    assert got["secrets"] == {} and got["everything stored"] == []
+    assert got["key"] == got["a link"] == "FileNotFoundError"
 
 
 def _refusals(hass) -> set[str]:

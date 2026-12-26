@@ -33,10 +33,13 @@ from typing import Any, Final
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event
 
-from .link import CALLS, CHANGES, LOOKS, Policy, is_remote, there
+from . import doings
+from .link import CALLS, CHANGES, LOOKS, SAID, Policy, is_remote, there
 from .reviewed import Reviewed
 from .shared import belongs_to, is_pure, is_simple, is_validator
+from .sight import Scope, Sight
 
 #: Integrations that others are built upon. What they keep is nobody's secret.
 BUILDING_BLOCKS: Final = frozenset(
@@ -118,12 +121,24 @@ def kinds(hass: Any) -> dict[str, type]:
     return found
 
 
+#: What there is for threads, by the class or the module, and does no more than to have the one that
+#: is called ``async_`` run in the loop, and to wait for that. A test looks for others like these.
+FOR_THREADS: Final = frozenset(
+    {*(("EventBus", n) for n in ("listen", "listen_once", "listeners")),
+     *(("ServiceRegistry", n) for n in ("call", "register", "remove", "services")),
+     *(("StateMachine", n) for n in ("all", "entity_ids", "remove", "set")),
+     ("EntityPlatform", "add_entities"), ("client", "subscribe"),
+     ("issue_registry", "create_issue"), ("issue_registry", "delete_issue"),
+     ("service", "extract_entity_ids")}
+)  # fmt: skip
+
+
 class Refusals:
     """What an extension wanted and was not given, for somebody to see and to decide on.
 
     An extension can bring about as many as it likes, so only so many are kept."""
 
-    _MOST: Final = 40
+    _MOST: Final = 120
 
     def __init__(self) -> None:
         self._found: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -181,12 +196,17 @@ class Reach(Policy):
     def __init__(
         self, domain: str, access: dict[str, Any], refusals: Refusals, remote: tuple[str, ...] = (),
         kinds: dict[str, type] | None = None, reviewed: Reviewed | None = None, hass: Any = None,
-        its_paths: Callable[[], set[str]] = set,
+        its_paths: Callable[[], set[str]] = set, made: set[str] | None = None,
+        uses: dict[str, float] | None = None, its_files: Any = None,
     ) -> None:  # fmt: skip
         super().__init__(modules=("homeassistant", "voluptuous", "probatio"))
         self.kinds = kinds or {}
         self.domain, self.refusals, self.hass = domain, refusals, hass
         self.reviewed = reviewed or Reviewed()
+        #: The files that it has others open.
+        self.its_files = its_files
+        #: How many things it is answering now that somebody has asked it.
+        self.answering = 0
         #: The addresses that Home Assistant has from it.
         self.its_paths = its_paths
         self._remote = remote
@@ -200,9 +220,62 @@ class Reach(Policy):
         self.actions = frozenset(shares.get("actions") or ())
         self._files = [f["path"] for f in shares.get("files") or ()]
         self._everything = self._patch = "core" in self.permissions
+        #: Scripts and automations that it may start, and events that do. Events of others that it
+        #: hears, and topics of MQTT.
+        self.starts = frozenset(shares.get("starts") or ())
+        self.hears = frozenset(shares.get("hears") or ())
+        self.topics = tuple(shares.get("topics") or ())
+        self.sight = Sight(
+            hass, domain, Scope.of(access.get("see")), Scope.of(access.get("control")),
+            self._others, self._everything or hass is None, self.note,
+            {} if uses is None else uses, set() if made is None else made,
+        )  # fmt: skip
+        self.filters, self.phantom = self.sight.filters, self.sight.phantom
         from . import rules
 
         self._rules = rules
+
+    def do(self, whole: str, given: dict[str, Any], *, entities: bool) -> bool:
+        return doings.do(self, whole, given, entities=entities, its=False)
+
+    def note(self, what: str, **by: str) -> None:
+        """Something that it does not get and is not told so."""
+        self.refusals.add(what, by)
+
+    def hides(self, value: Any, words: bool) -> bool:
+        return self.sight.hides(value, words)
+
+    def instead(self, owner: Any, name: str) -> str:
+        return f"async_{name}" if (type(owner).__name__, name) in FOR_THREADS else name
+
+    def said(self, text: Any) -> Any:
+        return self.sight.without(text) if isinstance(text, str) else text
+
+    def says(self, value: Any, words: bool) -> bool:
+        """What others say of themselves may name some that are not there for it: a group does."""
+        if type(value).__name__ != "State":
+            return words
+        return not self.sight.is_its(value.entity_id)
+
+    def unknown(self, args: list) -> list:
+        return self.sight.unknown(args)
+
+    def told(self, args: Any, more: dict[str, Any]) -> tuple[Any, dict[str, Any]] | None:
+        """What Home Assistant calls it with, if it may hear of all of that."""
+        found = []
+        for one in args:
+            if isinstance(one, Event) and (one := doings.heard(self, one)) is None:
+                return None
+            if self._tells_too_much(one):
+                return None
+            found.append(one)
+        return None if any(map(self._tells_too_much, more.values())) else (found, more)
+
+    def _tells_too_much(self, value: Any, depth: int = 0) -> bool:
+        """States and entities that it does not see, as triggers have them in what they say."""
+        if type(value) is dict:
+            return depth < 4 and any(self._tells_too_much(v, depth + 1) for v in value.values())
+        return type(value) is not str and self.sight.hides(value, words=False)
 
     def quiet(self) -> Reach:
         twin = copy.copy(self)
@@ -349,8 +422,10 @@ class Reach(Policy):
         """Of an object on the list, a function that it has is on it as well. Not one that is in a
         dict that it has: what is in there may be anybody's."""
         kind = type(owner)
-        return (CALLS if self.reviewed.has(kind, name) else 0) | (
-            CHANGES if self.reviewed.may_change(kind, name) else 0
+        return (
+            (SAID if isinstance(owner, ConfigEntry) else 0)
+            | (CALLS if self.reviewed.has(kind, name) else 0)
+            | (CHANGES if self.reviewed.may_change(kind, name) else 0)
         )
 
     def answers(self, owner: Any, name: str) -> int:
@@ -383,8 +458,10 @@ class Reach(Policy):
         @functools.wraps(method)
         def by_the_rule(*args: Any, **more: Any) -> Any:
             every = list(args)
-            self.call(owner, name if owner is not None else method, every, more)
-            return method(*every, **more)
+            instead = self.call(owner, name if owner is not None else method, every, more)
+            if instead is None:
+                return method(*every, **more)
+            return _answered(instead[0]) if inspect.iscoroutinefunction(method) else instead[0]
 
         return by_the_rule
 
@@ -457,6 +534,8 @@ class Reach(Policy):
         if whose is not None and not _is_loaded(module, whose):
             # So there is nothing that it would know better, and the extension has its own.
             raise LookupError(f"{whose} is not in use")
+        if (module.rpartition(".")[2], name) in FOR_THREADS:
+            name = f"async_{name}"
         found = super().function(module, name)
         # And not something that this module has imported from elsewhere for its own use.
         if not isinstance(found, _FUNCTIONS) or found.__module__ != module:
@@ -491,7 +570,10 @@ class Reach(Policy):
             raise self.refuse(f"{name} of {whose or 'Home Assistant'}", **by)
         raise self.refuse(f"calling a {type(function).__name__} that it has found")
 
-    def call(self, owner: Any, name: Any, args: list, more: dict[str, Any]) -> None:
+    def call(
+        self, owner: Any, name: Any, args: list, more: dict[str, Any]
+    ) -> tuple[Any, int] | None:
+        """If it answers with something, that is what the extension gets, and nothing is called."""
         for said in (*args, *more.values()):
             # One that says that it is an entry, and answers something else each time it is asked.
             # What does not change, such as a text, always comes as itself.
@@ -501,7 +583,15 @@ class Reach(Policy):
                 raise self.refuse(f"passing off something of its own as a {_said_to_be(said)}")
         if isinstance(owner, ConfigEntry) and name.startswith("async_on_"):
             args[:] = [_unless_gone(a) for a in args]
-        self._rules.apply(self, owner, name, args, more)
+        if (instead := self._rules.apply(self, owner, name, args, more)) is not None:
+            return instead
+        if self.filters:
+            self._rules.ask_for_others(self, owner, name, args, more)
+        return None
+
+
+async def _answered(found: Any) -> Any:
+    return found
 
 
 def _is_pythons(kind: type, name: str) -> bool:

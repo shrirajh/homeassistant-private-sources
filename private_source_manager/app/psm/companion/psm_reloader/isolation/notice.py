@@ -13,6 +13,8 @@ import sys
 from collections.abc import Callable
 from typing import Any, Final
 
+from .access import is_of_everybody
+
 #: By what Python calls them, with where the path is.
 _LOOKS: Final = frozenset({"open", "os.listdir", "os.scandir", "sqlite3.connect"})
 #: And what changes something, with how many paths it takes.
@@ -29,7 +31,9 @@ class Notices:
         self._hidden = limits["hidden"]
         self._shown = tuple(path for path, _ in limits.get("shown") or ())
         self._picked = limits.get("picked") or {}
-        self._config = (limits.get("folder") or [None])[0]
+        self._config = (limits.get("folder") or [limits.get("alone_in")])[0]
+        #: Where Home Assistant looks for something, and will not find what is put here.
+        self._looked_at = f"{self._config}/"
         #: The parts without a pattern, for a quick look at whether a path is of interest at all.
         self._begins = tuple({p.partition("*")[0] for p in self._hidden} | {"/dev/"})
         self._told: dict[tuple[str, bool], None] = {}
@@ -71,12 +75,21 @@ class Notices:
             for pattern in self._hidden:
                 if path.startswith(pattern + "/") or fnmatch.fnmatchcase(path, pattern):
                     return write or path not in self._picked
+        if self._config is not None and path.startswith(self._looked_at):
+            if any(path == p or path.startswith(p + "/") for p in self._shown):
+                return write and not os.access(path if os.path.exists(path) else
+                                               os.path.dirname(path), os.W_OK)  # fmt: skip
+            if not write:
+                # There is no telling from here what the one that others share has. The other side
+                # looks there.
+                return not os.path.exists(path)
+            name = path[len(self._looked_at):].split("/")[0]
+            return name != "psm_isolated" and (
+                is_of_everybody(name) or not os.path.isdir(os.path.dirname(path))
+            )
         if write:
             return "/__pycache__/" not in path and not (
                 os.access(path, os.W_OK) or (
                     not os.path.exists(path) and os.access(os.path.dirname(path), os.W_OK))
             ) and os.path.isdir(os.path.dirname(path))  # fmt: skip
-        # In a folder of its own there is no telling what the one that others share would have.
-        return self._config is not None and path.startswith(self._config + "/") and (
-            not os.path.exists(path)
-        )  # fmt: skip
+        return False

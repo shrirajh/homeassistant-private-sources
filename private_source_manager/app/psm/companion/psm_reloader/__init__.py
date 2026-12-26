@@ -33,6 +33,8 @@ with part("isolation"):
     from .isolation import manager, objects
 with part("issues"):
     from . import issues
+with part("sign-in"):
+    from . import signin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -55,6 +57,8 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
             lost("isolation", "It could not be made sure that they stay within their limits")
     with part("issues"):
         issues.async_watch(hass)
+    with part("sign-in"):
+        await signin.async_guard(hass)
     return True
 
 

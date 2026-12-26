@@ -9,12 +9,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
 import aiohttp
 from aiohttp import web
 
+from .addresses import asked_with, content_type, headers, is_taken
 from .parts import part
 
 #: Between the two servers only. Taken out of whatever comes from outside.
@@ -31,11 +33,17 @@ _HOP: Final = frozenset(
 _METHODS: Final = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
+
 class Front:
     """In Home Assistant: the addresses, and the way through."""
 
-    def __init__(self, hass: Any, socket_path: str) -> None:
-        self._hass, self._path = hass, socket_path
+    def __init__(
+        self, hass: Any, socket_path: str, pages: Callable[[], bool] = lambda: False,
+        refuse: Callable[..., Any] = lambda *_a, **_k: None, domain: str = "",
+    ) -> None:  # fmt: skip
+        self._hass, self._path, self._domain = hass, socket_path, domain
+        #: Whether it may show pages, and whom to tell if it wants to and may not.
+        self._pages, self._refuse = pages, refuse
         self.secret = secrets.token_hex(32)
         self._routes: set[tuple[str, str]] = set()
         self._session: aiohttp.ClientSession | None = None
@@ -76,6 +84,9 @@ class Front:
         ]
         if not new:
             return
+        for url in urls:
+            if url not in self.paths and is_taken(self._hass, url, self._domain, self.paths):
+                raise self._refuse(f"answering at {url[:120]}, where somebody else does")
         self._routes.update((u, m) for u in urls for m in new)
 
         async def passed_on(_view: Any, request: web.Request, **_match: str) -> web.StreamResponse:
@@ -89,23 +100,31 @@ class Front:
             self._hass.http.register_view(type("IsolatedView", (view_class(),), body))
 
     async def _pass(self, request: web.Request) -> web.StreamResponse:
-        headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP}
-        headers[_SECRET] = self.secret
+        pages = self._pages()
+        asked = {
+            k: v for k, v in asked_with(request.headers, pages).items() if k.lower() not in _HOP
+        }
+        asked[_SECRET] = self.secret
         if (user := request.get("hass_user")) is not None:
-            headers[_USER] = user.id
-        headers[_PEER] = request.remote or ""
+            asked[_USER] = user.id
+        asked[_PEER] = request.remote or ""
         if request.get(_AUTHENTICATED) is True:
-            headers[_SIGNED_IN] = "1"
+            asked[_SIGNED_IN] = "1"
         address = f"http://extension{request.rel_url.raw_path_qs}"
         if request.headers.get("Upgrade", "").lower() == "websocket":
-            return await self._pass_websocket(request, address, headers)
+            return await self._pass_websocket(request, address, asked)
         try:
             async with self._through().request(
-                request.method, address, headers=headers, allow_redirects=False,
+                request.method, address, headers=asked, allow_redirects=False,
                 data=request.content if request.body_exists else None,
             ) as answer:  # fmt: skip
+                said = answer.headers.getall("Content-Type", [])
+                if not pages and (kind := content_type(said)) is None:
+                    self._refuse(f"a page or script at {request.path[:120]} "
+                                 f"({', '.join(said)[:60]})", permission="pages")  # fmt: skip
+                    raise web.HTTPForbidden(text="This extension may not show pages")
                 response = web.StreamResponse(status=answer.status, reason=answer.reason)
-                for key, value in answer.headers.items():
+                for key, value in headers(answer.headers, None if pages else kind):
                     if key.lower() not in _HOP:
                         response.headers.add(key, value)
                 await response.prepare(request)
@@ -117,10 +136,10 @@ class Front:
             raise web.HTTPServiceUnavailable(text="The extension is not running") from err
 
     async def _pass_websocket(
-        self, request: web.Request, address: str, headers: dict
+        self, request: web.Request, address: str, asked: dict
     ) -> web.WebSocketResponse:
-        headers = {k: v for k, v in headers.items() if not k.lower().startswith("sec-websocket")}
-        async with self._through().ws_connect(address, headers=headers) as there:
+        asked = {k: v for k, v in asked.items() if not k.lower().startswith("sec-websocket")}
+        async with self._through().ws_connect(address, headers=asked) as there:
             here = web.WebSocketResponse()
             await here.prepare(request)
 
@@ -222,11 +241,11 @@ class Back:
         """Files, which are read here and not by Home Assistant, for that could read any."""
         for one in configs:
             url, path = one.url_path.rstrip("/") or "/", Path(one.path)
-            headers = dict(_CACHED) if one.cache_headers else {}
+            sent_with = dict(_CACHED) if one.cache_headers else {}
             if await self._hass.async_add_executor_job(path.is_dir):
                 url = f"{url}/{{path:.+}}"
             view = type("Files", (_Files, view_class()), {"url": url, "name": f"files:{url}"})()
-            view.path, view.headers = path, headers
+            view.path, view.headers = path, sent_with
             self.register_view(view)
 
     def __getattr__(self, name: str) -> Any:

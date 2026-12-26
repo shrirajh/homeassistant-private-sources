@@ -455,7 +455,8 @@ class Agent:
         os.dup2(said, 2)
         limits = allowed.limits(access, config, domain, f"{config}/{inside}/custom_components/"
                                                         f"{domain}")  # fmt: skip
-        limits.pop("folder", None)  # it has one of its own as it is
+        if limits.pop("folder", None):  # it has one of its own as it is
+            limits["alone_in"] = config
         limits["hidden"] += [str(self._data / n) for n in _OURS]
         limits["hidden"] += [str(p) for p in own.parent.iterdir() if p != own]
         self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))

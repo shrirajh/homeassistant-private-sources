@@ -21,8 +21,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from isolation import host
+from isolation.access import own_folder
 
-from conftest import until
+from conftest import opened, until
 
 pytestmark = pytest.mark.asyncio
 CODE, DOMAIN = "extension", "shaker"
@@ -255,7 +256,9 @@ async def test_what_it_keeps_is_kept_by_home_assistant(hass, extension, tmp_path
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="only root can lock others out")
-async def test_it_cannot_go_round_the_boundary(hass, extension, tmp_path) -> None:
+@pytest.mark.parametrize("permissions", [[], ["configuration"]])
+async def test_it_cannot_go_round_the_boundary(hass, extension, tmp_path, permissions) -> None:
+    extension.access = opened({"permissions": permissions})
     (tmp_path / ".storage").mkdir(exist_ok=True)
     (tmp_path / ".storage" / "auth").write_text("everybody's credentials")
     for name in ("secrets.yaml", "secrets.yaml.bak", "house.yaml"):
@@ -268,23 +271,27 @@ async def test_it_cannot_go_round_the_boundary(hass, extension, tmp_path) -> Non
         got = await hass.services.async_call(
             "shaker", "burgle", {"secret_of": os.getpid()}, blocking=True, return_response=True
         )
-        return {name: what for name, what in got.items() if what is not None}
+        return {name for name, what in got.items() if what is not None}
 
-    assert await burgle() == {}
+    # These are its own to write, or everybody's if it may do that. See ``test_orders``.
+    orders = {"orders", "included orders", "orders replaced"}
+    assert await burgle() == orders
+    is_there = (tmp_path / "configuration.yaml").exists()
+    assert is_there != bool(permissions), "moved away, and by whom"
     found = await hass.services.async_call(
         "shaker", "ordinary", {}, blocking=True, return_response=True
     )
     ports = sorted(n for n in os.listdir("/dev") if n.startswith("ttyS"))[:1]
     assert found == {"process": ["hello", "0"], "random": 4, "added": 3, "own": ["__init__.py"],
                      "name": "127.0.0.1", "serial ports": ports, "terminal": "0"}  # fmt: skip
-    assert (tmp_path / "shaker.db").exists() and not Path("~/.shaker").expanduser().exists()
+    own = tmp_path if permissions else own_folder(str(tmp_path), "shaker")
+    assert (own / "shaker.db").exists() and not Path("~/.shaker").expanduser().exists()
 
     # Editors save by putting a new file in the place of the old one, which was the hidden one.
-    for name in ("secrets.yaml", "configuration.yaml"):
-        (tmp_path / "new").write_text("password: another")
-        (tmp_path / "new").rename(tmp_path / name)
+    (tmp_path / "new").write_text("password: another")
+    (tmp_path / "new").rename(tmp_path / "secrets.yaml")
     await host._nursery.async_look()
-    assert await burgle() == {}
+    assert await burgle() <= orders
 
 
 async def test_what_extensions_may_see_is_looked_after_all_the_time(

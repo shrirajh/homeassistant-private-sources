@@ -23,8 +23,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from . import access as allowed
-from . import compared, network, parts, rules
+from . import compared, doings, network, parts, rules
 from .files import Files
+from .handed import Handed
 from .link import GuestLost, Link, _find
 from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
@@ -91,6 +92,11 @@ def async_trust(authorities: list[str]) -> None:
             extension.link.tell(extension.runtime.trust, authorities)
 
 
+#: After these an entity may be one that an extension sees, or no longer.
+_CHANGES_WHO_IS_WHERE: Final = ("area_registry_updated", "device_registry_updated",
+                                "entity_registry_updated", "label_registry_updated")  # fmt: skip
+
+
 class Extension:
     """One extension: its process, whenever it has one."""
 
@@ -131,6 +137,9 @@ class Extension:
         self._ending: set[asyncio.Task] = set()
         self._says: Any = None
         self._setup: tuple | None = None
+        #: Which entities it has the states of, once it has asked for all.
+        self._mirrored: set[str] | None = None
+        self._looking_again = False
         self._loaded: set[str] = set()
         #: Which process set an entry up, for that is the only one that can take it down again.
         self._entries: dict[str, Link] = {}
@@ -141,6 +150,10 @@ class Extension:
         #: What it wanted and was not given, since it was started.
         self.refusals = Refusals()
         self._reported: set[tuple[str, bool]] = set()
+        #: States that it has set without there being an entity, and when it last made use of what
+        #: it was allowed.
+        self._made: set[str] = set()
+        self.uses: dict[str, float] = {}
         #: Why the last one ended that was not asked to, and when.
         self.ended: dict[str, Any] | None = None
         self.stopping = False
@@ -192,13 +205,16 @@ class Extension:
                 compared.reviewed_here, Path(self.hass.config.config_dir)
             ),
             self.hass, lambda: self._front.paths if self._front is not None else set(),
+            self._made, self.uses,
+            None if self.machine or process.missing else Handed(
+                self.hass, self.domain, self.access, self._make_room()),
         )  # fmt: skip
         link = Link(
             ours, host=True, policy=reach, deadline=self._deadline,
             importable=importable, lost=self._lost,
         )  # fmt: skip
         link.whose = self.domain
-        self.reach = reach
+        self.reach, self._mirrored = reach, None
         link.adapts("entity", self._entity)
         link.adapts("provider", self._provider)
         self.link = link
@@ -240,6 +256,9 @@ class Extension:
             if _authorities:
                 runtime.trust(list(_authorities))
             link.undo.add(self.hass.bus.async_listen("core_config_updated", self._configured))
+            if reach.sight.filters or not reach.sight.control.whole:
+                for event in _CHANGES_WHO_IS_WHERE:
+                    link.undo.add(self.hass.bus.async_listen(event, self._rearranged))
             teach(link, self.hass, entries=self._told_of_entries)
         except (GuestLost, TimeoutError):
             raise
@@ -254,16 +273,25 @@ class Extension:
 
     async def _async_reach(self) -> dict[str, Any] | None:
         """What the system is to know about where it may connect to. None if that is anywhere."""
-        allowed_to = self.access.get("network") or {}
+        allowed_to = await self._async_network()
         if self._names_for != allowed_to:
             self._answer_no_more()
         if (rules := network.rules(allowed_to)) is None:
             return None
+        if rules is network.EVERYWHERE:
+            return {"allowed": rules, "names": 0, "servers": [], "closed": allowed_to["closed"]}
         if self.names is None:
             self.names, self._names_for = Names(allowed_to, self._open), dict(allowed_to)
         self.names.begin_again()
         return {"allowed": rules, "names": await self.names.async_start(),
-                "servers": await self.hass.async_add_executor_job(servers)}  # fmt: skip
+                "servers": await self.hass.async_add_executor_job(servers),
+                "closed": allowed_to.get("closed")}  # fmt: skip
+
+    async def _async_network(self) -> dict[str, Any]:
+        """As the user has it, and what is closed to all of them."""
+        port = getattr(self.hass.http, "server_port", None)
+        closed = await self.hass.async_add_executor_job(network.closed_to_all, port)
+        return {**(self.access.get("network") or {}), **({"closed": closed} if closed else {})}
 
     def _answer_no_more(self) -> None:
         if self.names is not None:
@@ -288,17 +316,17 @@ class Extension:
             return
         self._reported.add((path, bool(write)))
 
-        def is_there() -> bool:
-            if self.machine is not None or os.path.lexists(path):
-                return True
-            # One that it was about to make. Not a device, for those are there or not.
-            return write and path[:5] != "/dev/" and os.path.isdir(os.path.dirname(path))
+        def look() -> tuple[str, dict[str, Any]] | None:
+            config = self.hass.config.config_dir
+            if self.machine is not None or os.path.lexists(path) or (
+                write and allowed.may_be_made(path, config)
+            ):  # fmt: skip
+                return allowed.allows(path, bool(write), config)
+            return None
 
         async def note() -> None:
-            if await self.hass.async_add_executor_job(is_there):
-                config = self.hass.config.config_dir
-                what, by = allowed.allows(path, bool(write), config)
-                self.refusals.add(what, by)
+            if (found := await self.hass.async_add_executor_job(look)) is not None:
+                self.refusals.add(*found)
 
         self.hass.async_create_background_task(note(), f"psm-missed-{self.domain}")
 
@@ -402,9 +430,10 @@ class Extension:
         self._answer_no_more()
         try:
             there, room, authorities, known = await self.hass.async_add_executor_job(find)
+            access = {**self.access, "network": await self._async_network()}
             connection, worker, web_at = await async_remote_worker(
                 there, self.hass.async_add_executor_job, domain=self.domain,
-                config=self.hass.config.config_dir, code=self.code, access=self.access,
+                config=self.hass.config.config_dir, code=self.code, access=access,
                 wanted=[*self._remote, *allowed.remote(self.access)], room=room,
                 authorities=authorities,
                 time_zone=os.environ.get("TZ") or self.hass.config.time_zone, known=known,
@@ -424,7 +453,10 @@ class Extension:
         if there is not None:
             path = str(self.process.tunnel.path)
         if self._front is None:
-            self._front = Front(self.hass, path)
+            self._front = Front(
+                self.hass, path, lambda: "pages" in (self.access.get("permissions") or ()),
+                lambda what, **by: self.reach.refuse(what, **by), self.domain,
+            )  # fmt: skip
         else:
             self._front.moved(path)
         return self._front, there or path
@@ -433,20 +465,53 @@ class Extension:
         """Have the extension know every state, from now on until it ends."""
         link = self.link
 
+        sight = self.reach.sight
+
         @callback
         def changed(event: Any) -> None:
-            link.tell_news("state", event.data["entity_id"], event.data["new_state"])
+            entity, state = event.data["entity_id"], event.data["new_state"]
+            if event.data["old_state"] is None or state is None:
+                sight.forget(entity)
+            if sight.sees(entity):
+                self._mirrored.add(entity)
+                link.tell_news("state", entity, state)
 
         @callback
         def reported(event: Any) -> None:
-            link.tell_news("reported", event.data["entity_id"], event.data["last_reported"])
+            if event.data["entity_id"] in self._mirrored:
+                link.tell_news("reported", event.data["entity_id"], event.data["last_reported"])
 
-        link.tell_news("states", self.hass.states.async_all())
+        states = [s for s in self.hass.states.async_all() if sight.sees(s.entity_id)]
+        if sight.filters and sight.see.ha == "none":
+            self.reach.note("seeing all entities", see="*")
+        self._mirrored = {s.entity_id for s in states}
+        link.tell_news("states", states)
         for kind, tell, more in (
             ("state_changed", changed, {}),
             ("state_reported", reported, {"event_filter": callback(lambda _data: True)}),
         ):
             link.undo.add(self.hass.bus.async_listen(kind, tell, **more))
+
+    @callback
+    def _rearranged(self, _event: Any) -> None:
+        """An entity has got another area, or another label. It may not be there any more for this
+        extension, or be there now."""
+        self.reach.sight.forget()
+        if self._mirrored is None or self._looking_again:
+            return
+        self._looking_again = True
+
+        def look() -> None:
+            self._looking_again = False
+            if self.link is None or self.link.closed or self._mirrored is None:
+                return
+            for state in self.hass.states.async_all():
+                sees, entity = self.reach.sight.sees(state.entity_id), state.entity_id
+                if sees != (entity in self._mirrored):
+                    self._mirrored ^= {entity}
+                    self.link.tell_news("state", entity, state if sees else None)
+
+        self.hass.loop.call_later(0.5, look)  # there may be many at once
 
     @callback
     def _configured(self, event: Any) -> None:
@@ -764,6 +829,8 @@ async def _take_step(self: Any, step: str, args: tuple) -> Any:
              if hasattr(self, n)}  # fmt: skip
     found = await runtime.async_step(self._psm_original, about, step, args)
     if isinstance(found, dict):
+        if not rules.is_link(found.get("url")):  # which opens in the user's browser
+            raise ValueError("a dialog that leads to a script")
         # Home Assistant goes by this when it makes an entry of what has been entered.
         found = dict(found)
         found.update({n: getattr(self, n) for n in ("flow_id", "handler") if n in found})
@@ -964,11 +1031,28 @@ def _mirrored(self: Any, *, name: str) -> Any:
     return self._psm_now.get(name)
 
 
+#: Kinds of sound, by what the names of their files end with.
+_SOUNDS: Final = frozenset(
+    {"aac", "flac", "m4a", "mp3", "mp4", "oga", "ogg", "opus", "pcm", "raw", "wav", "webm", "wma"}
+)
+
+
+def _heard_or_seen(self: Any, name: str, found: Any) -> Any:
+    """Pictures and sounds come with what they are, and a browser believes it."""
+    if name in ("async_get_media_image", "async_get_browse_image") and type(found) is tuple:
+        return (found[0], _shown(self, "content_type", found[1]))
+    if name in ("async_stream_tts_audio", "async_get_tts_audio"):
+        kind = found[0] if type(found) is tuple else getattr(found, "extension", None)
+        if kind is not None and kind not in _SOUNDS:
+            raise ValueError(f"{str(kind)[:20]} is no sound")
+    return found
+
+
 def _forwarded(name: str, kind: str) -> Any:
     if kind == "c":
 
         async def forwarded(self: Any, *args: Any, **kwargs: Any) -> Any:
-            return await self._psm_ask(name, args, kwargs)
+            return _heard_or_seen(self, name, await self._psm_ask(name, args, kwargs))
     else:
 
         def forwarded(self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -1007,7 +1091,16 @@ def _running(self: Any) -> Any:
 
 
 async def _psm_ask(self: Any, name: str, args: tuple, kwargs: dict) -> Any:
-    return await _running(self).async_method(self._psm_original, name, args, kwargs)
+    runtime = _running(self)
+    if name not in doings.ANSWERS:
+        return await runtime.async_method(self._psm_original, name, args, kwargs)
+    # Somebody has asked it something, and until it has answered it may use what there is for that.
+    reach = self._psm_extension.reach
+    reach.answering += 1
+    try:
+        return await runtime.async_method(self._psm_original, name, args, kwargs)
+    finally:
+        reach.answering -= 1
 
 
 async def _async_update(self: Any) -> None:
@@ -1022,6 +1115,25 @@ def _description(module: str, name: str, fields: dict[str, Any]) -> Any:
     if not isinstance(kind, type) or not issubclass(kind, EntityDescription):
         raise PermissionError(f"{name} does not describe an entity")
     return kind(**fields)
+
+
+def _shown(entity: Any, name: str, value: Any) -> Any:
+    """What a browser gets of an entity's. A picture that is a page runs there with the rights of
+    whoever looks at it, and so does a link that is a script."""
+    from .addresses import content_type
+
+    reach = entity._psm_extension.reach
+    if type(value) is not str or reach is None or "pages" in reach.permissions:
+        return value
+    name = name.removeprefix("_attr_")
+    if name.endswith("content_type") and value and content_type((value,)) is None:
+        reach.note(f"a picture that is a page ({value[:40]})", permission="pages")
+        return "application/octet-stream"
+    if name.endswith(("_url", "picture")) and value and not rules.is_link(value):
+        if not value.startswith("data:image/"):
+            reach.note(f"a link that is a script: {value[:80]}", permission="pages")
+            return None
+    return value
 
 
 class _IsolatedEntity:
@@ -1041,11 +1153,13 @@ class _IsolatedEntity:
     def _psm_take(self, changed: dict[str, Any]) -> None:
         for name, value in changed.items():
             if name in self._psm_values:
-                self._psm_now[name] = value if name != STORED else read_again(value)
+                self._psm_now[name] = (
+                    _shown(self, name, value) if name != STORED else read_again(value)
+                )
             elif name == "entity_description":
                 self.entity_description = _description(*value)
             elif name.startswith(("_attr_", *self._psm_kept)):
-                setattr(self, name, value)
+                setattr(self, name, _shown(self, name, value))
 
     @callback
     def _psm_changed(self, changed: dict[str, Any]) -> None:

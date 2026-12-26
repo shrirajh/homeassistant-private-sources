@@ -25,6 +25,7 @@ import socket
 import struct
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any, Final
 
 _libc = ctypes.CDLL(None, use_errno=True)
@@ -49,13 +50,36 @@ NEARBY: Final = (
 _NEARBY: Final = [ipaddress.ip_network(prefix) for prefix in NEARBY]
 
 Rule = tuple[str, bool]
+#: Everywhere. For one that is only kept from what is closed to all of them.
+EVERYWHERE: Final[list[Rule]] = [("0.0.0.0/0", True), ("::/0", True)]
+
+
+def own_addresses() -> list[str]:
+    """Of this machine, besides those that begin with 127."""
+    found = set()
+    with contextlib.suppress(OSError):
+        before = ""
+        for line in Path("/proc/net/fib_trie").read_text("ascii").splitlines():
+            if "/32 host LOCAL" in line:
+                found.add(before.split()[-1])
+            before = line
+    with contextlib.suppress(OSError):
+        for line in Path("/proc/net/if_inet6").read_text("ascii").splitlines():
+            found.add(str(ipaddress.IPv6Address(int(line.split()[0], 16))))
+    return sorted(a for a in found if not a.startswith("127.") and a != "::1")
+
+
+def closed_to_all(port: int | None) -> dict[str, Any]:
+    """Home Assistant's own web server, on this machine. Somebody may have it that whoever is in the
+    house needs no password, and an extension is in the house: it would sign in as its owner."""
+    return {"ports": [port], "addresses": own_addresses()} if port else {}
 
 
 def rules(network: dict[str, Any]) -> list[Rule] | None:
     """``{"internet": …, "lan": …, "hosts": […]}`` as prefixes. None if nothing is kept from it."""
     internet, lan = network.get("internet", "all"), network.get("lan", "all")
     if internet == lan == "all":
-        return None
+        return EVERYWHERE if network.get("closed") else None
     found = [("0.0.0.0/0", internet == "all"), ("::/0", internet == "all")]
     found += [(prefix, lan == "all") for prefix in NEARBY]
     for host in network.get("hosts", ()):
@@ -211,11 +235,19 @@ class _Program:
     def mask(self, to: int, value: int) -> None:
         self._add(0x57, to, value=value)
 
+    def if_none(self, what: int, label: str) -> None:
+        self._add(0x15, what, 0, label)
+
     def if_equal(self, what: int, value: int, label: str) -> None:
-        self._add(0x15, what, 0, label, value)
+        """Of 32 bits. To compare all 64 the system would take a value that has the highest of
+        these set for a negative one, and no address would ever be equal to that."""
+        self._add(0x16, what, 0, label, value)
+
+    def go(self, label: str) -> None:
+        self._add(0x05, offset=label)
 
     def if_not_equal(self, what: int, value: int, label: str) -> None:
-        self._add(0x55, what, 0, label, value)
+        self._add(0x56, what, 0, label, value)
 
     def table(self, to: int, descriptor: int) -> None:
         self._add(0x18, to, 1, 0, descriptor)
@@ -234,7 +266,7 @@ class _Program:
         self.copy(_R2, _STACK)
         self.add(_R2, -size - 4)
         self.call(1)
-        self.if_equal(_R0, 0, f"no{size}")
+        self.if_none(_R0, f"no{size}")
         self.load(_R0, _R0, 0)
         self.if_not_equal(_R0, 0, _ALLOW)
         self.label(f"no{size}")
@@ -276,23 +308,68 @@ _PROTOCOL: Final = 16  # of a packet
 _DNS: Final = _as_loaded(struct.pack("!HH", 53, 0))
 
 
-def _asked_about_address(table: Table, version: int, names: int) -> bytes:
-    """Before a connection is made, or something is sent without one."""
+def _closed(p: _Program, version: int, closed: dict[str, Any]) -> None:
+    """Some ports of this machine, whatever address of its somebody uses. The port is in R2."""
+    ports, own = closed.get("ports") or (), closed.get("addresses") or ()
+    for port in ports:
+        p.if_equal(_R2, _as_loaded(struct.pack("!HH", port, 0)), "own?")
+    p.go("open")
+    p.label("own?")
+    known = [ipaddress.ip_address(a).packed for a in own]
+    four = [_as_loaded(a) for a in known if len(a) == 4]
+
+    def is_one_of(offset: int) -> None:  # of the IPv4 address there
+        p.load(_R2, _R6, offset)
+        for one in (0, *four):
+            p.if_equal(_R2, one, _DENY)
+        p.mask(_R2, 0xFF)
+        p.if_equal(_R2, 127, _DENY)
+
+    if version == 4:
+        is_one_of(_IP4)
+        p.go("open")
+        return
+    for number, one in enumerate([bytes(15) + b"\1", bytes(16), *(a for a in known if a[4:])]):
+        for word in range(4):
+            p.load(_R2, _R6, _IP6 + 4 * word)
+            p.if_not_equal(_R2, _as_loaded(one[4 * word : 4 * word + 4]), f"not {number}")
+        p.go(_DENY)
+        p.label(f"not {number}")
+    for word, value in enumerate((bytes(4), bytes(4), b"\0\0\xff\xff")):
+        p.load(_R2, _R6, _IP6 + 4 * word)
+        p.if_not_equal(_R2, _as_loaded(value), "open")
+    is_one_of(_IP6 + 12)
+    p.go("open")
+
+
+def _asked_about_address(
+    table: Table, version: int, names: int, closed: dict[str, Any] | None = None
+) -> bytes:
+    """Before a connection is made, or something is sent without one. If ``names`` is 0 then name
+    lookups go to where they always do."""
     p = _Program()
     p.copy(_R6, _R1)
     p.load(_R2, _R6, _PORT)
-    p.if_not_equal(_R2, _DNS, "ordinary")
-    # A question for a name server, whichever that is.
-    if version == 4:
-        p.store_value(_R6, _IP4, _as_loaded(socket.inet_aton("127.0.0.1")))
-    else:
-        for word, value in enumerate((0, 0, 0, _as_loaded(b"\0\0\0\1"))):
-            p.move(_R3, value)
-            p.store(_R6, _IP6 + 4 * word, _R3)
-    p.move(_R3, _as_loaded(struct.pack("!HH", names, 0)))
-    p.store(_R6, _PORT, _R3)
-    p.move(_R0, 1)
-    p.leave()
+    if closed and closed.get("ports"):
+        _closed(p, version, closed)
+        p.label(_DENY)
+        p.move(_R0, 0)
+        p.leave()
+        p.label("open")
+        p.load(_R2, _R6, _PORT)
+    if names:
+        p.if_not_equal(_R2, _DNS, "ordinary")
+        # A question for a name server, whichever that is.
+        if version == 4:
+            p.store_value(_R6, _IP4, _as_loaded(socket.inet_aton("127.0.0.1")))
+        else:
+            for word, value in enumerate((0, 0, 0, _as_loaded(b"\0\0\0\1"))):
+                p.move(_R3, value)
+                p.store(_R6, _IP6 + 4 * word, _R3)
+        p.move(_R3, _as_loaded(struct.pack("!HH", names, 0)))
+        p.store(_R6, _PORT, _R3)
+        p.move(_R0, 1)
+        p.leave()
     p.label("ordinary")
     if version == 4:
         p.load(_R2, _R6, _IP4)
@@ -444,9 +521,13 @@ def remove(name: str) -> None:
 class Group:
     """The control group of one extension. Made in the nursery, before its process is."""
 
-    def __init__(self, name: str, allowed: list[Rule], names: int, servers: list[str]) -> None:
+    def __init__(
+        self, name: str, allowed: list[Rule], names: int, servers: list[str],
+        closed: dict[str, Any] | None = None,
+    ) -> None:  # fmt: skip
         """``names`` is the port that name lookups are to go to, and ``servers`` who it would have
-        asked."""
+        asked. ``closed`` are ports of this machine that are not for extensions at all."""
+        self._closed = closed
         self.table = Table.make()
         self._name = name
         try:
@@ -466,11 +547,11 @@ class Group:
 
     def _attach_all(self, group: int, names: int, servers: list[str]) -> None:
         for version, connect, send, hear in ((4, 10, 14, 19), (6, 11, 15, 20)):
-            code = _asked_about_address(self.table, version, names)
+            code = _asked_about_address(self.table, version, names, self._closed)
             _attach(group, _ON_ADDRESSES, connect, code)
             _attach(group, _ON_ADDRESSES, send, code)
             server = next((s for s in servers if ipaddress.ip_address(s).version == version), None)
-            if server is not None:
+            if server is not None and names:
                 _attach(group, _ON_ADDRESSES, hear, _answer_seems_from(version, names, server))
         _attach(group, _ON_PACKETS, 1, _asked_about_packet(self.table))
 

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -180,7 +181,8 @@ def own_network():
     for command in (
         "mount --make-rprivate /", "mount -t tmpfs -o ro nothing /sys/fs/cgroup",
         "ip link set lo up", *(f"ip addr add {a}/32 dev lo" for a in
-                               ("198.51.100.7", "198.51.100.8", "192.168.77.7", resolver)),
+                               ("198.51.100.7", "198.51.100.8", "198.51.100.207", "192.168.77.7",
+                                "2001:db8::f7", resolver)),
     ):  # fmt: skip
         subprocess.run(command.split(), check=True)
     yield resolver
@@ -301,6 +303,27 @@ async def _only_where_it_may(hass, add_on, machine: str | None, there: There | N
     assert await reach() == {"address": "connected"}, "and without limits there is nothing at all"
     await until(lambda: first not in network.groups())
     assert there is None or gates(there.process.pid) == []
+
+    # But for Home Assistant's own web server, where whoever is in the house may be let in without
+    # a password. By none of the names of this machine, and whatever it may do otherwise.
+    other = await asyncio.start_server(hello, "0.0.0.0", 0)  # noqa: S104
+    hass.http = SimpleNamespace(server_port=port)
+    for may in ({}, {"internet": "none", "lan": "all"}, {"internet": "all", "lan": "none"}):
+        install(access={"network": may})
+        await helper().async_reload_integration(hass, "tryout")
+        here = ("127.0.0.1", "127.8.8.8", "0.0.0.0", "198.51.100.7", "192.168.77.7",  # noqa: S104
+                "198.51.100.207", "::1", "::", "2001:db8::f7", "::ffff:127.0.0.1",
+                "::ffff:0.0.0.0", "::ffff:198.51.100.8", "::ffff:198.51.100.207")  # fmt: skip
+        places = {a: f"tcp {a}:{port}" for a in here}
+        found = await reach()
+        let = {name: said for name, said in found.items() if "PermissionError" not in said}
+        assert let == {}, may
+    install(access={})
+    await helper().async_reload_integration(hass, "tryout")
+    places = {"another port": f"tcp 198.51.100.7:{other.sockets[0].getsockname()[1]}"}
+    assert await reach() == {"another port": "connected"}
+    hass.http = None
+    other.close()
 
     # If Home Assistant is gone all of a sudden, nothing is left behind either.
     install(access={"network": listed})

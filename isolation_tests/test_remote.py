@@ -17,6 +17,7 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
+from aiohttp import web
 from homeassistant.config_entries import ConfigEntryState
 from isolation import agent
 from isolation.machines import MachineError, Machines
@@ -204,6 +205,7 @@ class HTTP:
 
     def __init__(self) -> None:
         self.urls: list[str] = []
+        self.app = web.Application()
 
     def register_view(self, view) -> None:
         self.urls += [view.url, *view.extra_urls]
@@ -306,7 +308,7 @@ async def test_it_has_what_it_may_know_there(hass, add_on, paired, there, tmp_pa
             await add_entry(hass)
         return dict(hass.states.get("tryout.said").attributes)
 
-    got = await said({"shares": {"secrets": ["gate"], "own_folder": True}})
+    got = await said({"shares": {"secrets": ["gate"]}})
     assert got["secrets"] == {"gate": 1234} and got["its file"] == "+"
     kept = (there.data / "extensions/tryout/config/secrets.yaml").read_text()
     assert "hunter2" not in kept

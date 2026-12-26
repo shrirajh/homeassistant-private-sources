@@ -448,7 +448,7 @@ def test_files_in_what_an_action_is_given(hass, tmp_path, monkeypatch) -> None: 
     handler.__module__ = "homeassistant.components.notify.legacy"
     handler.__qualname__ = "BaseNotificationService._async_notify_message_service"
     hass.services.async_register("notify", "somebody", handler)
-    access = {"shares": {"files": [{"path": picture, "write": False}]}}
+    access = {"permissions": ["notify"], "shares": {"files": [{"path": picture, "write": False}]}}
     reach = Reach("tryout", access, Refusals(), kinds=kinds(hass), hass=hass)
 
     def call(**data) -> None:

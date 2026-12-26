@@ -22,6 +22,19 @@ sys.path[:0] = [str(HELPER), str(HELPER.parents[2]), str(Path(__file__).parent)]
 
 from isolation.link import Link, Policy  # noqa: E402
 
+#: All that there is to be allowed of entities and the like, for tests that are about other things.
+_ALL = {"ha": "all", "ext": "all", "rules": [],
+        "sens": ["locks", "doors", "cameras", "people", "notes"]}  # fmt: skip
+OPEN = {"permissions": ["scripts", "assistant", "notify", "mqtt"], "see": _ALL, "control": _ALL}
+
+
+def opened(access: dict | None = None) -> dict:
+    """This, and that as well."""
+    access = access or {}
+    return {**OPEN, **access,
+            "permissions": [*OPEN["permissions"], *access.get("permissions", ())]}  # fmt: skip
+
+
 SHARED = ("asyncio", "collections", "voluptuous", "homeassistant")
 
 GUEST = f"""
@@ -230,6 +243,7 @@ async def extension(hass, code: Path, request: pytest.FixtureRequest):
         silence=60.0,
         deadline=60.0,
         remote=getattr(request.module, "REMOTE", ()),
+        access=getattr(request.module, "ACCESS", OPEN),
         environment=lambda room: {"PSM_TEST_ROOM": str(room)},
     )
     yield it

@@ -204,7 +204,7 @@ async def test_there_is_no_way_out_by_home_assistants_objects(hass, tmp_path, ot
     by = {one["what"]: one["allowed_by"] for one in told}
     assert by["the settings of somebody_else"] == {"integration": "somebody_else"}
     assert by["pages of its own (add_extra_js_url)"] == {"permission": "pages"}
-    assert by["the action shell_command.evil"] == {"action": "shell_command.evil"}
+    assert by["the action shell_command.evil"] == {"permission": "commands"}
     assert by["StateMachine._loop"] == {}, "there is nothing that allows this"
     assert next(o for o in told if o["what"] == "the settings of somebody_else")["times"] >= 2
 
@@ -256,10 +256,10 @@ def test_what_is_whose() -> None:
 
 def test_only_so_many_refusals_are_kept() -> None:
     refusals = Refusals()
-    for i in range(100):
+    for i in range(200):
         refusals.add(f"thing {i}", {})
-    refusals.add("thing 99", {})
-    assert len(refusals.all()) == 40 and refusals.all()[0]["times"] == 2
+    refusals.add("thing 199", {})
+    assert len(refusals.all()) == 120 and refusals.all()[0]["times"] == 2
 
 
 def test_a_file_is_called_what_it_is() -> None:
