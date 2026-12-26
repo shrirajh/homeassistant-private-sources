@@ -115,6 +115,22 @@ CREATE TABLE IF NOT EXISTS reviews (
     PRIMARY KEY (repo_id, sha)
 );
 
+-- What a language model was asked to look at, and whether that is over: open, paused or done.
+CREATE TABLE IF NOT EXISTS ai_reviews (
+    repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    sha     TEXT NOT NULL,
+    state   TEXT NOT NULL,
+    PRIMARY KEY (repo_id)
+);
+
+-- And what it has said, by what it was shown: the same again need not be asked.
+CREATE TABLE IF NOT EXISTS ai_units (
+    key     TEXT PRIMARY KEY,
+    repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    said    TEXT NOT NULL,
+    at      TEXT NOT NULL
+);
+
 -- Commits allowed in before they reach the repository's minimum release age.
 CREATE TABLE IF NOT EXISTS age_exceptions (
     repo_id  TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,

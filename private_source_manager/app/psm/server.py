@@ -10,11 +10,13 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import __version__, api
+from . import __version__, api, certificates
+from .ai import Reviews
 from .certificates import Certificates
 from .config import Settings
 from .content import Targets
 from .context import (
+    AI,
     CERTIFICATES,
     CREDENTIALS,
     DB,
@@ -118,7 +120,9 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     repos = RepositoryStore(
         db, credentials, git, installer, hass, targets, hosts, helper=helper, reviewer=reviewer
     )
-    updater = Updater(repos, credentials, vault, hass, settings)
+    authorities = settings.ha_config_dir / certificates.FOLDER
+    ai = Reviews(db, vault, repos, settings.cache_dir, lambda: sorted(authorities.glob("*.pem")))
+    updater = Updater(repos, credentials, vault, hass, settings, ai)
 
     app[HOSTS] = hosts
     app[REPOS] = repos
@@ -126,8 +130,9 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[HELPER] = helper
     app[CERTIFICATES] = Certificates(hass, targets)
     app[HACS] = Hacs(settings.ha_config_dir, repos, hass)
+    app[AI] = ai
 
-    background: list[asyncio.Task[None]] = []
+    background: list[asyncio.Task[None]] = [asyncio.create_task(ai.go_on())]
     if settings.auto_lock_minutes > 0:
         background.append(asyncio.create_task(_auto_lock_loop(app)))
     if settings.update_interval_hours > 0:
@@ -142,6 +147,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     for task in background:
         with contextlib.suppress(asyncio.CancelledError):
             await task
+    await ai.close()
     await hass.close()
     await hosts.close()
     await reviewer.close()

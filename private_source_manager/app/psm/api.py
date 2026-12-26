@@ -12,9 +12,11 @@ from aiohttp import web
 
 from . import behaviour
 from .access import DEVICES, SENSITIVE, allow, asked, check_access, given, names_to_share
+from .ai import of_the_code
 from .certificates import CertificateError, UnknownCertificate
 from .content import Category, ContentError
 from .context import (
+    AI,
     CERTIFICATES,
     CREDENTIALS,
     GIT,
@@ -28,6 +30,7 @@ from .context import (
 )
 from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
+from .harness import HarnessError, clean_url
 from .hass import HomeAssistantError
 from .hosts import HostError
 from .permissions import (
@@ -98,6 +101,8 @@ async def error_middleware(request: web.Request, handler: Handler) -> web.Stream
         return web.json_response(
             {"error": str(err), "code": "TooYoung", **err.as_dict()}, status=409
         )
+    except HarnessError as err:
+        return web.json_response({"error": str(err), "code": "HarnessError"}, status=400)
     except AsksForMore as err:
         return web.json_response(
             {"error": str(err), "code": "AsksForMore", "version": err.version, "more": err.more},
@@ -575,6 +580,48 @@ def _files_of(store: RepositoryStore, rid: str, sha: str) -> list[str]:
     return store.sources.files(rid, sha) if store.sources is not None else []
 
 
+async def ai_settings(request: web.Request) -> web.Response:
+    return web.json_response(request.app[AI].settings())
+
+
+async def put_ai_settings(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[AI].set_server(await body(request)))
+
+
+async def ai_models(request: web.Request) -> web.Response:
+    """What a server has to offer, before it is taken."""
+    said = await body(request)
+    url = clean_url(str(said.get("url") or ""))
+    there = await request.app[AI].models(url, str(said.get("key") or "") or None)
+    return web.json_response({"url": url, "models": sorted(there)})
+
+
+async def ai_review(request: web.Request) -> web.Response:
+    """How far it is, and what has been said so far."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    target, review = await store.review(rid, request.query.get("ref") or None)
+    return web.json_response(await request.app[AI].about(rid, target.sha, review))
+
+
+async def begin_ai_review(request: web.Request) -> web.Response:
+    ref = request.query.get("ref") or None
+    return web.json_response(await request.app[AI].start(request.match_info["rid"], ref))
+
+
+async def pause_ai_review(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[AI].pause(request.match_info["rid"]))
+
+
+async def repo_diagnostics(request: web.Request) -> web.Response:
+    """All that was found, by whatever means, in the form that editors know."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    target, review = await store.review(rid, request.query.get("ref") or None)
+    said = await request.app[AI].about(rid, target.sha, review)
+    return web.json_response(
+        {"sha": target.sha, "diagnostics": [*of_the_code(review), *said["findings"]]}
+    )
+
+
 async def repo_source(request: web.Request) -> web.Response:
     """The text of one file, of the code as it was read."""
     store, rid = request.app[REPOS], request.match_info["rid"]
@@ -907,6 +954,14 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/repos/{rid}/permissions", repo_permissions)
     app.router.add_get("/api/repos/{rid}/source", repo_source)
     app.router.add_get("/api/repos/{rid}/report", repo_report)
+
+    app.router.add_get("/api/repos/{rid}/diagnostics", repo_diagnostics)
+    app.router.add_get("/api/repos/{rid}/ai", ai_review)
+    app.router.add_post("/api/repos/{rid}/ai", begin_ai_review)
+    app.router.add_post("/api/repos/{rid}/ai/pause", pause_ai_review)
+    app.router.add_get("/api/ai", ai_settings)
+    app.router.add_put("/api/ai", put_ai_settings)
+    app.router.add_post("/api/ai/models", ai_models)
 
     app.router.add_get("/api/theme", get_theme)
     app.router.add_post("/api/updates/check", check_updates)

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass, field
 
+from .ai import Reviews
 from .config import Settings
 from .credentials import CredentialStore, UnknownCredential
 from .hass import HomeAssistant
@@ -53,12 +55,14 @@ class Updater:
         vault: Vault,
         hass: HomeAssistant,
         settings: Settings,
+        ai: Reviews | None = None,
     ) -> None:
         self._repos = repos
         self._credentials = credentials
         self._vault = vault
         self._hass = hass
         self._settings = settings
+        self._ai = ai
         self._locked_notice_sent = False
 
     async def run_once(self) -> UpdateSummary:
@@ -94,6 +98,10 @@ class Updater:
                 continue
 
             summary.updates.append(f"{refreshed.slug} {refreshed.available_version}")
+            if self._ai is not None and self._ai.settings()["always"]:
+                # So that there is something to read by the time somebody looks at the update.
+                with contextlib.suppress(Exception):
+                    await self._ai.start(repo.id)
             if refreshed.auto_update:
                 await self._auto_update(refreshed, summary)
 

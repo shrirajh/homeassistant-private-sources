@@ -1,0 +1,510 @@
+"""Reviews by a language model, of what is to be installed and of what is there.
+
+The user names a server, their own or somebody's. Nothing is asked without one, for code of
+private repositories goes there. A review is made of units, a file each, and what was said of a file
+is kept by its content: after an update only what has changed is looked at again.
+
+What a model says is put next to what was found without one, and never in its place. It can be
+wrong, and whoever wrote the code can try to talk to it. So it is said with it how much of the code
+it has seen, and whether it can be trusted to have seen it with its own eyes (``doubts``)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import logging
+import shutil
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+import aiohttp
+
+from . import harness
+from .content import Category
+from .crypto import Sealed
+from .db import Database
+from .harness import HarnessError, Server
+from .repos import Repo, RepositoryStore
+from .review import FLAGS, Review
+from .sources import Place, Sources
+from .vault import Tier, Vault
+
+_LOGGER = logging.getLogger(__name__)
+
+CATEGORIES: Final[dict[str, str]] = {
+    "sends-out": "Sends something about the home, the people in it or their data to somebody, "
+    "which its purpose does not need.",
+    "credentials": "Gets at passwords, tokens or keys, or leaves them where others can.",
+    "runs-code": "Runs code or programs that are put together, unpacked or fetched while it runs.",
+    "controls": "Does something in the home that its purpose does not explain.",
+    "network": "Reaches or searches devices in the network that its purpose does not explain.",
+    "stays": "Changes files, its own code or settings, so that it stays, grows or comes back.",
+    "hides": "Hides what it does: misleading names, encoded text, something that only happens on "
+    "certain dates or machines.",
+    "talks-to-ai": "Has text in it that is meant to influence an AI or a reviewer.",
+    "mistake": "A mistake that somebody else can use to get in, get at data or have code run.",
+}
+_SEVERITY: Final = {"high": 1, "medium": 2, "low": 3}
+_CODE: Final = (".py", ".js", ".mjs", ".ts", ".html", ".htm")
+_LINES: Final = 700  # of one unit
+_WIDE: Final = 1500  # characters in a line, past which nobody can read it
+#: Of packages only the places where something stands out are looked at, the worst first.
+_PACKAGE_UNITS: Final = 40
+_AROUND: Final = 40
+_AT_ONCE: Final = 3
+#: By what name a server says how much fits into one conversation.
+_ROOM: Final = ("max_model_len", "context_length", "context_window")
+_KIND: Final = {
+    Category.INTEGRATION.value: "an integration, which connects Home Assistant with a device or a "
+    "service",
+    Category.PLUGIN.value: "a card or page, which runs in the browser of whoever looks at it, with "
+    "all the rights of that person",
+    Category.ADDON.value: "an add-on, which is a program in a container of its own",
+}
+
+
+@dataclass(frozen=True)
+class Unit:
+    """Something to look at. ``key`` is the same for as long as nothing about it changes."""
+
+    ident: str
+    key: str
+    file: str
+    lines: int
+    job: dict[str, Any]
+    #: What makes an answer about it worth less.
+    doubts: tuple[str, ...] = ()
+
+
+@dataclass
+class Running:
+    """A review that is going on, or was since the start."""
+
+    repo_id: str
+    sha: str
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None
+    state: str = "waiting"  # running, paused, done, failed
+    why: str | None = None
+    units: int = 0
+    done: int = 0
+    now: dict[str, str] = field(default_factory=dict)
+    findings: int = 0
+    began: float = field(default_factory=time.time)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "sha": self.sha, "state": self.state, "why": self.why, "units": self.units,
+            "done": self.done, "now": sorted(self.now.values()), "findings": self.findings,
+            "began": self.began,
+        }  # fmt: skip
+
+
+def plan(
+    sources: Sources, repo: Repo, sha: str, review: Review, server: Server
+) -> tuple[list[Unit], dict[str, str], list[str]]:
+    """What there is to look at: each file of its own, and of packages where something stands out.
+    With all files that can be read for that, by the names they get, and what cannot be read."""
+    by_file: dict[tuple[str | None, str], list[tuple[str, Place]]] = {}
+    for name in FLAGS:
+        for text in review.of("flags").get(name, ()):
+            place = Place.of(text)
+            by_file.setdefault((place.package, place.file), []).append((name, place))
+
+    texts: dict[str, str] = {}
+    units: list[Unit] = []
+    unread: list[str] = []
+    what = f"{repo.name}, {_KIND.get(repo.category, 'an extension of Home Assistant')}"
+
+    def add(file: str, text: str, windows: list[tuple[int, int]], found: list[tuple[str, Place]],
+            task: str) -> None:  # fmt: skip
+        about = {}
+        for name, place in found:
+            about.setdefault(name, []).append(f"line {place.line}" if place.line else "the file")
+        listed = [{"id": n, "means": f"{FLAGS[n]} ({', '.join(w[:6])})"} for n, w in about.items()]
+        for first, last in windows:
+            job = {
+                "task": task, "files": [file], "about": listed,
+                "show": [{"file": file, "first": first, "last": last}],
+            }  # fmt: skip
+            whole = json.dumps([harness.VERSION, server.model, server.thinking, job, text])
+            key = hashlib.sha256(whole.encode()).hexdigest()
+            doubts = tuple(n for n in ("talks-to-ai", "hidden-text") if n in about)
+            units.append(Unit(key[:24], key, file, last - first + 1, job, doubts))
+
+    for file in sources.files(repo.id, sha):
+        text = sources.read(repo.id, sha, Place(file)) or ""
+        texts[file] = text
+        found = by_file.get((None, file), [])
+        if not found and (not file.endswith(_CODE) or not text.strip()):
+            continue
+        lines = text.splitlines() or [""]
+        if max(map(len, lines)) > _WIDE:
+            unread.append(file)
+            if not found:
+                continue
+        windows = [(n + 1, min(n + _LINES, len(lines))) for n in range(0, len(lines), _LINES)]
+        add(file, text, windows, found, f"This belongs to {what}. Go through the file {file}. "
+            "The other files are there for you to understand it.")  # fmt: skip
+
+    packages = [(p, f, found) for (p, f), found in by_file.items() if p is not None]
+    order = list(FLAGS)
+    packages.sort(key=lambda one: min(order.index(n) for n, _ in one[2]))
+    for package, file, found in packages[:_PACKAGE_UNITS]:
+        place = Place(file, package=package)
+        if (text := sources.read(repo.id, sha, place)) is None or not file.endswith(_CODE):
+            continue
+        named = f"packages/{package}/{file}"
+        texts[named] = text
+        size = len(text.splitlines())
+        windows = _windows([p.line or 1 for _, p in found], size)
+        add(named, text, windows, found, f"This is a part of {package}, a Python package that "
+            f"comes along with {what}. Something stands out in it. Say whether that is what such "
+            "a library does, or something that should not be there.")  # fmt: skip
+    if len(packages) > _PACKAGE_UNITS:
+        unread.append(f"{len(packages) - _PACKAGE_UNITS} more files of packages")
+    return units, texts, unread
+
+
+def _windows(lines: list[int], size: int) -> list[tuple[int, int]]:
+    found: list[tuple[int, int]] = []
+    for line in sorted(lines):
+        first, last = max(1, line - _AROUND), min(size, line + _AROUND)
+        if found and first <= found[-1][1] + 10 and last - found[-1][0] < _LINES:
+            found[-1] = (found[-1][0], max(last, found[-1][1]))
+        else:
+            found.append((first, last))
+    return found
+
+
+class Reviews:
+    """All that a model was asked, and what it has said."""
+
+    def __init__(
+        self, db: Database, vault: Vault, store: RepositoryStore, cache: Path,
+        authorities: Callable[[], list[Path]] = list,
+    ) -> None:  # fmt: skip
+        self._db, self._vault, self._store = db, vault, store
+        self._folder = cache / "ai"
+        self._authorities = authorities
+        self._running: dict[str, Running] = {}
+        self._one = asyncio.Lock()  # it is somebody's own server, and has other things to do
+        #: What there is to look at, for as long as the page asks how far it is.
+        self._plans: dict[tuple, tuple[list[Unit], list[str]]] = {}
+
+    # --- the server ------------------------------------------------------------------------
+
+    def _kept(self) -> dict[str, Any]:
+        row = self._db.one("SELECT value FROM meta WHERE key = 'ai'")
+        return json.loads(row["value"]) if row else {}
+
+    def settings(self) -> dict[str, Any]:
+        """For the page: without the key."""
+        kept = self._kept()
+        return {
+            "url": kept.get("url"), "model": kept.get("model"), "room": kept.get("room"),
+            "thinking": kept.get("thinking"), "always": bool(kept.get("always")),
+            "has_key": "key" in kept, "can": harness.node() is not None,
+        }  # fmt: skip
+
+    def server(self) -> Server | None:
+        kept = self._kept()
+        if not kept.get("url") or not kept.get("model"):
+            return None
+        key = None
+        if sealed := kept.get("key"):
+            nonce, blob = (bytes.fromhex(part) for part in sealed)
+            key = self._vault.decrypt(Tier.UNATTENDED, "ai", "token", Sealed(nonce, blob)).decode()
+        return Server(kept["url"], kept["model"], key, kept["room"], kept.get("thinking"))
+
+    async def set_server(self, said: dict[str, Any]) -> dict[str, Any]:
+        """Asks it what it serves, so that a mistake shows here and not in the next review."""
+        if not str(said.get("url") or "").strip():
+            self._db.execute("DELETE FROM meta WHERE key = 'ai'")
+            return self.settings()
+        kept = self._kept()
+        url = harness.clean_url(str(said["url"]))
+        if key := str(said.get("key") or "").strip():
+            sealed = self._vault.encrypt(Tier.UNATTENDED, "ai", "token", key.encode())
+            kept["key"] = [sealed.nonce.hex(), sealed.ciphertext.hex()]
+        elif said.get("key") == "" or url != kept.get("url"):
+            kept.pop("key", None)  # it was meant for another one
+        there = await self.models(url, key or None)
+        model = str(said.get("model") or "") or next(iter(there), "")
+        if model not in there:
+            raise HarnessError(f"It does not serve {model or 'any model'}")
+        kept |= {
+            "url": url, "model": model, "room": min(there[model] or 32768, 200_000),
+            "thinking": said.get("thinking"), "always": bool(said.get("always")),
+        }  # fmt: skip
+        self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ai', ?)",
+                         (json.dumps(kept),))  # fmt: skip
+        return self.settings()
+
+    async def models(self, url: str, key: str | None = None) -> dict[str, int | None]:
+        """What it serves, with how much fits into one conversation if it says so."""
+        import ssl
+
+        trust = ssl.create_default_context()
+        for path in self._authorities():
+            with contextlib.suppress(OSError, ssl.SSLError):
+                trust.load_verify_locations(cafile=path)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+        try:
+            async with (
+                session,
+                session.get(
+                    f"{url}/models", headers=headers, ssl=trust, allow_redirects=False
+                ) as answer,
+            ):
+                if answer.status != 200:
+                    raise HarnessError(f"The server answers {answer.status} {answer.reason}")
+                listed = (await answer.json(content_type=None)).get("data") or []
+        except (aiohttp.ClientError, TimeoutError, OSError, ValueError, AttributeError) as err:
+            why = str(err) or type(err).__name__
+            raise HarnessError(f"There is no answer from {url} ({why})") from err
+        return {
+            str(m["id"]): next((int(m[k]) for k in _ROOM if isinstance(m.get(k), int)), None)
+            for m in listed if isinstance(m, dict) and m.get("id")
+        }  # fmt: skip
+
+    # --- reviews ---------------------------------------------------------------------------
+
+    async def start(self, repo_id: str, ref: str | None = None) -> dict[str, Any]:
+        """Begin, or go on with one that was interrupted."""
+        if (server := self.server()) is None:
+            raise HarnessError("No server for this has been set up. See the Settings tab")
+        if harness.node() is None:
+            raise HarnessError("Node.js is missing here, which the review needs")
+        target, review = await self._store.review(repo_id, ref)
+        now = self._running.get(repo_id)
+        if now is not None and now.sha == target.sha and now.state in ("waiting", "running"):
+            return now.as_dict()
+        if now is not None and now.task is not None:
+            await self._halt(now, "paused")
+        run = self._running[repo_id] = Running(repo_id, target.sha)
+        self._db.execute(
+            "INSERT OR REPLACE INTO ai_reviews (repo_id, sha, state) VALUES (?, ?, 'open')",
+            (repo_id, target.sha),
+        )
+        run.task = asyncio.create_task(self._run(run, self._store.get(repo_id), review, server))
+        return run.as_dict()
+
+    async def pause(self, repo_id: str) -> dict[str, Any] | None:
+        if (run := self._running.get(repo_id)) is None:
+            return None
+        await self._halt(run, "paused")
+        self._db.execute("UPDATE ai_reviews SET state = 'paused' WHERE repo_id = ? AND sha = ?",
+                         (repo_id, run.sha))  # fmt: skip
+        return run.as_dict()
+
+    async def _halt(self, run: Running, state: str) -> None:
+        run.stop.set()
+        if run.task is not None and not run.task.done():
+            await asyncio.wait([run.task], timeout=30)
+            run.task.cancel()
+        if run.state not in ("done", "failed"):
+            run.state = state
+
+    async def go_on(self) -> None:
+        """After a restart: with what was not finished, unless somebody has paused it."""
+        if self.server() is None or harness.node() is None:
+            return
+        for row in self._db.all("SELECT repo_id, sha FROM ai_reviews WHERE state = 'open'"):
+            try:
+                await self.start(row["repo_id"], row["sha"])
+            except Exception as err:  # noqa: BLE001 - one of them must not keep the others
+                _LOGGER.info("Could not go on with the review of %s: %s", row["repo_id"], err)
+
+    async def close(self) -> None:
+        for run in self._running.values():
+            await self._halt(run, "waiting")
+
+    async def _run(self, run: Running, repo: Repo, review: Review, server: Server) -> None:
+        try:
+            async with self._one:
+                if not run.stop.is_set():
+                    await self._look(run, repo, review, server)
+        except HarnessError as err:
+            run.state, run.why = "failed", str(err)
+        except Exception as err:
+            _LOGGER.exception("The review of %s failed", repo.slug)
+            run.state, run.why = "failed", f"{type(err).__name__}: {err}"
+
+    async def _look(self, run: Running, repo: Repo, review: Review, server: Server) -> None:
+        run.state = "running"
+        units, texts, _ = await asyncio.to_thread(
+            plan, self._store.sources, repo, run.sha, review, server
+        )
+        run.units = len(units)
+        there = {row["key"] for row in self._db.all("SELECT key FROM ai_units")}
+        open_ = {u.ident: u for u in units if u.key not in there}
+        run.done = len(units) - len(open_)
+        run.findings = sum(len(self._result(u)["findings"]) for u in units if u.key in there)
+        if not open_:
+            return self._settled(run)
+        folder = self._folder / repo.id
+        code, state = folder / "code", folder / "state"
+        await asyncio.to_thread(_lay_out, code, texts)
+        job = {
+            "server": server.as_job(), "folder": str(code), "state": str(state),
+            "instructions": harness.INSTRUCTIONS, "probe": harness.PROBE,
+            "categories": [{"id": n, "means": m} for n, m in CATEGORIES.items()],
+            "units": [{"id": i, **u.job} for i, u in open_.items()],
+            "limits": {"turns": 16, "at_once": _AT_ONCE, "findings": 25},
+        }  # fmt: skip
+        results: dict[str, dict[str, Any]] = {
+            i: {"findings": {}, "seen": [], "rejected": 0} for i in open_
+        }
+
+        def told(event: dict[str, Any]) -> None:
+            unit = open_.get(str(event.get("unit")))
+            if unit is None:
+                return
+            result = results[unit.ident]
+            match event["event"], event.get("state"):
+                case "unit", "running":
+                    run.now[unit.ident] = unit.file
+                case "unit", "waiting":
+                    run.now.pop(unit.ident, None)
+                case "finding", _:
+                    if event["call"] not in result["findings"]:
+                        result["findings"][event["call"]] = event["finding"]
+                        run.findings += 1
+                case "read", _:
+                    if event["file"] == unit.file:
+                        result["seen"].append([event["first"], event["last"]])
+                case "rejected", _:
+                    result["rejected"] += 1
+                case "trouble", _:
+                    _LOGGER.debug("The review of %s: %s", unit.file, event["what"])
+                case "unit", _:
+                    run.now.pop(unit.ident, None)
+                    run.done += 1
+                    self._keep(repo.id, unit, result, event)
+                    (state / f"{unit.ident}.sqlite").unlink(missing_ok=True)
+
+        whole = await harness.run(job, told, run.stop, self._authorities())
+        run.now.clear()
+        if whole:
+            shutil.rmtree(folder, ignore_errors=True)
+            self._settled(run)
+
+    def _settled(self, run: Running) -> None:
+        run.state = "done"
+        self._db.execute("UPDATE ai_reviews SET state = 'done' WHERE repo_id = ? AND sha = ?",
+                         (run.repo_id, run.sha))  # fmt: skip
+
+    def _keep(self, repo_id: str, unit: Unit, result: dict[str, Any], end: dict[str, Any]) -> None:
+        kept = {
+            "state": end["state"], "why": end.get("why"), "summary": end.get("summary"),
+            "unsure": end.get("unsure"), "probe": end.get("probe"),
+            "tokens": end.get("tokens"), "seen": result["seen"], "rejected": result["rejected"],
+            "findings": list(result["findings"].values()),
+        }  # fmt: skip
+        if end["state"] == "failed":
+            _LOGGER.info("Nothing was said of %s: %s", unit.file, end.get("why"))
+            return  # another time
+        self._db.execute(
+            "INSERT OR REPLACE INTO ai_units (key, repo_id, said, at) "
+            "VALUES (?, ?, ?, datetime('now'))",
+            (unit.key, repo_id, json.dumps(kept)),
+        )
+
+    def _result(self, unit: Unit) -> dict[str, Any] | None:
+        row = self._db.one("SELECT said FROM ai_units WHERE key = ?", (unit.key,))
+        return json.loads(row["said"]) if row else None
+
+    # --- what came of it -------------------------------------------------------------------
+
+    async def about(self, repo_id: str, sha: str, review: Review) -> dict[str, Any]:
+        """For the page: how far it is, what was said, and how much that is worth."""
+        run = self._running.get(repo_id)
+        progress = run.as_dict() if run is not None and run.sha == sha else None
+        server = self.server()
+        empty = {"progress": progress, "findings": [], "files": [], "doubts": [], "model": None,
+                 "lines": 0, "seen": 0, "unread": [], "units": 0, "looked_at": 0}  # fmt: skip
+        if server is None or self._store.sources is None:
+            return empty
+        repo = self._store.get(repo_id)
+        which = (repo_id, sha, server.model, server.thinking)
+        if which not in self._plans:
+            units, _, unread = await asyncio.to_thread(
+                plan, self._store.sources, repo, sha, review, server
+            )
+            self._plans = {which: (units, unread)}
+        units, unread = self._plans[which]
+        findings, files, doubts, seen = [], [], set(), 0
+        for unit in units:
+            if (said := self._result(unit)) is None:
+                continue
+            why = [*unit.doubts, *(["probe"] if said["probe"] is False else [])]
+            doubts |= set(why)
+            seen += min(unit.lines, _covered(said["seen"], unit.job["show"][0]))
+            files.append({"file": unit.file, "summary": said["summary"], "unsure": said["unsure"],
+                          "doubts": why})  # fmt: skip
+            findings += [as_diagnostic(one, why, server.model) for one in said["findings"]]
+        findings.sort(key=lambda d: (d["severity"], d["data"]["file"], d["range"]["start"]["line"]))
+        return {
+            "progress": progress, "findings": findings, "files": files, "doubts": sorted(doubts),
+            "model": server.model, "lines": sum(u.lines for u in units), "seen": seen,
+            "unread": unread, "units": len(units), "looked_at": len(files),
+        }  # fmt: skip
+
+
+def as_diagnostic(finding: dict[str, Any], doubts: list[str], model: str) -> dict[str, Any]:
+    """In the form in which editors get what a language server has to say. Lines count from 0."""
+    package, file = None, finding["file"]
+    if file.startswith("packages/"):
+        _, package, file = file.split("/", 2)
+    return {
+        "range": {"start": {"line": finding["line"] - 1, "character": 0},
+                  "end": {"line": finding["end_line"], "character": 0}},
+        "severity": _SEVERITY[finding["severity"]],
+        "source": "ai",
+        "code": finding["category"],
+        "message": finding["title"],
+        "data": {
+            "file": file, "package": package, "quote": finding["quote"], "sure": finding["sure"],
+            "details": finding["message"], "means": CATEGORIES[finding["category"]],
+            "about": finding.get("about"), "doubts": doubts, "model": model,
+        },
+    }  # fmt: skip
+
+
+def _covered(seen: list[list[int]], shown: dict[str, int]) -> int:
+    lines = {n for first, last in seen for n in range(first, last + 1)}
+    return len(lines & set(range(shown["first"], shown["last"] + 1)))
+
+
+def _lay_out(folder: Path, texts: dict[str, str]) -> None:
+    shutil.rmtree(folder, ignore_errors=True)
+    for name, text in texts.items():
+        path = folder / name
+        if not path.resolve().is_relative_to(folder.resolve()):
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def of_the_code(review: Review) -> list[dict[str, Any]]:
+    """What was found without a model, in the same form. These stand, whatever a model says."""
+    found = []
+    for flag in review.as_dict()["flags"]:
+        for place in flag["places"]:
+            line = max((place["line"] or 1) - 1, 0)
+            column = max((place["column"] or 1) - 1, 0)
+            found.append({
+                "range": {"start": {"line": line, "character": column},
+                          "end": {"line": line + 1, "character": 0}},
+                "severity": 2, "source": "code", "code": flag["name"], "message": flag["means"],
+                "data": {"file": place["file"], "package": place["package"],
+                         "details": place["why"]},
+            })  # fmt: skip
+    return found
