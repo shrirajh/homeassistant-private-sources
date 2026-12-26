@@ -29,8 +29,10 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import dispatcher, entity_platform
 
 from . import access as allowed
+from . import network
 from .files import Files
 from .link import GuestLost, Link, _find
+from .names import Names, servers
 from .nursery import Nursery, NurseryError, Worker
 from .radio import Radio
 from .shared import importable, teach
@@ -105,6 +107,9 @@ class Extension:
         self._front: Front | None = None
         self._signals = _Signals(hass)
         self._room: tempfile.TemporaryDirectory | None = None
+        #: Answers its name lookups, if it may not reach everything.
+        self.names: Names | None = None
+        self._names_for: dict[str, Any] = {}
         self._deadline, self._silence, self._ping_every = deadline, silence, ping_every
         self.link: Link | None = None
         self.runtime: Any = None
@@ -158,11 +163,12 @@ class Extension:
             return limits, given
 
         limits, environment = await self.hass.async_add_executor_job(prepare)
+        reach = await self._async_reach()
         try:
             with theirs:
                 self.process = process = await _nursery_of(self.hass).async_worker(
                     theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
-                    room=self._room.name, limits=limits,
+                    room=self._room.name, limits=limits, reach=reach,
                     wanted=[*self._remote, *allowed.remote(self.access)],
                     environment=environment,
                 )  # fmt: skip
@@ -210,6 +216,36 @@ class Extension:
         self._ping(link)
         _LOGGER.info("%s runs in process %d", self.domain, process.pid)
         return runtime
+
+    async def _async_reach(self) -> dict[str, Any] | None:
+        """What the system is to know about where it may connect to. None if that is anywhere."""
+        allowed_to = self.access.get("network") or {}
+        if self.names is not None and self._names_for != allowed_to:
+            self.names.close()
+            self.names = None
+        if (rules := network.rules(allowed_to)) is None:
+            return None
+        if self.names is None:
+            self.names, self._names_for = Names(allowed_to, self._open), dict(allowed_to)
+        self.names.begin_again()
+        return {"allowed": rules, "names": await self.names.async_start(),
+                "servers": await self.hass.async_add_executor_job(servers)}  # fmt: skip
+
+    def _open(self, address: str, to: bool) -> None:
+        """Name lookups give out an address, which is to be reached from now on, or not any more."""
+        if self.process is not None and (table := self.process.table) is not None:
+            if to:
+                table.set(address, True)
+            else:
+                table.forget(address)
+
+    def turned_away(self) -> dict[str, Any]:
+        """Where it wanted to connect to and was not let. Looks at the system's table."""
+        table = self.process.table if self.process is not None else None
+        return {
+            "names": dict(self.names.turned_away) if self.names is not None else {},
+            "addresses": sorted(set(table.turned_away())) if table is not None else [],
+        }
 
     def _web(self) -> tuple[Front, str]:
         """Where this process is to listen. In a directory that nobody else may look into."""
@@ -367,6 +403,11 @@ class Extension:
                 self.stopping = False
         self._deaths = 0
 
+    async def async_settle(self, within: float = 2.0) -> None:
+        """Until it has answered everything that it was asked, or that takes too long."""
+        if self.link is not None and (waiting := self.link.expected()):
+            await asyncio.wait(waiting, timeout=within)
+
     @callback
     def forget_setup(self) -> None:
         """Home Assistant will set it up anew, and not only its entries."""
@@ -379,6 +420,8 @@ class Extension:
             self.link.close("Home Assistant is stopping")
         if self._front is not None:
             self._front.close()
+        if self.names is not None:
+            self.names.close()
         if self._ending:
             await asyncio.wait(self._ending)
         if self._room is not None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -89,6 +90,9 @@ class Manager:
             await extension.async_stop()
 
     async def _async_stop(self, _event: Event) -> None:
+        # They have been told of this as well, and may still be closing what they have open.
+        await asyncio.sleep(0)
+        await asyncio.gather(*(e.async_settle() for e in self.extensions.values()))
         for domain in list(self.extensions):
             with contextlib.suppress(Exception):
                 await self.async_drop(domain)
@@ -106,6 +110,7 @@ class Manager:
                     "memory": worker.memory() if worker else None,
                     "not_confined": worker.missing if worker else [],
                     "ended": extension.ended,
+                    "turned_away": extension.turned_away(),
                 }
             return found
 

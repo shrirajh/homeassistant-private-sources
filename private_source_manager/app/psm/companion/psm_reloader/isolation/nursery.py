@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
-from . import confine
+from . import confine, network
 
 _BOOT: Final = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); from isolation import nursery; nursery.run()"
@@ -84,7 +84,8 @@ def run() -> None:
     if (threads := threading.active_count()) > 1:
         sys.stderr.write(f"{threads} threads are running, of which copies will have one\n")
     control.send(b"{}")
-    children: set[int] = set()
+    #: With what each of them has of the network, if that is less than everything.
+    children: dict[int, network.Group | None] = {}
     while True:
         data, descriptors, _, _ = socket.recv_fds(control, 1 << 20, 4)
         if not data:
@@ -97,21 +98,37 @@ def run() -> None:
         finally:
             for one in descriptors:
                 os.close(one)
-        control.send(json.dumps(answer).encode())
+        group = children.get(answer["pid"]) if "missing" in answer else None
+        given = group.table.descriptors if group else []
+        socket.send_fds(control, [json.dumps(answer).encode()], given)
     # Home Assistant is gone, and nobody is left to look after them.
     for child in children:
         with contextlib.suppress(ProcessLookupError):
             os.kill(child, signal.SIGKILL)
 
 
-def _make(control: socket.socket, children: set[int], descriptors: list[int], **what: Any) -> dict:
+def _make(
+    control: socket.socket, children: dict[int, network.Group | None], descriptors: list[int], *,
+    reach: dict[str, Any] | None, **what: Any,
+) -> dict:  # fmt: skip
     """Another worker."""
+    group, open_ = None, []
+    if reach is not None:
+        try:
+            group = network.Group(f"psm-{os.getpid()}-{secrets.token_hex(4)}", **reach)
+        except OSError as err:
+            open_ = [f"the network stays open ({err})"]
     told, tell = os.pipe()
     if (first := os.fork()) == 0:
         os.close(told)
         control.close()
         try:
-            _grow_up(*descriptors, tell, **what)
+            if group is not None:
+                group.enter()
+            for one in (group, *children.values()):
+                if one is not None:
+                    one.table.close()
+            _grow_up(*descriptors, tell, open_=open_, **what)
         except BaseException as err:
             with contextlib.suppress(OSError):
                 os.write(tell, json.dumps({"error": f"{type(err).__name__}: {err}"}).encode())
@@ -124,13 +141,15 @@ def _make(control: socket.socket, children: set[int], descriptors: list[int], **
     if pid != first:
         os.waitpid(first, 0)
     if "missing" in answer:
-        children.add(pid)
+        children[pid] = group
         return answer
     os.waitpid(pid, 0)
+    if group is not None:
+        group.close()
     return {"error": answer.get("error", "It ended at once")}
 
 
-def _put_right(control: socket.socket, children: set[int], _descriptors: list[int], *,
+def _put_right(control: socket.socket, _children: Any, _descriptors: list[int], *,
                workers: list[tuple[int, str, dict]]) -> dict:  # fmt: skip
     for pid, room, limits in workers:
         # One each, for whoever has gone in there stays there.
@@ -146,13 +165,15 @@ def _put_right(control: socket.socket, children: set[int], _descriptors: list[in
     return {}
 
 
-def _ended(_control: socket.socket, children: set[int], _descriptors: list[int], *, pid: int
-           ) -> dict:  # fmt: skip
+def _ended(_control: socket.socket, children: dict[int, network.Group | None],
+           _descriptors: list[int], *, pid: int) -> dict:  # fmt: skip
     """What became of one that has ended. A negative number is a signal."""
-    children.discard(pid)
+    code = None
     with contextlib.suppress(ChildProcessError):
-        return {"code": os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])}
-    return {"code": None}
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    if (group := children.pop(pid, None)) is not None:
+        group.close()
+    return {"code": code}
 
 
 _DO: Final = {"make": _make, "put right": _put_right, "ended": _ended}
@@ -160,7 +181,7 @@ _DO: Final = {"make": _make, "put right": _put_right, "ended": _ended}
 
 def _grow_up(
     link: int, says: int, tell: int, *, domain: str, code: str, room: str, wanted: list[str],
-    limits: dict | None, environment: dict[str, str],
+    limits: dict | None, environment: dict[str, str], open_: list[str],
 ) -> None:  # fmt: skip
     """From here on this is the extension's process. Does not return."""
     from . import guest
@@ -173,6 +194,7 @@ def _grow_up(
         os._exit(0)
     os.dup2(says, 2)
     missing = [] if limits is None else confine.confine(room, limits, apart=apart)
+    missing += open_
     os.write(tell, (json.dumps({"missing": missing}) + "\n").encode())
     os.close(tell)
     os.environ.update(environment)
@@ -214,8 +236,10 @@ class Worker:
     """A process that is not a child of ours, held by something that cannot become another's."""
 
     def __init__(self, nursery: Nursery, pid: int, room: str, limits: dict | None,
-                 missing: list[str]) -> None:  # fmt: skip
+                 missing: list[str], table: network.Table | None) -> None:  # fmt: skip
         self.pid, self.room, self.limits = pid, room, limits
+        #: Which addresses it may reach, if not all.
+        self.table = table
         #: What the system did not let us keep it from.
         self.missing = missing
         self._nursery = nursery
@@ -232,6 +256,9 @@ class Worker:
         """To be called once it has ended. Answers with how."""
         self._nursery.workers.discard(self)
         self._nursery._seen.pop(self, None)
+        if self.table is not None:
+            self.table.close()
+            self.table = None
         os.close(self._held)
         with contextlib.suppress(NurseryError):
             return (await self._nursery.async_ask("ended", pid=self.pid, begin=False))["code"]
@@ -243,6 +270,18 @@ class Worker:
             lines = Path(f"/proc/{self.pid}/smaps_rollup").read_text().splitlines()
             return int(next(x for x in lines if x.startswith("Pss:")).split()[1]) * 1024
         return None
+
+
+async def _receive(control: socket.socket) -> tuple[bytes, list[int]]:
+    """A message, and the open files that came with it."""
+    loop, ready = asyncio.get_running_loop(), asyncio.Event()
+    loop.add_reader(control, ready.set)
+    try:
+        await ready.wait()
+        data, given, _, _ = socket.recv_fds(control, 1 << 16, 8)
+    finally:
+        loop.remove_reader(control)
+    return data, list(given)
 
 
 class NurseryError(Exception):
@@ -291,7 +330,7 @@ class Nursery:
                         await self._begin(begin)
                     message = json.dumps({"do": do, **what}).encode()
                     socket.send_fds(self._control, [message], list(descriptors))
-                    answer = await asyncio.get_running_loop().sock_recv(self._control, 1 << 16)
+                    answer, given = await _receive(self._control)
             except (OSError, TimeoutError) as err:
                 self.close()
                 raise NurseryError(f"No process: {err!r}") from err
@@ -300,7 +339,7 @@ class Nursery:
         found = json.loads(answer)
         if "error" in found:
             raise NurseryError(found["error"])
-        return found
+        return {**found, "given": given}
 
     async def async_worker(self, link: int, says: int, *, code: Path, room: str,
                            limits: dict | None, **what: Any) -> Worker:  # fmt: skip
@@ -308,7 +347,8 @@ class Nursery:
         seen = limits and await self._in_thread(confine.watched, limits)
         found = await self.async_ask("make", link, says, begin=code, code=str(code), room=room,
                                      limits=limits, **what)  # fmt: skip
-        worker = Worker(self, found["pid"], room, limits, found["missing"])
+        table = network.Table(found["given"]) if found["given"] else None
+        worker = Worker(self, found["pid"], room, limits, found["missing"], table)
         if seen and not worker.missing:
             self._seen[worker] = seen
         self.workers.add(worker)

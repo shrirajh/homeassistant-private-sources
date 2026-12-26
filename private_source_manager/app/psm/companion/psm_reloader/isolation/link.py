@@ -1409,6 +1409,10 @@ class Link:
             at += 4 + size
         del self._in[:at]
 
+    def expected(self) -> list[asyncio.Future]:
+        """What the other side has not answered yet."""
+        return [f for f in self._waiting.values() if not f.done()]
+
     def close(self, why: str) -> None:
         """Let go of everything. Whoever waits for an answer hears that there will be none."""
         if self.closed:

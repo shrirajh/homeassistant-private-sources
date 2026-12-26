@@ -30,6 +30,27 @@ CODE = """
 import os
 from homeassistant.core import SupportsResponse
 
+async def reach(hass, place):
+    import asyncio, aiohttp
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    how, _, where = place.partition(" ")
+    try:
+        if how == "web":
+            async with async_get_clientsession(hass).get(f"http://{{where}}/") as answer:
+                return await answer.text()
+        if how == "program":
+            code = f"import urllib.request as r; print(r.urlopen('http://{{where}}/').read().decode())"
+            it = await asyncio.create_subprocess_exec(
+                __import__("sys").executable, "-c", code, stdout=-1, stderr=-1)
+            out, err = await it.communicate()
+            return out.decode().strip() or err.decode().strip().splitlines()[-1]
+        host, _, port = where.rpartition(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        writer.close()
+        return "connected"
+    except (OSError, aiohttp.ClientError) as err:
+        return type(err).__name__ + ": " + str(err)
+
 async def async_setup(hass, config):
     hass.data["tryout"] = {{"setups": hass.data.get("tryout", {{}}).get("setups", 0) + 1}}
 
@@ -44,6 +65,8 @@ async def async_setup(hass, config):
                 found["module"] = f"refused: {{err}}"
             except Exception as err:
                 found["module"] = type(err).__name__
+        if places := call.data.get("reach"):
+            found["reach"] = {{p: await reach(hass, p) for p in places}}
         if key := call.data.get("data"):
             try:
                 found["data"] = str(hass.data[key])
