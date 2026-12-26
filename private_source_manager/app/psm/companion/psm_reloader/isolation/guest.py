@@ -21,6 +21,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import types
 from typing import Any
 
@@ -67,7 +68,11 @@ class _Finder:
         run = spec.loader.exec_module
 
         def exec_module(module: types.ModuleType) -> None:
-            run(module)
+            _loading.depth = getattr(_loading, "depth", 0) + 1
+            try:
+                run(module)
+            finally:
+                _loading.depth -= 1
             if name == "bleak":
                 give_a_backend(module, lambda: runtime.radio)
             if remote is not None:
@@ -79,6 +84,10 @@ class _Finder:
         spec.loader.exec_module = exec_module
         return spec
 
+
+#: While one of Home Assistant's own modules is loaded, in this thread. What it calls then, such as
+#: a decorator of another one, is for this very copy of it.
+_loading = threading.local()
 
 #: Classes that make instances of another one, by that one, which has no name of its own.
 _descriptions: dict[type, type] = {}
@@ -96,6 +105,8 @@ def _stub(module: str, name: str, local: types.FunctionType) -> types.FunctionTy
 
     def original() -> Any:
         nonlocal there
+        if getattr(_loading, "depth", 0):
+            return local
         if there is None:
             try:
                 there = runtime.link.fetch(module, name)
@@ -652,6 +663,10 @@ class Runtime:
 runtime: Runtime | None = None
 
 
+#: Many of those are no modules, but something in one.
+_tried: set[str] = set()
+
+
 def prepare(modules: list[str]) -> None:
     """Before there is an extension: load what it will want of Home Assistant's code."""
     sys.meta_path.insert(0, _Finder())
@@ -659,11 +674,20 @@ def prepare(modules: list[str]) -> None:
     know_stand_ins()
     _bridge_signals()
     _bridge_files()
-    for name in modules:
+    load(modules)
+
+
+def load(modules: list[str]) -> bool:
+    """What copies of this process will have in common. False if all of it was there."""
+    missing = [name for name in modules if name not in sys.modules and name not in _tried]
+    for name in missing:
         # Whoever needs what cannot be loaded will find that out, and say so.
         with contextlib.suppress(Exception):
             importlib.import_module(name)
-    find_markers(importable)
+    _tried.update(missing)
+    if missing:
+        find_markers(importable)
+    return bool(missing)
 
 
 def _compile(code: str) -> None:

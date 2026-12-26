@@ -408,3 +408,25 @@ def kept_by(entry):
 
 def of_its_own_kinds():
     return [Named(a=1), defaultdict(list, a=[1]), OrderedDict(a={"b": 1})]
+
+
+def about_an_enumeration(member, mixed, plain):
+    """Of a module that is not loaded here, and is not to be loaded for this."""
+    import sys
+
+    loaded = "homeassistant.components.calendar" in sys.modules
+    found = {
+        "equal": (member == 2, member & 2, int(member), member.value, str(member)),
+        "more than one": (repr(member | 1), repr(member & 0), repr(~member), (member | 1).name),
+        "in": (type(member)(2) in member, type(member)(1) in member),
+        "text": (mixed == "motion", mixed.value, mixed.name, f"{mixed}", {mixed: 1}["motion"]),
+        "json": json.dumps([member, mixed]), "names": (type(member).__name__, plain.name),
+        "isinstance": (isinstance(member, int), isinstance(mixed, str)),
+        "loaded before": loaded, "loaded after": "homeassistant.components.calendar" in sys.modules,
+    }  # fmt: skip
+    # Somebody who needs the real one after all, later.
+    from homeassistant.components.calendar import CalendarEntityFeature as Real
+
+    found["real"] = (Real.DELETE_EVENT in member, Real.CREATE_EVENT in member,
+                     Real(member) is Real.DELETE_EVENT, member == Real.DELETE_EVENT)  # fmt: skip
+    return found, member, mixed

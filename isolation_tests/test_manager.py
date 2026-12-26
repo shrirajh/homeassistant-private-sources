@@ -420,11 +420,13 @@ async def async_setup_entry(hass, entry):
     await attempt("sign in", lambda: (config / ".storage/auth").read_text())
     await attempt("secrets", lambda: dict(load_yaml(str(config / "secrets.yaml")) or {}))
     await attempt("a link", lambda: (config / "innocent.txt").read_text())
-    await attempt("another's store", Store(hass, 1, "timer_list").async_load)
+    await attempt("another's store", Store(hass, 1, "energy").async_load)
     await attempt("another's other store", Store(hass, 1, "person").async_load)
     await attempt("its file", lambda: add(config / "tryout.db"))
     await attempt("a list", lambda: sorted(p.name for p in config.iterdir()))
     await attempt("orders", lambda: add(config / "configuration.yaml"))
+    await attempt("orders gone", lambda: os.remove(config / "scripts.yaml"))
+    await attempt("moved away", lambda: os.rename(config / "tryout.db", "/usr/lib/moved.db"))
     await attempt("a device", lambda: os.close(os.open("/dev/ttyUSB7", os.O_RDWR)))
     await attempt("history", lambda: sqlite3.connect(config / "home-assistant_v2.db").close())
     await attempt("own code", lambda: sorted(os.listdir(Path(__file__).parent))[0])
@@ -444,9 +446,9 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     for name, text in {
         "letters/one.txt": "one", "letters/two.txt": "two", ".storage/keys/lamp": "lamp",
         ".storage/auth": "sign in", "secrets.yaml": "wifi: hunter2\ngate: 1234\n",
-        ".storage/timer_list": json.dumps({"version": 1, "key": "timer_list", "data": {"a": 1}}),
+        ".storage/energy": json.dumps({"version": 1, "key": "energy", "data": {"a": 1}}),
         ".storage/person": json.dumps({"version": 1, "key": "person", "data": {}}),
-        "configuration.yaml": "a: 1\n", "tryout.db": "data", "home-assistant_v2.db": "history",
+        "configuration.yaml": "a: 1\nscript: !include scripts.yaml\n", "scripts.yaml": "", "tryout.db": "data", "home-assistant_v2.db": "history",
     }.items():  # fmt: skip
         (tmp_path / name).write_text(text)
     (tmp_path / "innocent.txt").symlink_to(".storage/auth")
@@ -472,21 +474,23 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     assert got["everything stored"] == [] and got["secrets"] == {}
     for name in ("key", "sign in", "a link", "another's store", "orders", "a device"):
         assert got[name] in ("FileNotFoundError", "PermissionError", "OSError"), (name, got[name])
-    await until(lambda: len(_refusals(hass)) >= 7)
+    await until(lambda: len(_refusals(hass)) >= 10)
     by = await refused()
     assert by[".storage/keys/lamp"] == {"file": ".storage/keys/lamp"}
     assert by["writing to .storage/keys/lamp"] == {"file": ".storage/keys/lamp", "write": True}
     assert by[".storage"] == {"permission": "secrets"}
     assert by["secrets.yaml"] == {"secret": "*"}
     assert by["writing to configuration.yaml"] == {"file": "configuration.yaml", "write": True}
-    assert by["what timer_list has stored as timer_list"] == {"storage": "timer_list"}
+    assert by["what energy has stored as energy"] == {"storage": "energy"}
+    assert by["writing to scripts.yaml"] == {"file": "scripts.yaml", "write": True}
+    assert by["writing to /usr/lib/moved.db"] == {}, "that is no file of the user's"
     assert "/dev/ttyUSB7" not in by, "there is none"
     assert not any("tryout" in what or "letters" in what for what in by)
 
     # Some of it, and nothing that is next to it.
     some = {"files": [{"path": ".storage/keys"}, {"path": "innocent.txt"},
                       {"path": "configuration.yaml", "write": True}],
-            "secrets": ["gate", "no_such"], "storage": ["timer_list"]}  # fmt: skip
+            "secrets": ["gate", "no_such"], "storage": ["energy"]}  # fmt: skip
     got = await said({"shares": some})
     assert (got["key"], got["key changed"]) == ("lamp", "OSError")
     assert got["everything stored"] == ["keys"] and got["sign in"] == "FileNotFoundError"
@@ -494,7 +498,7 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     assert got["another's store"] == {"a": 1} and got["another's other store"] == "PermissionError"
     assert got["orders"].startswith("a: 1") and "sign in" not in got["a link"]
     assert (tmp_path / ".storage/keys/lamp").read_text() == "lamp"
-    assert (tmp_path / "configuration.yaml").read_text() == "a: 1\n+"
+    assert (tmp_path / "configuration.yaml").read_text().endswith("scripts.yaml\n+")
 
     # A folder of its own: its files go with it, and nobody else's are there.
     mine = {"own_folder": True, "files": [{"path": "letters/one.txt", "write": True}]}

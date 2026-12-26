@@ -36,7 +36,7 @@ _BOOT: Final = (
 _NOT_THEIRS: Final = ("SUPERVISOR_TOKEN", "HASSIO_TOKEN")
 _READY: Final = 60.0
 
-#: What nearly everybody needs. What the extensions at hand import comes on top.
+#: What nearly everybody needs. What each extension imports comes on top, before it is started.
 COMMON: Final = (
     "homeassistant.config_entries",
     "homeassistant.helpers.aiohttp_client",
@@ -70,7 +70,13 @@ def become_a_nursery() -> None:
     prctl = ctypes.CDLL(None).prctl
     prctl(15, b"psm:nursery", 0, 0, 0)  # its name in lists of processes
     prctl(36, 1, 0, 0, 0)  # orphaned grandchildren come to us
-    # What is there now stays, and the collector need not write into every page to find that out.
+    _keep_what_is_there()
+
+
+def _keep_what_is_there() -> None:
+    """It stays, and the collector need not write into every page to find that out."""
+    import ctypes
+
     gc.collect()
     with contextlib.suppress(AttributeError):
         ctypes.CDLL(None).malloc_trim(0)  # what is free is not worth a copy
@@ -80,13 +86,13 @@ def become_a_nursery() -> None:
 
 
 def run() -> None:
-    """``python -c BOOT HELPER FD [MODULE...]``"""
+    """``python -c BOOT HELPER FD``"""
     from . import guest
 
     sys.path.pop(0)  # where this is from. The extension's modules must not be mixed up with ours
     control = socket.socket(fileno=int(sys.argv[1]))
     gc.disable()
-    guest.prepare([*COMMON, *sys.argv[2:]])
+    guest.prepare(list(COMMON))
     become_a_nursery()
     control.send(b"{}")
     #: With what each of them has of the network, if that is less than everything.
@@ -118,9 +124,14 @@ def run() -> None:
 
 def _make(
     control: socket.socket, children: dict[int, network.Group | None], descriptors: list[int], *,
-    reach: dict[str, Any] | None, **what: Any,
+    reach: dict[str, Any] | None, imports: list[str], **what: Any,
 ) -> dict:  # fmt: skip
-    """Another worker."""
+    """Another worker. What it wants of Home Assistant is loaded here, and not there: then it is in
+    memory once, however many want it."""
+    from . import guest
+
+    if guest.load(imports):
+        _keep_what_is_there()
     group = None
     if reach is not None:
         group = network.Group(f"psm-{os.getpid()}-{secrets.token_hex(4)}", **reach)
@@ -242,7 +253,7 @@ def _differ() -> None:
 
 
 def imports(code: Path) -> set[str]:
-    """What the extensions in there want of Home Assistant, so that it is there before they are."""
+    """What the extension in there wants of Home Assistant, so that it is there before it is."""
     found: set[str] = set()
     for path in code.glob("custom_components/*/**/*.py"):
         text = path.read_text("utf-8", "replace")
@@ -251,6 +262,7 @@ def imports(code: Path) -> set[str]:
             r"^\s*from (homeassistant\.(?:components|helpers)) import (\([^)]*\)|.*)", text,
             re.MULTILINE,
         ):  # fmt: skip
+            names = re.sub(r"#.*", "", names)
             found.update(f"{package}.{n}" for n in re.findall(r"(\w+)(?: as \w+)?", names))
     return {m for m in found if ".auth" not in m}
 
@@ -315,7 +327,7 @@ class Nursery:
         self._seen: dict[Worker, tuple] = {}
         self.workers: set[Worker] = set()
 
-    async def _begin(self, code: Path) -> None:
+    async def _begin(self) -> None:
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         ours.setblocking(False)
 
@@ -324,7 +336,7 @@ class Nursery:
             with theirs:
                 return subprocess.Popen(
                     [sys.executable, "-c", _BOOT, str(Path(__file__).parents[1]),
-                     str(theirs.fileno()), *sorted(imports(code))],
+                     str(theirs.fileno())],
                     pass_fds=[theirs.fileno()], stdin=subprocess.DEVNULL, env=environment,
                 )  # fmt: skip
 
@@ -333,9 +345,9 @@ class Nursery:
             raise NurseryError("The process that loads Home Assistant's code has ended")
 
     async def async_ask(
-        self, do: str, *descriptors: int, begin: Path | bool = False, **what: Any
+        self, do: str, *descriptors: int, begin: bool = False, **what: Any
     ) -> dict[str, Any]:
-        """``begin`` is where the extensions are, if it may be started for this."""
+        """``begin`` says whether it may be started for this."""
         async with self._asking:
             try:
                 async with asyncio.timeout(_READY):
@@ -343,7 +355,7 @@ class Nursery:
                         self.close()
                         if not begin:
                             raise NurseryError("Not running")
-                        await self._begin(begin)
+                        await self._begin()
                     message = json.dumps({"do": do, **what}).encode()
                     socket.send_fds(self._control, [message], list(descriptors))
                     answer, given = await _receive(self._control)
@@ -361,8 +373,10 @@ class Nursery:
                            limits: dict | None, **what: Any) -> Worker:  # fmt: skip
         # From before, or what changes while it starts would go unnoticed.
         seen = limits and await self._in_thread(confine.watched, limits)
-        found = await self.async_ask("make", link, says, begin=code, code=str(code), room=room,
-                                     limits=limits, **what)  # fmt: skip
+        found = await self.async_ask(
+            "make", link, says, begin=True, code=str(code), room=room, limits=limits,
+            imports=sorted(await self._in_thread(imports, code)), **what,
+        )  # fmt: skip
         table = network.Table(found["given"]) if found["given"] else None
         worker = Worker(self, found["pid"], room, limits, found["missing"], table)
         if seen and not worker.missing:

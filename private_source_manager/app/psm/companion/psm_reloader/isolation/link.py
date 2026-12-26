@@ -339,10 +339,10 @@ def plain(value: Any) -> Any:
 def _copied_as(value: Any, inside: Any) -> Any:
     """In the class that it is over there, if there is one and it can be made like that."""
     cls = type(value)
-    if cls._psm_class in (None, cls._psm_plain):
+    if (known := _class_of(cls)) in (None, cls._psm_plain):
         return inside
     try:
-        return cls._psm_class(inside)
+        return known(inside)
     except Exception:
         return inside
 
@@ -361,6 +361,20 @@ _COPIES: Final[dict[str, Callable]] = {
 }
 
 
+def _class_of(cls: type) -> type | None:
+    """The nearest class that both sides have, so that isinstance() says what it would over there.
+
+    Whoever asks for one has imported it. So nothing is imported to find out, for with a class can
+    come half of Home Assistant, but it is looked at again when there is more."""
+    if cls._psm_among != len(sys.modules):
+        cls._psm_among = len(sys.modules)
+        cls._psm_class = next(
+            (c for m, q in cls._psm_bases
+             if m in sys.modules and isinstance(c := _find(m, q), type)), None
+        )  # fmt: skip
+    return cls._psm_class
+
+
 class _Ref:
     """Stands for an object on the other side."""
 
@@ -371,7 +385,7 @@ class _Ref:
             return object.__getattribute__(self, name)
         cls = type(self)
         if name == "__class__":
-            return cls._psm_class or cls
+            return _class_of(cls) or cls
         link = object.__getattribute__(self, "_psm_link")
         ref = object.__getattribute__(self, "_psm_id")
         kind = cls._psm_methods.get(name)
@@ -399,6 +413,19 @@ class _Ref:
 
     def __dir__(self) -> list[str]:
         return sorted(type(self)._psm_methods)
+
+
+class _MappingRef(_Ref):
+    __slots__ = ()
+
+
+class _SequenceRef(_Ref):
+    __slots__ = ()
+
+
+# ``match`` goes by a mark on the class. It gets there like this, and whatever is made of it has it.
+Mapping.register(_MappingRef)
+Sequence.register(_SequenceRef)
 
 
 def _special(name: str) -> Callable:
@@ -598,6 +625,9 @@ class Link:
         self._dead: deque[tuple[int, int]] = deque()
         self._types: dict[int, type] = {}
         self._told: dict[type, int] = {}
+        #: The same for enumerations.
+        self._enums: dict[int, list] = {}
+        self._told_enums: dict[type, int] = {}
         self.singletons: dict[str, Any] = {}
         self._records: dict[type, tuple[Callable, Callable]] = {}
         #: Classes the other side needs an object of its own for: how to describe one here, and,
@@ -723,7 +753,10 @@ class Link:
         if isinstance(value, enum.Enum) and self._shared(kind):
             # Several flags together, or none, have no name.
             which = value.value if isinstance(value, enum.Flag) else value.name
-            return [_ENUM, kind.__module__, kind.__qualname__, which]
+            if (known := self._told_enums.get(kind)) is not None:
+                return [_ENUM, known, which]
+            known = self._told_enums[kind] = len(self._told_enums) + 1
+            return [_ENUM, known, which, _about_enum(kind)]
         if kind is frozenset:
             return [_FROZENSET, *map(self._box, value)]
         if kind is types.MappingProxyType:  # only to be read, and so is what is in it
@@ -806,7 +839,10 @@ class Link:
             return False
         if module != "builtins" and not self._importable(module):
             return False
-        return _find(module, name) is thing
+        # It is here, so if it is what it says, its module has been imported.
+        if getattr(thing, "_psm_made", False):
+            return True
+        return module in sys.modules and _find(module, name) is thing
 
     def _marker(self, value: Any) -> tuple[str, str] | None:
         """Where a value that only stands for itself is kept. Its identity is all it has."""
@@ -897,23 +933,17 @@ class Link:
                 other + list(self) if isinstance(other, list) else NotImplemented
             )
         body["_psm_specials"] = frozenset(specials) | (_COPIES.keys() if known else set())
-        # The nearest class both sides have, so that isinstance() says what it would over there.
-        body["_psm_class"] = next(
-            (
-                c
-                for m, q in bases
-                if (m == "builtins" or self._importable(m)) and (c := _find(m, q))
-            ),
-            None,
-        )
-        made = type(name, (_Ref,), body)
-        # ``match`` goes by a mark on the class, and this is how one gets that.
-        for pattern, kinds in ((Mapping, dict), (Sequence, (list, tuple))):
-            if (known is not None and issubclass(known, kinds)) or (
-                body["_psm_class"] is not None and issubclass(body["_psm_class"], pattern)
-            ):
-                pattern.register(made)
-        return made
+        body["_psm_class"], body["_psm_among"] = None, 0
+        body["_psm_bases"] = [
+            (m, q) for m, q in bases if m == "builtins" or self._importable(m)
+        ]  # fmt: skip
+        body["_psm_whole"] = known in _PLAIN and bases[0][0] in ("builtins", _WRITTEN)
+        # By name, and not with issubclass(): that goes through every class there is, once for each
+        # new one, and writes to all of them.
+        among = {q for m, q in bases if m in ("builtins", "collections.abc", "typing")}
+        kind = (_MappingRef if among & {"dict", "Mapping"}
+                else _SequenceRef if among & {"list", "tuple", "Sequence"} else _Ref)  # fmt: skip
+        return type(name, (kind,), body)
 
     def _import(self, ref: int, kind: int, about: Any, name: str | None, hung: Any = None) -> Any:
         found = self._imports.get(ref)
@@ -968,8 +998,14 @@ class Link:
                 self._policy.attribute(owner, rest[1])
                 return self._policy.value(getattr(owner, rest[1]))
             case 8:
-                cls = self._named(rest[0], rest[1], enum.Enum)
-                return cls(rest[2]) if issubclass(cls, enum.Flag) else cls[rest[2]]
+                if len(rest) > 2:
+                    self._enums[rest[0]] = rest[2]
+                module, name, *members = self._enums[rest[0]]
+                if members and not self._host and module not in sys.modules:
+                    cls = _enum_like(module, name, *members)
+                else:
+                    cls = self._named(module, name, enum.Enum)
+                return cls(rest[1]) if issubclass(cls, enum.Flag) else cls[rest[1]]
             case 9:
                 return self._named(rest[0], rest[1])
             case 10:
@@ -1079,7 +1115,7 @@ class Link:
     def _contents(self, proxy: Any) -> Any:
         """All that is in a plain dict or list of theirs, for as long as nothing has happened.
         None if it is no such thing, or too large to be fetched for one look."""
-        if self._seen is None or type(proxy)._psm_class not in _PLAIN:
+        if self._seen is None or not type(proxy)._psm_whole:
             return None
         ref = proxy._psm_id
         if ref in self._large:
@@ -1651,6 +1687,41 @@ def _about(what: tuple) -> tuple[str, list[str]]:
         name = str(what[2])
     stack = [f for f in traceback.extract_stack(limit=16) if f.filename != __file__]
     return name, [f"{f.filename.rpartition('/')[2]}:{f.lineno} {f.name}" for f in stack[-6:]]
+
+
+class _Flags(enum.IntFlag):
+    """If the real ones are imported after all, they are to be found in these as well."""
+
+    def __contains__(self, other: Any) -> bool:
+        return isinstance(other, int) and other & self._value_ == other
+
+
+#: Enumerations whose members are also something else, and equal to that.
+_LIKE: Final = (enum.IntFlag, enum.IntEnum, enum.StrEnum)
+_MADE_FROM: Final = (_Flags, enum.IntEnum, enum.StrEnum)
+_made_enums: dict[tuple[str, str], type[enum.Enum]] = {}
+
+
+def _about_enum(kind: type[enum.Enum]) -> list:
+    """Which it is, and if it is also something else, all that is needed to make one like it."""
+    about: list = [kind.__module__, kind.__qualname__]
+    base = next((b for b in _LIKE if issubclass(kind, b)), None)
+    if base is not None:
+        members = kind.__members__.items()
+        about += [_LIKE.index(base), {name: member.value for name, member in members}]
+    return about
+
+
+def _enum_like(module: str, name: str, like: int, members: dict[str, Any]) -> type[enum.Enum]:
+    """An enumeration whose module nobody has imported here, without importing it: for one number
+    in the attributes of a state that would be a whole integration of Home Assistant's. Whoever
+    asks for the real one has imported it, and what is in these is equal to what is in that."""
+    if (found := _made_enums.get((module, name))) is None:
+        short = name.rpartition(".")[2]
+        found = _MADE_FROM[like](short, members, module=module, qualname=name)
+        found._psm_made = True
+        _made_enums[module, name] = found
+    return found
 
 
 def _find(module: str, name: str) -> Any:

@@ -212,6 +212,24 @@ async def test_what_the_guest_gives_away_is_its_own_when_it_gets_it_back(guest) 
     assert json.dumps(found) == '[{"a": 1}, {"a": [1]}, {"a": {"b": 1}}]', "really one"
 
 
+async def test_an_enumeration_does_not_bring_its_module_along(guest) -> None:
+    """For one number in a state's attributes that would be a whole integration."""
+    pytest.importorskip("homeassistant")
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+    from homeassistant.components.calendar import CalendarEntityFeature
+    from homeassistant.const import EntityCategory
+
+    it, member = guest(), CalendarEntityFeature.DELETE_EVENT
+    assert member == 2
+    args = member, BinarySensorDeviceClass.MOTION, EntityCategory.CONFIG
+    found, member_again, mixed_again = await it("about_an_enumeration", *args)
+    ours, *_ = guest_code.about_an_enumeration(*args)
+    assert found.pop("loaded after") is found.pop("loaded before") is False
+    del ours["loaded after"], ours["loaded before"]
+    assert found == ours
+    assert member_again is member and mixed_again is BinarySensorDeviceClass.MOTION
+
+
 async def test_other_threads_of_the_guest_may_ask_too(guest) -> None:
     assert await guest()("from_a_thread", World()) == (1, 2)
 

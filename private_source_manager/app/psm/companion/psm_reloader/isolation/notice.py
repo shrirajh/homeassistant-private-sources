@@ -15,6 +15,9 @@ from typing import Any, Final
 
 #: By what Python calls them, with where the path is.
 _LOOKS: Final = frozenset({"open", "os.listdir", "os.scandir", "sqlite3.connect"})
+#: And what changes something, with how many paths it takes.
+_CHANGES: Final = {"os.remove": 1, "os.rename": 2, "os.mkdir": 1, "os.rmdir": 1, "os.truncate": 1,
+                   "os.chmod": 1}  # fmt: skip
 _WRITES: Final = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
 _MOST: Final = 200
 
@@ -39,11 +42,18 @@ class Notices:
             tell(path, write)
 
     def _look(self, event: str, args: tuple) -> None:
-        if event not in _LOOKS or not args or not isinstance(args[0], (str, bytes, os.PathLike)):
-            return
-        try:
-            path = os.path.abspath(os.fsdecode(args[0]))
+        if event in _LOOKS:
             write = event == "open" and isinstance(args[2], int) and bool(args[2] & _WRITES)
+            self._look_at(args[0], write)
+        elif (paths := _CHANGES.get(event)) is not None:
+            for path in args[:paths]:
+                self._look_at(path, True)
+
+    def _look_at(self, what: Any, write: bool) -> None:
+        if not isinstance(what, (str, bytes, os.PathLike)):
+            return  # something that is open already
+        try:
+            path = os.path.abspath(os.fsdecode(what))
             news = self._is_refused(path, write) and (path, write) not in self._told
             if news and len(self._told) < _MOST:
                 self._told[path, write] = None
