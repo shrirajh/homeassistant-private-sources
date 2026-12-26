@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from .media import entity_in
+
 SENSITIVE: Final[dict[str, Callable[[str, str], bool]]] = {
     "locks": lambda kind, _of: kind in ("alarm_control_panel", "lock"),
     "doors": lambda kind, of: kind == "cover" and of in ("door", "garage", "gate"),
@@ -28,8 +30,6 @@ SENSITIVE: Final[dict[str, Callable[[str, str], bool]]] = {
 }
 _ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 _DEVICE = re.compile(r"[0-9a-f]{32}")
-#: In a dict that tells of an entity: where it says which one.
-_WHICH: Final = ("entity_id", "statistic_id")
 
 
 @dataclass(frozen=True)
@@ -139,6 +139,9 @@ class Sight:
     phantom: str = field(default_factory=lambda: f"_{secrets.token_hex(8)}")
     _known: dict[str, _Known] = field(default_factory=dict)
     _devices: dict[str, bool] = field(default_factory=dict)
+    #: As it was when they were last looked at, for when they are gone.
+    _last: dict[str, _Known] = field(default_factory=dict)
+    _last_devices: dict[str, bool] = field(default_factory=dict)
 
     @property
     def filters(self) -> bool:
@@ -201,19 +204,57 @@ class Sight:
         if (known := self._known.get(entity_id)) is None:
             if (about := self.about(entity_id)) is None:
                 return None
-            if self.unlimited or about.whose == self.domain or about.whose in self.others:
-                known = _Known(True, True)
-            elif about.kind == "sun":  # which anybody can work out who knows the time and place
-                known = _Known(True, False)
-            else:
-                self._known[entity_id] = _Known(False, False)  # for groups that go in circles
-                controls = about.within(self.control) and all(
-                    self.controls(m) for m in about.members
-                )
-                sees = controls or about.within(self.see)
-                known = _Known(sees, controls, allowed=sees)
-            self._known[entity_id] = known
+            self._known[entity_id] = _Known(False, False)  # for groups that go in circles
+            self._known[entity_id] = self._last[entity_id] = known = self._judged(about)
         return known
+
+    def _judged(self, about: About) -> _Known:
+        if self.unlimited or about.whose == self.domain or about.whose in self.others:
+            return _Known(True, True)
+        if about.kind == "sun":  # which anybody can work out who knows the time and place
+            return _Known(True, False)
+        controls = about.within(self.control) and all(self.controls(m) for m in about.members)
+        sees = controls or about.within(self.see)
+        return _Known(sees, controls, allowed=sees)
+
+    def recalled(self, entity_id: str) -> _Known:
+        """The same for one that is not there any more. Its past still is, and says that there was
+        one: as it was when it was there, or else by what is left of it."""
+        if (known := self._look(entity_id)) is not None:
+            return known
+        if (known := self._last.get(entity_id)) is None:
+            whose = self.domain if entity_id in self.made else None
+            about = About(entity_id, whose, is_custom(self.hass, entity_id.partition(".")[0]))
+            for one in self._gone():
+                if one.entity_id == entity_id:
+                    about = self._about_gone(one)
+            self._last[entity_id] = known = self._judged(about)
+        return known
+
+    def _gone(self) -> Iterable[Any]:
+        from homeassistant.helpers import entity_registry
+
+        return entity_registry.async_get(self.hass).deleted_entities.values()
+
+    def _about_gone(self, one: Any) -> About:
+        """What the registry keeps of one that was removed, should it come back."""
+        return About(
+            one.entity_id, one.platform, is_custom(self.hass, one.platform),
+            str(getattr(one, "device_class", None) or ""),
+            frozenset(filter(None, [getattr(one, "area_id", None)])),
+            frozenset(getattr(one, "labels", ())),
+        )  # fmt: skip
+
+    def sees_statistic(self, name: str) -> bool:
+        """Those of an entity, or what an integration has added by itself."""
+        whose, external, _ = name.partition(":")
+        if not external:
+            return self.recalled(name).sees
+        how = self.see.ext if is_custom(self.hass, whose) else self.see.ha
+        return (
+            self.unlimited or whose == self.domain or whose in self.others or how == "all"
+            or ("allow", "integration", whose) in self.see.rules
+        )  # fmt: skip
 
     def is_its(self, entity_id: str) -> bool:
         about = self.about(entity_id)
@@ -255,8 +296,21 @@ class Sight:
                 self.sees(e.entity_id) for e in entity_registry.async_entries_for_device(
                     entity_registry.async_get(self.hass), ident, include_disabled_entities=True)
             )  # fmt: skip
-            self._devices[ident] = known
+            self._devices[ident] = self._last_devices[ident] = known
         return known
+
+    def recalls_device(self, ident: str, was: Any = None) -> bool:
+        """Also of one that has been removed. ``was`` is what is said of it then."""
+        from homeassistant.helpers import device_registry
+
+        if self.unlimited or device_registry.async_get(self.hass).async_get(ident) is not None:
+            return self.sees_device(ident)
+        if ident in self._last_devices:
+            return self._last_devices[ident]
+        was = was if isinstance(was, dict) else {}
+        entries = [was.get("config_entry_id"), *(was.get("config_entries") or ())]
+        found = map(self.hass.config_entries.async_get_entry, filter(None, entries))
+        return any(e is not None and e.domain in (self.domain, *self.others) for e in found)
 
     # --- what leaves for its process ----------------------------------------------------------
 
@@ -267,12 +321,21 @@ class Sight:
         if kind is str:
             return words and (self.is_hidden(value) or self._is_hidden_device(value))
         if kind is dict:
-            return words and any(
-                type(which := value.get(k)) is str and self.is_hidden(which) for k in _WHICH
+            if not words:
+                return False
+            which, past = value.get("entity_id"), value.get("statistic_id")
+            return (
+                (type(which) is str and self.is_hidden(which))
+                or (type(past) is str and not self.sees_statistic(past))
+                or self._is_hidden_to_play(value.get("media_content_id"))
             )
         if (how := _KINDS.get(kind)) is None:
             how = _KINDS[kind] = _how(kind)
         return how(self, value) if how is not _NOTHING else False
+
+    def _is_hidden_to_play(self, ident: Any) -> bool:
+        which = entity_in(ident) if ident is not None else None
+        return which is not None and self.is_hidden(which)
 
     def _is_hidden_device(self, text: str) -> bool:
         return len(text) == 32 and bool(_DEVICE.fullmatch(text)) and not self.sees_device(text)
@@ -353,11 +416,33 @@ def _by_name(sight: Sight, value: Any) -> bool:
 
 
 def _by_state(sight: Sight, value: Any) -> bool:
-    return _by_name(sight, value.state)
+    return _by_past_state(sight, value.state)
+
+
+def _by_past_state(sight: Sight, value: Any) -> bool:
+    """There are some of entities that are gone: what was kept, and what is said as they go."""
+    return not sight.recalled(value.entity_id).sees
+
+
+def _by_what_is_left(sight: Sight, value: Any) -> bool:
+    return not sight._judged(sight._about_gone(value)).sees
+
+
+def _by_whose(sight: Sight, value: Any) -> bool:
+    """An issue, or a device that is not there any more: nobody's business but of who had it."""
+    if (whose := getattr(value, "domain", None)) is not None:
+        its = {whose, getattr(value, "issue_domain", None)}
+    else:
+        its = whose_device(sight.hass, value)
+    return not sight.unlimited and not its & {sight.domain, *sight.others}
 
 
 def _by_ident(sight: Sight, value: Any) -> bool:
     return not sight.sees_device(value.id)
+
+
+def _by_media(sight: Sight, value: Any) -> bool:
+    return sight._is_hidden_to_play(value.media_content_id)
 
 
 _KINDS: dict[type, Callable[[Sight, Any], bool]] = {}
@@ -366,10 +451,18 @@ _KINDS: dict[type, Callable[[Sight, Any], bool]] = {}
 def _how(kind: type) -> Callable[[Sight, Any], bool]:
     """By what an object tells which entity or device it is about, if it is about one."""
     names = {c.__name__ for c in kind.__mro__ if c.__module__.startswith("homeassistant.")}
-    if names & {"Entity", "RegistryEntry", "DeletedRegistryEntry", "State"}:
+    if names & {"Entity", "RegistryEntry"}:
         return _by_name
+    if "State" in names:
+        return _by_past_state
     if "StoredState" in names:
         return _by_state
+    if "DeletedRegistryEntry" in names:
+        return _by_what_is_left
+    if names & {"DeletedDeviceEntry", "IssueEntry"}:
+        return _by_whose
+    if "BrowseMedia" in names:
+        return _by_media
     return _by_ident if names & {"DeviceEntry", "BaseDeviceEntry"} else _NOTHING
 
 

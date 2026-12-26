@@ -61,6 +61,8 @@ code into `psm_isolated/<domain>/`, with what it may do in `isolation.json`, and
 | `sight.py` | Which entities there are for it, and which it may control |
 | `doings.py` | Starting scripts, firing events, messages, the assistant |
 | `handed.py` | Copies of its files for actions that open them |
+| `owned.py` | What is somebody's besides entities: statistics, devices, issues, tags |
+| `media.py` | What there is to play, and whose it is |
 | `history.py` | What each may do, what has changed, and telling the user |
 | `reviewed.json`, `reviewed.py` | The list that this goes by |
 | `trace.py`, `compared.py` | Reading Home Assistant's code, and comparing it with the list |

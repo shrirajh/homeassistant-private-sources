@@ -124,7 +124,7 @@ class Notices:
                 # There is no telling from here what the one that others share has. The other side
                 # looks there.
                 return not os.path.exists(path)
-            name = path[len(self._looked_at):].split("/")[0]
+            name = path[len(self._looked_at) :].split("/")[0]
             return name != "psm_isolated" and (
                 is_of_everybody(name) or not os.path.isdir(os.path.dirname(path))
             )

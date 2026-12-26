@@ -24,7 +24,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from . import access as allowed
-from . import compared, doings, network, parts, rules
+from . import compared, doings, media, network, parts, rules
 from .files import Files
 from .handed import Handed
 from .link import GuestLost, Link, _find
@@ -1120,15 +1120,16 @@ def _running(self: Any) -> Any:
 
 async def _psm_ask(self: Any, name: str, args: tuple, kwargs: dict) -> Any:
     runtime = _running(self)
-    if name not in doings.ANSWERS:
+    what = "answering" if name in doings.ANSWERS else "playing" if name in media.PLAYS else None
+    if what is None:
         return await runtime.async_method(self._psm_original, name, args, kwargs)
     # Somebody has asked it something, and until it has answered it may use what there is for that.
     reach = self._psm_extension.reach
-    reach.answering += 1
+    setattr(reach, what, getattr(reach, what) + 1)
     try:
         return await runtime.async_method(self._psm_original, name, args, kwargs)
     finally:
-        reach.answering -= 1
+        setattr(reach, what, getattr(reach, what) - 1)
 
 
 async def _async_update(self: Any) -> None:

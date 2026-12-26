@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntry
 
-from . import doings
+from . import doings, media, owned
 from .handed import texts_in, with_copies
 from .link import is_remote
 from .sight import whose_device
@@ -171,6 +171,27 @@ def _of_flow(reach: Any, said: Said, owner: Any) -> None:
     whose = entry.domain if entry is not None else handler
     if not reach.allowed(whose):
         raise reach.refuse(f"answering for the user in the dialogs of {whose}", integration=whose)
+
+
+def _begun_with(reach: Any, said: Said, owner: Any) -> None:
+    """Looks for a dialog by what it began with. Where somebody has to sign in again that is all of
+    the settings, with the password, so it is asked about its own only."""
+    wanted, its = said["matcher"], []
+    for flow in owner._progress.values():
+        whose = flow.handler[0] if isinstance(flow.handler, tuple) else flow.handler
+        entry = reach.hass.config_entries.async_get_entry(whose)
+        if reach.allowed(entry.domain if entry is not None else whose):
+            its.append(flow.init_data)
+    said["matcher"] = lambda data: any(data is one for one in its) and bool(wanted(data))
+
+
+def _describes(reach: Any, said: Said) -> None:
+    """How something is put in the activity log. For what it does itself, or may hear of: it is
+    called with the event, and whatever it answers is what people read."""
+    event = _word(reach, said["event_name"])
+    if not (doings.is_its_event(reach, event) or event in reach.hears or reach.sight.unlimited):
+        raise reach.refuse(f"describing the event {event}", hear=event)
+    said["domain"] = reach.domain
 
 
 # --- actions -----------------------------------------------------------------------------------
@@ -593,8 +614,15 @@ def _redirects(reach: Any, said: Said) -> None:
 
 def _own_platform(reach: Any, _said: Said, owner: Any) -> None:
     if not reach.allowed(owner.platform_name):
-        raise reach.refuse(f"actions for the entities of {owner.platform_name}",
+        raise reach.refuse(f"adding to the entities of {owner.platform_name}",
                            integration=owner.platform_name)  # fmt: skip
+
+
+def _own_issue(reach: Any, said: Said) -> None:
+    """What the user is to see to. In the name of Home Assistant: what is out of date in it."""
+    if _word(reach, said["domain"]) != "homeassistant":
+        _for_itself("domain", "raising an issue of")(reach, said)
+    _linked("learn_more_url")(reach, said)
 
 
 #: By the integration or the helper, and the name.
@@ -621,9 +649,13 @@ _FUNCTIONS: Final[dict[tuple[str, str], Callable]] = {
     ("service", "async_register_batched_platform_entity_service"):
         _own_action("service_domain", "service_name"),
     ("service", "async_set_service_schema"): _own_action("domain", "service"),
-    ("issue_registry", "async_create_issue"): _linked("learn_more_url"),
-    ("issue_registry", "create_issue"): _linked("learn_more_url"),
+    ("issue_registry", "async_create_issue"): _own_issue,
+    ("issue_registry", "create_issue"): _own_issue,
+    ("logbook", "_async_describe_event"): _describes,
+    ("entity_registry", "async_preserve_compat_name_as_alias"): _of_entity,
     **doings.FUNCTIONS,
+    **media.FUNCTIONS,
+    **owned.FUNCTIONS,
 }  # fmt: skip
 #: By the class. Those in small letters are what Home Assistant has for them now, whatever that is
 #: called.
@@ -643,20 +675,25 @@ _METHODS: Final[dict[tuple[str, str], Callable]] = {
     ("ConfigSubentryFlowManager", "async_init"): _of_entry_handler,
     ("FlowManager", "async_configure"): _of_flow,
     ("FlowManager", "async_abort"): _of_flow,
+    ("FlowManager", "async_progress_by_init_data_type"): _begun_with,
     ("Stream", "update_source"): _stream("new_source"),
     ("Zeroconf", "async_send"): _to_everybody,
     ("EntityPlatform", "async_register_entity_service"): _own_platform,
+    ("EntityPlatform", "add_entities"): _own_platform,
+    ("EntityPlatform", "async_add_entities"): _own_platform,
     ("HomeAssistantHTTP", "register_redirect"): _redirects,
     ("EntityRegistry", "async_update_entity"): _of_entity,
     ("EntityRegistry", "async_update_entity_options"): _of_entity,
     ("EntityRegistry", "async_update_entity_platform"): _of_entity,
     ("EntityRegistry", "async_remove"): _of_entity,
     ("DeviceRegistry", "async_update_device"): _of_device,
+    ("DeviceRegistry", "async_update_child_device"): _of_device,
     ("DeviceRegistry", "async_remove_device"): _of_device,
-    ("IssueRegistry", "async_get_or_create"): _linked("learn_more_url"),
+    ("IssueRegistry", "async_get_or_create"): _own_issue,
     **{(kind, name): _of_house for kind in ("AreaRegistry", "FloorRegistry", "LabelRegistry")
        for name in ("async_delete", "async_update", "async_reorder")},
     **doings.METHODS,
+    **owned.METHODS,
 }  # fmt: skip
 #: Of the entries, what only looks. All else is done to one of them.
 _LOOKS_ENTRIES_UP: Final = frozenset(
@@ -665,7 +702,7 @@ _LOOKS_ENTRIES_UP: Final = frozenset(
      "async_wait_component"}
 )  # fmt: skip
 #: These know the one that they are asked of, besides what is said.
-_WITH_OWNER: Final = (_of_flow, _own_platform)
+_WITH_OWNER: Final = (_begun_with, _of_flow, _own_platform, *owned.WITH_OWNER)
 
 
 def _find(reach: Any, owner: Any, name: Any) -> Callable | None:

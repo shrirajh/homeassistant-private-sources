@@ -498,7 +498,15 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     got = await said({})
     assert got["its file"] == "data+" and not (tmp_path / "tryout.db").exists()
     assert got["a list"] == ["custom_components", "psm_isolated", "tryout.db"] and got["own code"]
-    for name in ("letter", "key", "sign in", "secrets", "a link", "everything stored", "another's store"):
+    for name in (
+        "letter",
+        "key",
+        "sign in",
+        "secrets",
+        "a link",
+        "everything stored",
+        "another's store",
+    ):
         assert got[name] in ("FileNotFoundError", "PermissionError"), (name, got[name])
     wanted = {
         "letters/one.txt", "writing to letters/one.txt", ".storage/keys/lamp", ".storage",

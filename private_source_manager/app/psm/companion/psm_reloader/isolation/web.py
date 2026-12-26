@@ -33,7 +33,6 @@ _HOP: Final = frozenset(
 _METHODS: Final = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
-
 class Front:
     """In Home Assistant: the addresses, and the way through."""
 

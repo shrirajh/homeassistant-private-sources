@@ -221,6 +221,10 @@ class Policy:
         """A text that something was made into."""
         return text
 
+    def shown(self, owner: Any, name: str, value: Any) -> Any:
+        """What an attribute is to be, for one that it may ask for."""
+        return value
+
     def instead(self, owner: Any, name: str) -> str:
         """The name of what is to run in place of this. All that the guest calls runs in the loop,
         and one that is for threads would wait there for the loop, and so for itself."""
@@ -815,8 +819,17 @@ class Link:
             self._facts[kind] = names = tuple(n for n in names if not n.startswith("_"))
         if not names:
             return None
-        found = {n: getattr(value, n, None) for n in names if self._may_be_told(value, n)}
+        found = {n: self._shown(value, n) for n in names if self._may_be_told(value, n)}
         return {n: v for n, v in found.items() if v is None or type(v) in _SIMPLE or n in _ALWAYS}
+
+    def _shown(self, owner: Any, name: str, missing: Any = None) -> Any:
+        """An attribute as it would be if somebody asked for it."""
+        found = getattr(owner, name, missing)
+        if self._sifts and found is not missing:
+            found = self._policy.shown(owner, name, found)
+            if type(found) is str and self._policy.hides(found, words=True):
+                return None
+        return found
 
     def _may_be_told(self, value: Any, name: str) -> bool:
         """What nobody has asked for is not to be told if asking would be refused."""
@@ -1712,7 +1725,10 @@ class Link:
                 getattr(type(owner), name), property
             ):  # fmt: skip
                 return getattr(owner, other)(), 0
-            return self._policy.value(getattr(owner, name)), self._policy.given_by(owner, name)
+            found = self._policy.value(getattr(owner, name))
+            if self._sifts:
+                found = self._policy.shown(owner, name, found)
+            return found, self._policy.given_by(owner, name)
         if op == _INVOKE_MEMBER:
             if (other := self._policy.instead(owner, name)) != name:
                 name, self._for_threads = other, True
@@ -1825,7 +1841,7 @@ class Link:
                 look += [f for n in self._facts[kind] if type(f := getattr(value, n)) in self._hot]
             if hot := self._hot.get(kind):
                 ref = self._exported.get(id(value))
-                now = [[n, v] for n in hot if type(v := getattr(value, n, ...)) in _SIMPLE]
+                now = [[n, v] for n in hot if type(v := self._shown(value, n, ...)) in _SIMPLE]
                 if ref is not None and now:
                     found.append([ref, now])
         return found

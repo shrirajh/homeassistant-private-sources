@@ -123,7 +123,18 @@ out of "everything" unless you tick them.
 **An entity that it may not see does not exist for it.** It is in no list, history, event, template,
 area, group or error, and asking for it gives the same answer as for one that there is not. An action
 that is aimed at an area, a label or "all" reaches only those it may control. A group counts only if
-the integration may control everything that is in it.
+the integration may control everything that is in it. The same goes for one that has been removed: its
+history and what is left of it are for those only who could see it.
+
+**Seeing is not changing.** Without control it cannot switch an entity, rename or remove it, correct
+or delete its statistics, change its device, or put other data in its place. What belongs to other
+integrations or was set up by you, such as their devices and repair notices, tags and voice
+pipelines, takes the permission to use that integration.
+
+**What there is to play** is each integration's own as well: recordings of cameras, albums, your media
+folder. It gets cameras that it may see, and what you let it use. While you play something on a
+player of its own, or look for something to play there, it may look it up everywhere, except for
+cameras that it may not see.
 
 Some routes cannot be closed, and it is better to know them:
 
@@ -137,6 +148,9 @@ Some routes cannot be closed, and it is better to know them:
 - What an integration may see it can also pass on, if it may reach the internet or send
   notifications.
 - If it wants to call an entity of its own by a name that is taken, it learns that it is taken.
+- Some things are known to each integration: where your home is and what time it is there, the names
+  of areas, labels and other integrations, and which devices Home Assistant has found by Bluetooth or
+  in the network. It needs a connection of its own to do something with that.
 
 ### Pages and cards
 

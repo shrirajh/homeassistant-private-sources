@@ -248,9 +248,7 @@ class Reviewer:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120))
         return self._session
 
-    async def _scan_file(
-        self, file: dict[str, Any], label: str
-    ) -> dict[str, dict[str, list[str]]]:
+    async def _scan_file(self, file: dict[str, Any], label: str) -> dict[str, dict[str, list[str]]]:
         digest = file["digests"]["sha256"]
         kept = self._cache / f"{digest}-{_VERSION}.json"
         if kept.is_file():

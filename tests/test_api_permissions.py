@@ -14,15 +14,15 @@ from aiohttp.test_utils import TestClient
 from psm.context import HASS, HELPER, SETTINGS
 
 WHO = {"X-Remote-User-Display-Name": "Alex"}
-FIRST = '''API = "https://api.vendor.test"
+FIRST = """API = "https://api.vendor.test"
 async def go(hass):
     await hass.services.async_call("cover", "open_cover")
-'''
-SECOND = f'''{FIRST}
+"""
+SECOND = f"""{FIRST}
 async def more(hass):
     await hass.services.async_call("lock", "unlock")
     await hass.services.async_call("notify", "somebody")
-'''
+"""
 CARD = "class Card extends HTMLElement {{}}\ncustomElements.define('demo-card', Card);\n{}\n"
 
 

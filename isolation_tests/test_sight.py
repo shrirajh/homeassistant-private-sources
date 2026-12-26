@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 
 import pytest
+import voluptuous as vol
 
 pytest.importorskip("homeassistant")
 
@@ -239,7 +240,7 @@ async def house(hass, tmp_path: Path) -> HomeAssistant:  # noqa: F811
         hass.config.components.add(name)
         component = hass.data[name] = EntityComponent(logging.getLogger(__name__), name, hass)
         for action in ("turn_on", "unlock"):
-            component.async_register_entity_service(action, {}, "async_do")
+            component.async_register_entity_service(action, {vol.Optional("code"): str}, "async_do")
     entry = await add_entry_quietly(hass, "demo")
     for name, things in {
         "light": [Thing("kitchen", "Lamp"), Thing("hall", "Secret device"),
@@ -424,7 +425,7 @@ async def test_some_of_them_and_no_other(house, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_everything_of_one_side_but_what_is_of_a_kind(house, tmp_path) -> None:
-    said, _heard, _by = await tried(house, tmp_path, {
+    said, heard, _by = await tried(house, tmp_path, {
         "see": {"ha": "all"}, "control": {"ha": "none", "ext": "all"},
         "permissions": ["scripts", "assistant", "notify"]})  # fmt: skip
     assert said["states"] == ["automation.automation_0", "light.hall", "light.house",
@@ -435,6 +436,10 @@ async def test_everything_of_one_side_but_what_is_of_a_kind(house, tmp_path) -> 
         "automation by doorbell", "automation by tryout_pressed", "script", "script",
     ]  # fmt: skip
     assert house.data["done"] == ["notify.somebody", "conversation.process"]
+    assert {"domain": "lock", "service": "unlock", "service_data": {"entity_id": []}} in heard[
+        "calls"
+    ]
+    assert "1234" not in str(heard), "what opens the door is nobody's business"
 
 
 @pytest.mark.asyncio

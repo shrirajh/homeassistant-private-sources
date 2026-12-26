@@ -8,7 +8,7 @@ extensions tell of trouble like that, and are not to fail over it."""
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
 from .link import CALLS, is_remote
@@ -49,12 +49,12 @@ def heard(reach: Any, event: Any) -> Any:
     """An event as it may hear of it. None if it is not to."""
     kind, data, sight = str(event.event_type), event.data, reach.sight
     if kind in ("state_changed", "state_reported"):
-        return event if sight.sees(data["entity_id"]) else None
+        return event if sight.recalled(data["entity_id"]).sees else None
     if kind == "entity_registry_updated":
         names = {data["entity_id"], data.get("old_entity_id") or data["entity_id"]}
-        return event if any(map(sight.sees, names)) else None
+        return event if any(sight.recalled(n).sees for n in names) else None
     if kind == "device_registry_updated":
-        return event if sight.sees_device(data["device_id"]) else None
+        return event if sight.recalls_device(data["device_id"], data.get("device")) else None
     if kind.startswith("homeassistant_") or kind in _OF_THE_HOUSE or is_its_event(reach, kind):
         return event
     if kind == "call_service" and data.get("domain") == reach.domain:
@@ -77,6 +77,24 @@ def _without_codes(event: Any) -> Any:
     kept = {k: v for k, v in given.items() if not _CODES.search(str(k))}
     return type(event)(event.event_type, {**event.data, "service_data": kept}, event.origin,
                        event.time_fired_timestamp, event.context)  # fmt: skip
+
+
+def _listens(reach: Any, said: Any) -> None:
+    """The filter is called with what an event says, and so before anybody has looked at that."""
+    _wants_to_hear(reach, said)
+    if (wanted := said.get("event_filter")) is None or reach.sight.unlimited:
+        return
+    kind = str(said["event_type"])
+    if kind == "*":
+        raise reach.refuse("a filter of its own for all events at once")
+    from homeassistant.core import Event, callback
+
+    @callback
+    def filtered(data: Any) -> bool:
+        event = heard(reach, Event(kind, data))
+        return event is not None and bool(wanted(event.data))
+
+    said["event_filter"] = filtered
 
 
 def _wants_to_hear(reach: Any, said: Any) -> None:
@@ -141,7 +159,7 @@ def do(reach: Any, whole: str, given: dict[str, Any], *, entities: bool, its: bo
             _not_ours(reach, given.get("notification_id"), all_=name == "dismiss_all")
         return _notifies(reach, whole, quiet=domain == "persistent_notification")
     if domain in _ASSISTANT and name != "reload":
-        return _asks_assistant(reach, whole)
+        return asks_assistant(reach, whole)
     if whole == "mqtt.publish":
         publishes(reach, given.get("topic"))
         return True
@@ -149,6 +167,8 @@ def do(reach: Any, whole: str, given: dict[str, Any], *, entities: bool, its: bo
         if not may_start(reach, whole):
             raise reach.refuse(f"starting {whole}", start=whole)
         return True
+    for key in given.keys() - _TARGET:
+        given[key] = sight.unknown(given[key])  # as if there were none of that name
     aimed = any(given.get(k) not in (None, [], "none") for k in _TARGET)
     if not aimed and entities and any(k in given for k in _TARGET):
         return False  # at nobody, which is what is left of a name that there is not
@@ -175,6 +195,12 @@ def _may(reach: Any, whole: str, entity: str) -> bool:
     return reach.sight.controls(entity)
 
 
+def does(reach: Any, whole: str, entity: str) -> None:
+    """Asked of the entity itself. No more than the action of that name would do."""
+    if not _may(reach, whole, entity):
+        raise _refused(reach, whole, entity)
+
+
 def _by(whole: str, entity: str) -> dict[str, str]:
     """What would allow it."""
     if entity.partition(".")[0] in _STARTS and whole not in ("scene.apply", "scene.create"):
@@ -183,14 +209,7 @@ def _by(whole: str, entity: str) -> dict[str, str]:
 
 
 def _refused(reach: Any, whole: str, entity: str) -> Exception:
-    by = _by(whole, entity)
-    if "start" in by or reach.sight.sees(entity):
-        return reach.refuse(f"{whole} for {entity}", **by)
-    # As Home Assistant has it for one that there is not.
-    from homeassistant.exceptions import HomeAssistantError
-
-    reach.note(f"{whole} for {entity}", **by)
-    return HomeAssistantError(f"Entity {entity} not found")
+    return reach.refuse(f"{whole} for {entity}", **_by(whole, entity))
 
 
 def _aim(reach: Any, whole: str, given: dict[str, Any], entities: bool) -> bool:
@@ -202,10 +221,10 @@ def _aim(reach: Any, whole: str, given: dict[str, Any], entities: bool) -> bool:
     )
 
     domain = whole.partition(".")[0]
-    said = given.get("entity_id")
-    said = [said] if isinstance(said, str) else list(said or ())
+    said = _all_of(given.get("entity_id"))
     if "all" in said:
-        known = reach.hass.states.async_entity_ids(None if domain == "homeassistant" else domain)
+        one = domain if entities and domain != "homeassistant" else None
+        known = reach.hass.states.async_entity_ids(one)
         meant, direct = set(known), set()
         if reach.sight.control.empty and whole not in _LOOKS:
             reach.note(f"{whole} for all", control="*")
@@ -213,41 +232,89 @@ def _aim(reach: Any, whole: str, given: dict[str, Any], entities: bool) -> bool:
         found = async_extract_referenced_entity_ids(reach.hass, TargetSelection(given))
         direct, meant = set(found.referenced), found.referenced | found.indirectly_referenced
     may = {e for e in meant if _may(reach, whole, e)}
-    if entities:
-        for one in sorted(direct - may):
-            if reach.sight.sees(one):
-                raise _refused(reach, whole, one)
+    for one in sorted(direct - may):
+        if reach.sight.sees(one):
+            raise _refused(reach, whole, one)
+        reach.note(f"{whole} for {one}", **_by(whole, one))
+    for one in sorted(meant - may - direct)[:20]:
+        if "all" not in said and (
+            not entities or domain in ("homeassistant", one.partition(".")[0])
+        ):
             reach.note(f"{whole} for {one}", **_by(whole, one))
-        for one in sorted(meant - may - direct)[:20]:
-            if domain in ("homeassistant", one.partition(".")[0]) and "all" not in said:
-                reach.note(f"{whole} for {one}", **_by(whole, one))
-        for key in _TARGET:
-            given.pop(key, None)
-        given["entity_id"] = sorted(may)
-        if may:
-            reach.sight.used("see" if whole in _LOOKS else "control")
+    if may:
+        reach.sight.used("see" if whole in _LOOKS else "control")
+    if entities:
+        _is_for(given, may)
         return bool(may)
-    if wrong := sorted(meant - may):
-        raise _refused(reach, whole, wrong[0])
-    if not meant and given.get("device_id"):
-        for device in [d for d in [given["device_id"]] if isinstance(d, str)] or given["device_id"]:
-            if not reach.sight.sees_device(str(device)):
-                raise reach.refuse(f"{whole} for a device that it does not see", action=whole)
-        _without_entities(reach, whole, domain)
+    return _aim_itself(reach, whole, given, meant, may)
+
+
+def _is_for(given: dict[str, Any], entities: Iterable[str]) -> None:
+    for key in _TARGET:
+        given.pop(key, None)
+    given["entity_id"] = sorted(entities)
+
+
+def _aim_itself(
+    reach: Any, whole: str, given: dict[str, Any], meant: set[str], may: set[str]
+) -> bool:
+    """An action that finds out for itself whom it is for, and may do something with a device as
+    such, or with an area. What the extension does not see makes no difference to it: neither that
+    something is left out, nor that there would have been something."""
+    sight, domain = reach.sight, whole.partition(".")[0]
+    looks, named = whole in _LOOKS, _all_of(given.get("entity_id"))
+    if "all" in named:
+        _is_for(given, may)
+        return bool(may)
+    places = [k for k in _TARGET[2:] if given.get(k)]
+    if devices := _all_of(given.get("device_id")):
+        if looks or places:
+            places.append("device_id")
+        elif meant - may:
+            raise reach.refuse(f"{whole} for all that there is of a device", action=whole)
+        elif not meant:
+            for device in devices:
+                if not sight.sees_device(device):
+                    raise reach.refuse(f"{whole} for a device that it does not see", action=whole)
+            _without_entities(reach, whole, domain)
+    # Without a place, only a group can have somebody in it who was not named.
+    if meant - may - set(named) or (places and (looks or not _may_all(reach, domain))):
+        if may:
+            _is_for(given, {*may, *sight.unknown(named)} - {n for n in named if n not in meant})
+            return True
+        if not looks:
+            _without_entities(reach, whole, domain)
+            return False
+    if named:
+        given["entity_id"] = sight.unknown(given["entity_id"])
+    if meant:
+        # A place in which there is nothing for it to see is as good as none.
+        given |= {k: _renamed(given[k], sight.phantom) for k in places if not may}
     return True
+
+
+def _renamed(said: Any, phantom: str) -> Any:
+    return said + phantom if isinstance(said, str) else [f"{one}{phantom}" for one in said]
+
+
+def _all_of(said: Any) -> list[str]:
+    return [said] if isinstance(said, str) else [str(s) for s in said or ()]
 
 
 def _without_entities(reach: Any, whole: str, domain: str) -> None:
     """Nothing says whom it is about. So it takes somebody who may do something with all."""
+    if not _may_all(reach, domain):
+        raise reach.refuse(f"the action {whole}", action=whole)
+    reach.sight.used("control")
+
+
+def _may_all(reach: Any, domain: str) -> bool:
     from .sight import is_custom
 
     scope, custom = reach.sight.control, is_custom(reach.hass, domain)
-    if (scope.ext if custom else scope.ha) == "all" or (
+    return (scope.ext if custom else scope.ha) == "all" or (
         ("allow", "integration", domain) in scope.rules
-    ) or reach.allowed(domain):  # fmt: skip
-        reach.sight.used("control")
-        return
-    raise reach.refuse(f"the action {whole}", action=whole)
+    ) or reach.allowed(domain)  # fmt: skip
 
 
 # --- messages ----------------------------------------------------------------------------------
@@ -318,7 +385,7 @@ def _subscribes_to_some(reach: Any, said: Any) -> None:
 # --- the assistant -----------------------------------------------------------------------------
 
 
-def _asks_assistant(reach: Any, what: str) -> bool:
+def asks_assistant(reach: Any, what: str) -> bool:
     if "assistant" in reach.permissions or reach.sight.unlimited:
         reach.sight.used("assistant")
         return True
@@ -330,7 +397,7 @@ def _assistant(what: str, *, answering: bool = False) -> Any:
 
     def rule(reach: Any, _said: Any) -> None:
         if not (answering and reach.answering):
-            _asks_assistant(reach, what)
+            asks_assistant(reach, what)
 
     return rule
 
@@ -338,7 +405,7 @@ def _assistant(what: str, *, answering: bool = False) -> Any:
 def _asks_for_intent(reach: Any, said: Any) -> None:
     there = (reach.hass.data.get("intent") or {}).get(said["intent_type"])
     if getattr(getattr(there, "_psm_extension", None), "domain", None) != reach.domain:
-        _asks_assistant(reach, "a voice command")
+        asks_assistant(reach, "a voice command")
 
 
 def _not_ours(reach: Any, ident: Any, *, all_: bool = False) -> None:
@@ -361,7 +428,7 @@ def _scans_tag(reach: Any, said: Any) -> None:
 def _sends_command(reach: Any, said: Any) -> None:
     """For one device that sends them on, as somebody does with a remote control."""
     for one in names_in([v for _, v in said.every() if not is_remote(v)]):
-        if not reach.sight.controls(one):
+        if not reach.sight.controls(one) and not reach.sight.is_hidden(one):
             raise _refused(reach, "sending a command", one)
 
 
@@ -384,9 +451,9 @@ def _waits_for(reach: Any, said: Any) -> None:
             if kind == "event":
                 kinds = one.get("event_type")
                 for event in kinds if isinstance(kinds, (list, tuple)) else [kinds]:
-                    _wants_to_hear(reach, {"event_type": event})
+                    _wants_to_hear(reach, {"event_type": getattr(event, "template", event)})
             if kind in ("conversation", "webhook"):
-                _asks_assistant(reach, f"a trigger for {kind}")
+                asks_assistant(reach, f"a trigger for {kind}")
             look += [one[k] for k in ("triggers",) if k in one]
 
 
@@ -415,7 +482,7 @@ FUNCTIONS: Final = {
     ("homeassistant", "async_attach_trigger"): _waits_for,
 }  # fmt: skip
 METHODS: Final = {
-    ("bus", "async_listen"): _wants_to_hear, ("bus", "async_listen_once"): _wants_to_hear,
+    ("bus", "async_listen"): _listens, ("bus", "async_listen_once"): _wants_to_hear,
     ("bus", "listen"): _wants_to_hear, ("bus", "listen_once"): _wants_to_hear,
     ("ConversationEntity", "async_process"): _assistant("asking the assistant"),
     ("AbstractConversationAgent", "async_process"): _assistant("asking the assistant"),

@@ -920,8 +920,8 @@ class RepositoryStore:
             return None
         for domain in self.domains(repo_id):
             isolate.write_settings(
-                    self._targets, domain, repo.access or {}, repo.machine, WHO.get()
-                )
+                self._targets, domain, repo.access or {}, repo.machine, WHO.get()
+            )
             try:
                 await self._hass.reload_integration(domain)
             except HomeAssistantError as err:

@@ -45,9 +45,7 @@ _BEFORE_REGEXP: Final = frozenset(
      ">", "=>", "return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else",
      "do", "&&", "||", "??", "==", "===", "!=", "!=="}
 )  # fmt: skip
-_ESCAPE = re.compile(
-    r"\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|u\{([\da-fA-F]+)\}|(.))", re.DOTALL
-)
+_ESCAPE = re.compile(r"\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|u\{([\da-fA-F]+)\}|(.))", re.DOTALL)
 
 _SIGN_IN = re.compile(
     r"hassTokens|refresh_token|long_lived_access_token|/auth/token\b|auth/refresh"

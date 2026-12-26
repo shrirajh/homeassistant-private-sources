@@ -133,6 +133,10 @@ FOR_THREADS: Final = frozenset(
 )  # fmt: skip
 
 
+class _TooMuch(Exception):
+    """It is not to hear of this at all."""
+
+
 class Refusals:
     """What an extension wanted and was not given, for somebody to see and to decide on.
 
@@ -207,6 +211,8 @@ class Reach(Policy):
         self.its_files = its_files
         #: How many things it is answering now that somebody has asked it.
         self.answering = 0
+        #: And how many it is playing or looking up for somebody.
+        self.playing = 0
         #: The addresses that Home Assistant has from it.
         self.its_paths = its_paths
         self._remote = remote
@@ -251,6 +257,22 @@ class Reach(Policy):
     def said(self, text: Any) -> Any:
         return self.sight.without(text) if isinstance(text, str) else text
 
+    def shown(self, owner: Any, name: str, value: Any) -> Any:
+        """Who has an account here is as good as who lives here."""
+        if name != "name" or value is None or type(owner).__name__ != "User" or (
+            not type(owner).__module__.startswith("homeassistant.auth")
+            or "accounts" in self.permissions
+        ):  # fmt: skip
+            return value
+        for state in self.hass.states.async_all("person"):
+            if state.attributes.get("user_id") == owner.id:
+                if self.sight.sees(state.entity_id):
+                    return value
+                self.note("the name of a user", see=state.entity_id)
+                return None
+        self.note("the name of a user", permission="accounts")
+        return None
+
     def says(self, value: Any, words: bool) -> bool:
         """What others say of themselves may name some that are not there for it: a group does."""
         if type(value).__name__ != "State":
@@ -262,20 +284,22 @@ class Reach(Policy):
 
     def told(self, args: Any, more: dict[str, Any]) -> tuple[Any, dict[str, Any]] | None:
         """What Home Assistant calls it with, if it may hear of all of that."""
-        found = []
-        for one in args:
-            if isinstance(one, Event) and (one := doings.heard(self, one)) is None:
-                return None
-            if self._tells_too_much(one):
-                return None
-            found.append(one)
-        return None if any(map(self._tells_too_much, more.values())) else (found, more)
+        try:
+            return [self._told(a) for a in args], {k: self._told(v) for k, v in more.items()}
+        except _TooMuch:
+            return None
 
-    def _tells_too_much(self, value: Any, depth: int = 0) -> bool:
-        """States and entities that it does not see, as triggers have them in what they say."""
+    def _told(self, value: Any, depth: int = 0) -> Any:
+        """Triggers have events, states and entities in what they say."""
         if type(value) is dict:
-            return depth < 4 and any(self._tells_too_much(v, depth + 1) for v in value.values())
-        return type(value) is not str and self.sight.hides(value, words=False)
+            found = value if depth > 4 else {k: self._told(v, depth + 1) for k, v in value.items()}
+            return value if all(found[k] is value[k] for k in value) else found
+        if isinstance(value, Event):
+            if (value := doings.heard(self, value)) is None:
+                raise _TooMuch
+        elif type(value) is not str and self.sight.hides(value, words=False):
+            raise _TooMuch
+        return value
 
     def quiet(self) -> Reach:
         twin = copy.copy(self)
