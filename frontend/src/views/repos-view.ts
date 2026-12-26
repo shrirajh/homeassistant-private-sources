@@ -165,9 +165,12 @@ export class ReposView extends LitElement {
     if (!version || !apart) return nothing;
     return html`<div class="banner warn">
       Home Assistant ${version} is on offer, and this version of the Private Source Manager was not
-      made for it yet. ${apart === 1 ? "One integration here runs" : `${apart} integrations here run`}
-      in a process of its own, and may be refused something that is new in it. If you can wait, look
-      for an update of this add-on first.
+      made for it yet.
+      ${apart === 1
+        ? "One integration here runs in a process of its own"
+        : `${apart} integrations here run in processes of their own`},
+      and may be refused something that is new in it. If you can wait, look for an update of this
+      add-on first.
     </div>`;
   }
 

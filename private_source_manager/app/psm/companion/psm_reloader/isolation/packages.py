@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from . import confine
+from .compared import version
 
 #: Seconds. Some are large, and some are made on the spot.
 PATIENCE: Final = 900.0
@@ -43,7 +44,7 @@ class Packages:
         self.folder = (base or _base()) / domain
         self._listed = self.folder.with_name(f"{domain}.json")
         self.missing = [r for r in requirements if not _is_there(r)]
-        self._which = {"python": sys.version, "home_assistant": _version(),
+        self._which = {"python": sys.version, "home_assistant": version(),
                        "requirements": sorted(self.missing)}  # fmt: skip
 
     def ready(self) -> bool:
@@ -64,12 +65,6 @@ class Packages:
         self._listed.write_text(json.dumps(self._which), encoding="utf-8")
 
 
-def _version() -> str:
-    from homeassistant.const import __version__
-
-    return __version__
-
-
 def constraints() -> Path:
     import homeassistant
 
@@ -77,8 +72,10 @@ def constraints() -> Path:
 
 
 def _is_there(requirement: str) -> bool:
-    from homeassistant.util.package import is_installed
-
+    try:
+        from homeassistant.util.package import is_installed
+    except ImportError:
+        return False  # then it gets all of them itself
     return is_installed(requirement)
 
 

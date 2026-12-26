@@ -420,8 +420,8 @@ ${all.command}</textarea
             What integrations may use of Home Assistant was reviewed for
             ${review.made_for.join(" and ")}, and this is ${review.home_assistant}.
             ${review.changed
-              ? html`The code behind ${review.changed} of the reviewed functions has changed since.
-                  They go on working.`
+              ? html`The code behind ${review.changed} of the reviewed functions and actions has
+                  changed since. They go on working.`
               : nothing}
             What is new in it stays refused until an update of this add-on, or until you allow it.
           </div>`

@@ -18,7 +18,6 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.exceptions import ServiceNotFound
 
 from .link import is_remote
 
@@ -170,6 +169,15 @@ def behind_action(service: Any) -> Any:
     return found
 
 
+def _no_such_action(domain: str, name: str) -> Exception:
+    """In the way that Home Assistant says it, for there are extensions that go by that."""
+    from homeassistant import exceptions
+
+    if (known := getattr(exceptions, "ServiceNotFound", None)) is not None:
+        return known(domain, name)
+    return exceptions.HomeAssistantError(f"Action {domain}.{name} not found")
+
+
 def _is_built_in(domain: str) -> bool:
     import homeassistant.components
 
@@ -197,7 +205,7 @@ def _call_action(reach: Any, said: Said) -> None:
     services = reach.hass.services
     if (found := services.async_services_for_domain(domain).get(name)) is None:
         # Now, and not when Home Assistant gets to it. By then there may be one.
-        raise ServiceNotFound(domain, name)
+        raise _no_such_action(domain, name)
     behind = behind_action(found)
     module = getattr(behind, "__module__", None) or ""
     built_in = integration_in(module) if module.startswith("homeassistant.") else None

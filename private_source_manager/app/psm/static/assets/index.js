@@ -614,9 +614,10 @@
       ${this.items.length===0&&!this.adding?r`<div class="card"><div class="empty">Nothing tracked yet.</div></div>`:this.items.map(e=>this.renderRepo(e))}
     `}renderUntried(){const t=this.helper?.untried,e=this.items.filter(s=>s.isolation_active).length;return!t||!e?l:r`<div class="banner warn">
       Home Assistant ${t} is on offer, and this version of the Private Source Manager was not
-      made for it yet. ${e===1?"One integration here runs":`${e} integrations here run`}
-      in a process of its own, and may be refused something that is new in it. If you can wait, look
-      for an update of this add-on first.
+      made for it yet.
+      ${e===1?"One integration here runs in a process of its own":`${e} integrations here run in processes of their own`},
+      and may be refused something that is new in it. If you can wait, look for an update of this
+      add-on first.
     </div>`}renderAdd(){return r`
       <div class="card">
         <h3>Add repository</h3>
@@ -1323,8 +1324,8 @@ ${t.command}</textarea
       ${e?r`<div class="banner warn">
             What integrations may use of Home Assistant was reviewed for
             ${e.made_for.join(" and ")}, and this is ${e.home_assistant}.
-            ${e.changed?r`The code behind ${e.changed} of the reviewed functions has changed since.
-                  They go on working.`:l}
+            ${e.changed?r`The code behind ${e.changed} of the reviewed functions and actions has
+                  changed since. They go on working.`:l}
             What is new in it stays refused until an update of this add-on, or until you allow it.
           </div>`:l}
     `}onInstallHelper(){this.run(async()=>{this.helper=await d.helper.install(),this.notice="Helper installed. Restart Home Assistant once to start it."})}onRestart(){this.run(async()=>{await d.core.restart(),this.notice="Restart requested. Home Assistant will be unreachable for a moment."})}};y.styles=[z,B];k([_({attribute:!1})],y.prototype,"info",2);k([p()],y.prototype,"busy",2);k([p()],y.prototype,"error",2);k([p()],y.prototype,"notice",2);k([p()],y.prototype,"scanned",2);k([p()],y.prototype,"scannedHost",2);k([p()],y.prototype,"helper",2);k([p()],y.prototype,"certificates",2);k([p()],y.prototype,"removing",2);k([p()],y.prototype,"machines",2);y=k([F("psm-settings-view")],y);var Ae=Object.defineProperty,Se=Object.getOwnPropertyDescriptor,q=(t,e,s,i)=>{for(var a=i>1?void 0:i?Se(e,s):e,n=t.length-1,o;n>=0;n--)(o=t[n])&&(a=(i?o(e,s,a):o(a))||a);return i&&a&&Ae(e,s,a),a};let R=class extends A{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.mode="none"}render(){return r`

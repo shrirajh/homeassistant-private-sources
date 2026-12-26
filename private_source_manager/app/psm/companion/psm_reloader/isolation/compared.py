@@ -41,7 +41,8 @@ def _source() -> Path:
     return Path(spec.origin or "").parents[1]
 
 
-def _version() -> str:
+def version() -> str:
+    """Of Home Assistant, as its source has it."""
     text = (_source() / "homeassistant/const.py").read_text("utf-8")
     names = ("MAJOR_VERSION", "MINOR_VERSION", "PATCH_VERSION")
     return ".".join(re.search(rf'^{n}\b[^=]*= "?([^"\n]+)', text, re.MULTILINE)[1] for n in names)
@@ -85,8 +86,8 @@ def reviewed_here(config: Path) -> Reviewed:
     global _reviewed
     with _lock:
         if _reviewed is None:
-            version = _version()
-            about.update(home_assistant=version, made_for=versions(), known=is_known(version),
+            running = version()
+            about.update(home_assistant=running, made_for=versions(), known=is_known(running),
                          moved={}, gone=[], changed=None)  # fmt: skip
             if not about["known"]:
                 about.update(_kept(config, "moved", {"moved": {}, "gone": []}))
@@ -112,7 +113,7 @@ def _find_changed(config: Path) -> None:
 def _kept(config: Path, what: str, otherwise: dict[str, Any]) -> dict[str, Any]:
     """What was found out before, for the same Home Assistant and the same list."""
     path = config / "psm_isolated" / f".{what}.json"
-    which = [_version(), hashlib.sha256(text()).hexdigest()]
+    which = [version(), hashlib.sha256(text()).hexdigest()]
     try:
         kept = json.loads(path.read_text("utf-8"))
         if kept["which"] == which:
@@ -137,4 +138,4 @@ def moved_here() -> dict[str, str]:
     """For a process that extensions run in, which was told, or one on another machine."""
     if (told := os.environ.get(_MOVED)) is not None:
         return json.loads(told)
-    return {} if is_known(_version()) else _compare("moved")["moved"]
+    return {} if is_known(version()) else _compare("moved")["moved"]

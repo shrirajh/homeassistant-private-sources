@@ -30,7 +30,7 @@ FOR_ALL = {
     "homeassistant.config_entries", "homeassistant.config_entries.ConfigEntry",
     "homeassistant.config_entries.ConfigEntryState", "homeassistant.config_entries.ConfigFlow",
     "homeassistant.core", "homeassistant.core.HomeAssistant", "homeassistant.core.callback",
-    "homeassistant.exceptions.ConfigEntryNotReady",
+    "homeassistant.exceptions", "homeassistant.exceptions.ConfigEntryNotReady",
 }  # fmt: skip
 
 

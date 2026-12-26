@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -183,6 +184,11 @@ def own_network():
     ):  # fmt: skip
         subprocess.run(command.split(), check=True)
     yield resolver
+    # Only a process with one thread gets back. One of ours may still be reading Home Assistant's
+    # code, if that is a version which the list was not made for.
+    for thread in threading.enumerate():
+        if thread.name == "psm-compare":
+            thread.join()
     for kind, held in before.items():
         assert libc.setns(held, kinds[kind]) == 0
         os.close(held)
