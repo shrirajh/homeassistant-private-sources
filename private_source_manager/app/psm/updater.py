@@ -136,7 +136,7 @@ class Updater:
 
     async def _auto_update(self, repo: Repo, summary: UpdateSummary) -> None:
         try:
-            result = await self._repos.install(repo.id)
+            result = await self._repos.install(repo.id, unattended=True)
         except AsksForMore as err:
             summary.asking[f"{repo.slug} {err.version}"] = err.more
             return
@@ -180,9 +180,10 @@ class Updater:
             lines = "\n".join(f"- {what}: {'; '.join(more)}"
                               for what, more in summary.asking.items())  # fmt: skip
             await self._hass.notify(
-                "Updates that ask for more",
-                f"These were not installed, for they want something they were not given:\n{lines}"
-                "\n\nInstall them in the Private Sources panel, if that is all right.",
+                "Updates that wait for you",
+                "These were not installed. They want something that they were not given, or have "
+                f"something new in their code that somebody should see first:\n{lines}"
+                "\n\nReview them in the Private Sources panel, and install them if all is well.",
                 "psm_asking",
             )
 

@@ -348,7 +348,7 @@ async def test_an_update_that_wants_more_waits_for_somebody(
 
     store._reviewer.found = {"permissions": {"dbus": [], "secrets": []}, "devices": {"serial": []}}
     release(source, "v1.2.0")
-    with pytest.raises(AsksForMore, match=r"v1\.2\.0 asks for more .*credentials"):
+    with pytest.raises(AsksForMore, match=r"v1\.2\.0 waits for somebody .*credentials"):
         await store.install(repo.id)
     assert store.get(repo.id).installed_version == "v1.1.2"
     assert "1.0.0" in (places(targets)[1] / "__init__.py").read_text(), "nothing was touched"

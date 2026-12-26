@@ -352,6 +352,10 @@ An update that wants something the integration was neither given nor refused is 
 itself. The notification says what it wants, and the review page asks you: only about what is new,
 with what else has changed below. That includes a new address, if the internet is limited to a list.
 
+One that has something odd in its code that was not there before waits as well, for an integration or
+a card: code that is run from text, text that cannot be seen or that speaks to an AI, going for the
+sign-in, and the like. Somebody who has taken over a repository begins with something like that.
+
 ## Other machines
 
 An integration can run on another machine, next to what it is for: a Bluetooth or serial adapter

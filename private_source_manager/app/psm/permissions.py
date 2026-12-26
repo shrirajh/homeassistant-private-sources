@@ -284,6 +284,15 @@ def open_ones(
     return [w for w in wants(review) if w.name not in settled | known and not _has(access, w)]
 
 
+#: Seldom there for a good reason, and no permission holds it.
+_ODD: Final = frozenset(
+    {"changes-code", "hidden-text", "listens-in", "loads-code", "obfuscated", "opens-doors",
+     "past-its-permissions", "psm", "runs-text", "sign-in", "starts-with-python", "talks-to-ai"}
+)  # fmt: skip
+#: Libraries have reasons for most of that.
+_ODD_IN_PACKAGES: Final = frozenset({"starts-with-python"})
+
+
 def asks_for_more(
     review: Review, access: dict[str, Any], before: Review | None = None
 ) -> list[str]:
@@ -327,19 +336,33 @@ def refuse(access: dict[str, Any], name: str, *, refused: bool = True) -> dict[s
     return {**access, **{k: sorted(names) for k, names in kept.items()}}
 
 
-def what_changed(before: Review, after: Review) -> dict[str, Any]:
-    """Between two versions, besides what is to be decided."""
-
-    def kinds(review: Review) -> set[tuple[str, str]]:
-        return {(name, str(Place.of(p).why)) for name, places in review.of("flags").items()
-                for p in places}  # fmt: skip
-
-    old, seen = {p.name.lower(): p.version for p in before.packages}, kinds(before)
-    names = {w.name for w in wants(after)}
-    new_flags = {
+def _new_flags(before: Review, after: Review) -> dict[str, list[str]]:
+    seen = {(name, str(Place.of(p).why)) for name, places in before.of("flags").items()
+            for p in places}  # fmt: skip
+    return {
         name: some for name, places in after.of("flags").items()
         if (some := [p for p in places if (name, str(Place.of(p).why)) not in seen])
     }  # fmt: skip
+
+
+def alarms(before: Review | None, after: Review) -> list[str]:
+    """What is new in the code of a version, and so odd that nobody should get it without having
+    seen it. Somebody who has taken over a repository begins with something like that."""
+    new = _new_flags(before or Review(), after)
+    found = []
+    for flag in Review({"flags": new}).as_dict()["flags"]:
+        for place in flag["places"]:
+            if flag["name"] in (_ODD_IN_PACKAGES if place["package"] else _ODD):
+                where = " ".join(filter(None, (place["package"], place["file"])))
+                found.append(f"New in its code: {flag['means']} ({where})")
+                break
+    return found
+
+
+def what_changed(before: Review, after: Review) -> dict[str, Any]:
+    """Between two versions, besides what is to be decided."""
+    old = {p.name.lower(): p.version for p in before.packages}
+    names = {w.name for w in wants(after)}
     return {
         "packages": [
             {"name": p.name, "from": old.get(p.name.lower()), "to": p.version}
@@ -349,7 +372,7 @@ def what_changed(before: Review, after: Review) -> dict[str, Any]:
             if p.name.lower() not in {q.name.lower() for q in after.packages}
         ],
         "gone": [str(opens(w.by)) for w in wants(before) if w.name not in names],
-        "flags": Review({"flags": new_flags}).as_dict()["flags"],
+        "flags": Review({"flags": _new_flags(before, after)}).as_dict()["flags"],
     }  # fmt: skip
 
 

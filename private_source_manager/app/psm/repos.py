@@ -39,7 +39,7 @@ from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
 from .ingress import WHO
 from .installer import Installer, InstallResult, RemovalResult, sha256_file
-from .permissions import asks_for_more, decided, open_ones
+from .permissions import alarms, asks_for_more, decided, open_ones
 from .permissions import refuse as refuse_in
 from .review import Review, Reviewer, suggest
 from .sources import Sources
@@ -102,11 +102,11 @@ class TooYoung(RepositoryError):
 
 
 class AsksForMore(RepositoryError):
-    """An update wants something that nobody has said it may."""
+    """An update wants something that nobody has said it may, or has something odd in it."""
 
     def __init__(self, slug: str, version: str, more: list[str]) -> None:
         self.slug, self.version, self.more = slug, version, more
-        super().__init__(f"{slug} {version} asks for more than it was given: {'; '.join(more)}")
+        super().__init__(f"{slug} {version} waits for somebody to look at it: {'; '.join(more)}")
 
 
 def parse_url(url: str) -> tuple[str, str, str]:
@@ -675,10 +675,12 @@ class RepositoryStore:
         return []
 
     async def install(
-        self, repo_id: str, ref: str | None = None, *, access: dict[str, Any] | None = None
-    ) -> InstallResult:
+        self, repo_id: str, ref: str | None = None, *, access: dict[str, Any] | None = None,
+        unattended: bool = False,
+    ) -> InstallResult:  # fmt: skip
         """``access`` is what it may do, by somebody who has seen what it wants. Without that, the
-        first install gives it what is no danger to others, and an update that wants more waits."""
+        first install gives it what is no danger to others, and an update that wants more waits.
+        ``unattended``: nobody is there, so one with something odd in it waits as well."""
         repo = self.get(repo_id)
         auth = self._auth_for(repo.credential_id)
         await self._git.mirror(repo_id, repo.url, auth)
@@ -706,9 +708,12 @@ class RepositoryStore:
                 await self._git.export(repo_id, sha, staging)
             layout = plan(category, staging, repo.name, manifest, self._targets)
             apart, why_not, review = False, None, None
+            if category is Category.INTEGRATION or unattended:
+                review = await self._review(repo, sha, layout, staging)
+            if unattended and (odd := alarms(await self.reviewed_now(repo_id), review)):
+                raise AsksForMore(repo.slug, target.version, odd)
             if category is Category.INTEGRATION:
                 apart, why_not = self._runs_apart(repo)
-                review = await self._review(repo, sha, layout, staging)
                 self._check_packages(repo, target, review, book)
                 if apart:
                     repo = self._allow(repo, target, review, access)

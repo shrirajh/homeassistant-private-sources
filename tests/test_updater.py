@@ -18,6 +18,7 @@ from psm.hosts import Hosts
 from psm.installer import Installer
 from psm.keystore import LocalKeystore
 from psm.repos import RepositoryStore
+from psm.review import Reviewer
 from psm.updater import LOCKED_NOTIFICATION, UPDATES_NOTIFICATION, Updater
 from psm.vault import Tier, Vault
 
@@ -113,9 +114,9 @@ def source(tmp_path: Path) -> Path:
     return repo
 
 
-def _release(repo: Path, version: str) -> None:
+def _release(repo: Path, version: str, more: str = "") -> None:
     (repo / "custom_components" / "demo" / "sensor.py").write_text(
-        f"VERSION = '{version}'", encoding="utf-8"
+        f"VERSION = '{version}'{more}", encoding="utf-8"
     )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", version)
@@ -155,6 +156,27 @@ async def test_auto_update_installs(harness: Harness, source: Path) -> None:
     installed = harness.targets.ha_config_dir / "custom_components" / "demo" / "sensor.py"
     assert installed.read_text(encoding="utf-8") == "VERSION = '1.1.0'"
     assert "psm_auto_updated" in harness.hass.ids()
+
+
+async def test_one_with_something_odd_in_it_waits_for_somebody(
+    harness: Harness, source: Path, tmp_path: Path
+) -> None:
+    harness.repos._reviewer = Reviewer(tmp_path / "read")
+    repo = await harness.repos.add(source.as_uri(), auto_update=True)
+    await harness.repos.install(repo.id)
+    _release(source, "1.1.0")
+    assert (await harness.updater.run_once()).upgraded == [repo.slug]
+
+    _release(source, "1.2.0", "\nimport base64\nexec(base64.b64decode(VERSION))")
+    summary = await harness.updater.run_once()
+    assert not summary.upgraded and not summary.failed
+    [why] = summary.asking[f"{repo.slug} v1.2.0"]
+    assert why == "New in its code: Runs code that it has put together (sensor.py)"
+    assert "psm_asking" in harness.hass.ids() and summary.updates
+    # Somebody has seen it. The next one has nothing that is new.
+    await harness.repos.install(repo.id)
+    _release(source, "1.3.0", "\nimport base64\nexec(base64.b64decode(VERSION))")
+    assert (await harness.updater.run_once()).upgraded == [repo.slug]
 
 
 async def test_no_notification_when_disabled(

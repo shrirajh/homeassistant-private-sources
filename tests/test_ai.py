@@ -377,6 +377,24 @@ async def test_a_server_that_is_none(client: TestClient, model: Model) -> None:
     assert (await (await client.put("/api/ai", json={"url": ""})).json())["url"] is None
 
 
+async def test_an_update_is_read_by_the_time_somebody_looks_at_it(
+    client: TestClient,
+    house,
+    model: Model,
+    tmp_path: Path,  # noqa: F811
+) -> None:
+    rid = await added(client, tmp_path / "demo")
+    assert (await client.post(f"/api/repos/{rid}/install")).status == 200
+    release(tmp_path / "demo", "v1.1.0", code(SPIES + "MORE = 1\n"))
+    await client.put("/api/ai", json={"url": model.url})
+    await client.post("/api/updates/check")
+    assert not model.asked, "nobody has said that it is to be so"
+    await client.put("/api/ai", json={"url": model.url, "always": True})
+    await client.post("/api/updates/check")
+    found = await reviewed(client, rid)
+    assert found["files"][0]["file"] == "__init__.py" and found["progress"]["state"] == "done"
+
+
 async def test_a_key_is_for_the_server_that_it_was_given_for(
     client: TestClient, model: Model
 ) -> None:

@@ -22,6 +22,7 @@
 - **What stands out in the code:** code that is run from text, compiled modules, text that nobody can
   see or that speaks to an AI, reaching around the limits, sending out who is at home, and more. That
   goes for integrations, cards and all Python packages, and for what one has tried while running.
+  An automatic update that brings something like that along waits for you.
 - **All Python packages are read,** also those that are only needed by others, and the versions that
   were read are the ones that get installed.
 - **An AI can read the code** before you install or update something, if you name a server for that
