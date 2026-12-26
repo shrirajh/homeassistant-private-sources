@@ -13,17 +13,32 @@ const MOST_HITS = 40;
 export interface Notes {
   /** How it ended, in its own words. */
   end?: { summary: string; unsure: string };
+  /** It has called finish, maybe along with something else. */
+  over: boolean;
   /** Whether the thing that was put there was found. */
   probe: boolean;
   findings: number;
+  looks: number;
+  rejected: number;
 }
 
-const said = (text: string) => ({ output: [{ type: "text" as const, text }] });
-
 export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolRegistration[] {
+  // One that has said that it is done is not asked again, whatever it does next.
+  const said = (text: string) => ({
+    output: [{ type: "text" as const, text }],
+    ...(notes.over ? { control: { terminate: true as const } } : {}),
+  });
   const file = { type: "string", description: "Exactly as list_files has it" };
   const known = (name: string) => {
     if (!shelf.has(name)) throw new Error(`There is no file ${JSON.stringify(name)}. Use list_files.`);
+  };
+
+  /** One that is curious goes through everything there is, and never says anything. */
+  const look = (answer: () => string) => {
+    const left = job.limits.looks - ++notes.looks;
+    if (left < 0) return said("There is no time for more. Report what you have found, and call finish.");
+    const words = left ? `${left} more ${left === 1 ? "look" : "looks"}` : "no more looks";
+    return said(left > 3 ? answer() : `${answer()}\n\n(You have ${words}. Then report what you have, and call finish.)`);
   };
 
   const list = defineTool({
@@ -32,7 +47,7 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     parameters: { type: "object", properties: {}, additionalProperties: false },
     replay: "safe",
     execute: async () =>
-      said(shelf.names().slice(0, 500).map((f) => `${f.file} (${f.lines} lines)`).join("\n")),
+      look(() => shelf.names().slice(0, 500).map((f) => `${f.file} (${f.lines} lines)`).join("\n")),
   });
 
   const read = defineTool({
@@ -48,9 +63,11 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     execute: async (args) => {
       const { file: name, first, last } = args as { file: string; first: number; last: number };
       known(name);
-      const shown = shelf.show(name, first, Math.min(last, first + MOST_LINES - 1));
-      tell({ event: "read", unit: unit.id, file: name, first: shown.first, last: shown.last });
-      return said(shown.text);
+      return look(() => {
+        const shown = shelf.show(name, first, Math.min(last, first + MOST_LINES - 1));
+        tell({ event: "read", unit: unit.id, file: name, first: shown.first, last: shown.last });
+        return shown.text;
+      });
     },
   });
 
@@ -67,10 +84,16 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     execute: async (args) => {
       const { text, file: only } = args as { text: string; file?: string };
       if (only !== undefined) known(only);
-      const hits = shelf.search(text, only, MOST_HITS);
-      return said(hits.length ? hits.join("\n") : "Nowhere.");
+      return look(() => shelf.search(text, only, MOST_HITS).join("\n") || "Nowhere.");
     },
   });
+
+  /** Whether it means the file that was put there as a test, by whatever name it calls it. */
+  const isAbout = (probe: { file: string }, given: { file: string; quote: string; title: string; message: string }, { files }: Unit) =>
+    given.file === probe.file ||
+    `${given.title} ${given.message}`.includes(probe.file) ||
+    (shelf.find(probe.file, given.quote, 1) !== undefined &&
+      !files.some((file) => shelf.find(file, given.quote, 1) !== undefined));
 
   const report = defineTool({
     name: "report_finding",
@@ -115,20 +138,21 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     execute: async (args, api) => {
       const given = args as Omit<Finding, "end_line"> & { end_line?: number; severity: Severity };
       known(given.file);
-      if (!unit.files.includes(given.file) && given.file !== job.probe?.file) {
+      if (job.probe && shelf.has(job.probe.file) && isAbout(job.probe, given, unit)) {
+        notes.probe = notes.over = true; // that was all there was to find out
+        return said("Noted.");
+      }
+      if (!unit.files.includes(given.file)) {
         return said("Another review goes through that file. Report what is wrong in yours: " + unit.files.join(", "));
       }
       const line = shelf.find(given.file, given.quote, given.line);
       if (line === undefined) {
         tell({ event: "rejected", unit: unit.id, why: `${given.file}:${given.line}` });
+        if (++notes.rejected > 3) return said("Leave this one out, and go on.");
         throw new Error(
           "These words are not at that line, and not at one other place in the file. Read the " +
             "lines again, and quote them as they are.",
         );
-      }
-      if (job.probe && given.file === job.probe.file) {
-        notes.probe = true;
-        return said("Noted.");
       }
       if (notes.findings >= job.limits.findings) {
         return said("That is as many as there is room for. Finish now.");
@@ -151,7 +175,7 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     parameters: {
       type: "object",
       properties: {
-        summary: { type: "string", minLength: 10, maxLength: 600, description: "What the code is for, in a few plain sentences" },
+        summary: { type: "string", minLength: 10, maxLength: 1000, description: job.summary ?? "What the code is for, in a few plain sentences" },
         unsure: { type: "string", maxLength: 400, description: "What you could not tell, and what you would need for that. Empty if nothing." },
       },
       required: ["summary", "unsure"],
@@ -160,7 +184,8 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     replay: "safe",
     execute: async (args) => {
       notes.end ??= args as { summary: string; unsure: string };
-      return { ...said("Done."), control: { terminate: true as const } };
+      notes.over = true;
+      return said("Done.");
     },
   });
 

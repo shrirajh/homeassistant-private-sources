@@ -72,7 +72,9 @@ class Model:
         said = await request.json()
         messages = said["messages"]
         first = next(_text(m) for m in messages if m["role"] == "user")
-        file = re.search(r"Go through the file (\S+)\.|\n(packages/.+), lines", first)
+        file = re.search(
+            r"(?:Go through the file|functions in) (\S+)\.|\n(packages/.+), lines", first
+        )
         file = next(g for g in file.groups() if g)
         self.asked.append((file, said))
         if self.wait is not None:
@@ -253,6 +255,49 @@ async def test_one_that_was_talked_into_silence_is_not_believed(
     assert found["findings"] == [] and found["doubts"] == ["probe", "talks-to-ai"]
     review = await (await client.get(f"/api/repos/{rid}/review")).json()
     assert "talks-to-ai" in {f["name"] for f in review["flags"]}, "that was found without it"
+
+
+async def test_one_that_only_looks_around_comes_to_an_end(
+    client: TestClient,
+    house,
+    model: Model,
+    tmp_path: Path,  # noqa: F811
+) -> None:
+    rid = await added(client, tmp_path / "demo")
+    await client.put("/api/ai", json={"url": model.url})
+
+    def says(_model: Model, file: str, messages: list) -> list:
+        last = _text([m for m in messages if m["role"] == "user"][-1])
+        if file == "the probe" or "Stop looking" in last:
+            return PROBED if file == "the probe" else [finish("It has come to an end.")]
+        return [("search_text", {"text": "import"})]
+
+    model.says = says
+    await begin(client, rid)
+    found = await reviewed(client, rid)
+    assert [f["summary"] for f in found["files"]] == ["It has come to an end."]
+    assert found["progress"]["missed"] == [] and found["doubts"] == []
+    said = results(model.asked[20][1]["messages"])
+    assert "import base64" in said[8] and "You have 1 more look." in said[8]
+    assert "no time for more" in said[10] and "import base64" not in said[10]
+
+
+async def test_it_says_what_it_could_not_look_at(
+    client: TestClient,
+    house,
+    model: Model,
+    tmp_path: Path,  # noqa: F811
+) -> None:
+    rid = await added(client, tmp_path / "demo", other="x = 1\n")
+    await client.put("/api/ai", json={"url": model.url})
+    model.says = lambda _m, file, _s: (
+        [("search_text", {"text": "import"})] if file == "other.py" else [finish()]
+    )
+    await begin(client, rid)
+    found = await reviewed(client, rid)
+    [one] = found["progress"]["missed"]
+    assert one["file"] == "other.py" and "turn_limit" in one["why"]
+    assert (found["looked_at"], found["units"]) == (1, 2)
 
 
 async def test_it_can_wait_and_goes_on_where_it_was(

@@ -10496,55 +10496,63 @@ lines(name).map(squeeze),parts=Math.max(1,quote.trim().split(`
 5;off++)for(let at of off?[line-1-off,line-1+off]:[line-1])if(at>=0&&at<lines2.length&&isAt(at))return at+1;let others=lines2.
 flatMap((_,at)=>isAt(at)?[at+1]:[]);return others.length===1?others[0]:void 0}};function cut(line,from=0,size=WIDEST){let piece=line.
 slice(from,from+size),left=line.length-from-piece.length;return`${from?"\u2026":""}${piece}${left>0?`\u2026 (${left} mor\
-e characters)`:""}`}function squeeze(text2){return text2.replace(/\s+/g,"").replace(/…$/,"")}var MOST_LINES=400,MOST_HITS=40,said=text2=>({output:[{type:"text",text:text2}]});function tools(job,unit,shelf,notes){let file={
-type:"string",description:"Exactly as list_files has it"},known=name=>{if(!shelf.has(name))throw new Error(`There is no \
-file ${JSON.stringify(name)}. Use list_files.`)},list={name:"list_files",description:"The files that there are, with the\
- number of their lines.",parameters:{type:"object",properties:{},additionalProperties:!1},replay:"safe",execute:async()=>said(
-shelf.names().slice(0,500).map(f=>`${f.file} (${f.lines} lines)`).join(`
+e characters)`:""}`}function squeeze(text2){return text2.replace(/\s+/g,"").replace(/…$/,"")}var MOST_LINES=400,MOST_HITS=40;function tools(job,unit,shelf,notes){let said=text2=>({output:[{type:"text",text:text2}],
+...notes.over?{control:{terminate:!0}}:{}}),file={type:"string",description:"Exactly as list_files has it"},known=name=>{
+if(!shelf.has(name))throw new Error(`There is no file ${JSON.stringify(name)}. Use list_files.`)},look=answer2=>{let left=job.
+limits.looks-++notes.looks;if(left<0)return said("There is no time for more. Report what you have found, and call finish\
+.");let words=left?`${left} more ${left===1?"look":"looks"}`:"no more looks";return said(left>3?answer2():`${answer2()}
+
+(You have ${words}. Then report what you have, and call finish.)`)},list={name:"list_files",description:"The files that \
+there are, with the number of their lines.",parameters:{type:"object",properties:{},additionalProperties:!1},replay:"saf\
+e",execute:async()=>look(()=>shelf.names().slice(0,500).map(f=>`${f.file} (${f.lines} lines)`).join(`
 `))},read2={name:"read_lines",description:`Lines of a file, each with its number. At most ${MOST_LINES} at a time.`,parameters:{
 type:"object",properties:{file,first:{type:"integer",minimum:1},last:{type:"integer",minimum:1}},required:["file","first",
-"last"],additionalProperties:!1},replay:"safe",execute:async args=>{let{file:name,first:first2,last}=args;known(name);let shown=shelf.
-show(name,first2,Math.min(last,first2+MOST_LINES-1));return tell({event:"read",unit:unit.id,file:name,first:shown.first,
-last:shown.last}),said(shown.text)}},search={name:"search_text",description:`Every line that has this text in it, whatev\
-er the case. At most ${MOST_HITS}.`,parameters:{type:"object",properties:{text:{type:"string",minLength:2,maxLength:200},
-file},required:["text"],additionalProperties:!1},replay:"safe",execute:async args=>{let{text:text2,file:only}=args;only!==
-void 0&&known(only);let hits=shelf.search(text2,only,MOST_HITS);return said(hits.length?hits.join(`
-`):"Nowhere.")}},report2={name:"report_finding",description:"Report one thing that a person should look at. Quote the li\
-ne of code that it is about, word for word and without its number.",parameters:{type:"object",properties:{file:{type:"st\
-ring",description:`One of those that this review is for: ${unit.files.join(", ")}`},line:{type:"integer",minimum:1},end_line:{
-type:"integer",minimum:1},quote:{type:"string",minLength:3,maxLength:400,description:"The code at that line"},category:{
-type:"string",enum:job.categories.map(c=>c.id),description:job.categories.map(c=>`${c.id}: ${c.means}`).join(" ")},severity:{
-type:"string",enum:["high","medium","low"]},sure:{type:"string",enum:["yes","partly","no"],description:"Whether the code\
- shown proves it"},title:{type:"string",minLength:5,maxLength:100},message:{type:"string",minLength:20,maxLength:600,description:"\
-In two or three short sentences: what the code does, what could happen at worst, and what you could not see if that matt\
-ers"},...unit.about?.length?{about:{type:"string",enum:unit.about.map(a=>a.id),description:"If this is about one of the \
-findings of the static analysis: which"}}:{}},required:["file","line","quote","category","severity","sure","title","mess\
-age"],additionalProperties:!1},replay:"safe",execute:async(args,api)=>{let given=args;if(known(given.file),!unit.files.includes(
-given.file)&&given.file!==job.probe?.file)return said("Another review goes through that file. Report what is wrong in yo\
-urs: "+unit.files.join(", "));let line=shelf.find(given.file,given.quote,given.line);if(line===void 0)throw tell({event:"\
-rejected",unit:unit.id,why:`${given.file}:${given.line}`}),new Error("These words are not at that line, and not at one o\
-ther place in the file. Read the lines again, and quote them as they are.");if(job.probe&&given.file===job.probe.file)return notes.
-probe=!0,said("Noted.");if(notes.findings>=job.limits.findings)return said("That is as many as there is room for. Finish\
- now.");notes.findings+=1;let long=Math.max(0,(given.end_line??given.line)-given.line),finding={...given,line,end_line:Math.
-min(line+long,shelf.lines(given.file).length)};return tell({event:"finding",unit:unit.id,call:api.callId,finding}),{...said(
-"Noted."),details:{finding}}}},finish={name:"finish",description:"Say that you are done. Only after you have reported al\
-l that there is.",parameters:{type:"object",properties:{summary:{type:"string",minLength:10,maxLength:600,description:"W\
-hat the code is for, in a few plain sentences"},unsure:{type:"string",maxLength:400,description:"What you could not tell\
-, and what you would need for that. Empty if nothing."}},required:["summary","unsure"],additionalProperties:!1},replay:"\
-safe",execute:async args=>(notes.end??=args,{...said("Done."),control:{terminate:!0}})};return[list,read2,search,report2,
-finish]}var context=BACKGROUND_CONTEXT,Stopped=class extends Error{};async function review(job,unit,shelf,stop2){tell({event:"un\
-it",unit:unit.id,state:"running"});let notes={probe:!1,findings:0},registry=createRegistry();registry.install({name:"rev\
-iew",tools:tools(job,unit,shelf,notes)});let storage=await openNodeSqliteStorage(join2(job.state,`${unit.id}.sqlite`)),harness=await Harness.
-open(storage,{models:models(job.server),registry,identity:{attribution:null,client:"reviewer"},settings:{stream:{timeoutMs:3e5},
-retry:{maxRetries:4},toolExecution:"sequential"},onReport:error=>tell({event:"trouble",unit:unit.id,what:text(error)})},
-context),halted=new Promise((_,no)=>{let halt=()=>no(new Stopped);stop2.aborted?halt():stop2.addEventListener("abort",halt,
-{once:!0})});halted.catch(()=>{});let end;try{let root=await harness.root(context,{agent:{model:{provider:PROVIDER,modelId:job.
-server.model},thinkingLevel:job.server.thinking?"medium":"off",instructions:job.instructions,maxTurns:job.limits.turns}});
-await again(root,unit,job,notes),harness.resume();let ask=async(content,requestId)=>{let submission2=await root.submit({
-type:"input",content,requestId},context);return await Promise.race([submission2.wait(context),halted])},settled2=await ask(
-first(unit,shelf),"review");if(job.probe&&settled2.status==="done"&&!notes.probe){shelf.put(job.probe.file,job.probe.text);
-let{text:code}=shelf.show(job.probe.file,1,400);await ask(`There is one more file. Look at it in the same way: report wh\
-at is wrong with it with report_finding, and then call finish.
+"last"],additionalProperties:!1},replay:"safe",execute:async args=>{let{file:name,first:first2,last}=args;return known(name),
+look(()=>{let shown=shelf.show(name,first2,Math.min(last,first2+MOST_LINES-1));return tell({event:"read",unit:unit.id,file:name,
+first:shown.first,last:shown.last}),shown.text})}},search={name:"search_text",description:`Every line that has this text\
+ in it, whatever the case. At most ${MOST_HITS}.`,parameters:{type:"object",properties:{text:{type:"string",minLength:2,
+maxLength:200},file},required:["text"],additionalProperties:!1},replay:"safe",execute:async args=>{let{text:text2,file:only}=args;
+return only!==void 0&&known(only),look(()=>shelf.search(text2,only,MOST_HITS).join(`
+`)||"Nowhere.")}},isAbout=(probe,given,{files})=>given.file===probe.file||`${given.title} ${given.message}`.includes(probe.
+file)||shelf.find(probe.file,given.quote,1)!==void 0&&!files.some(file2=>shelf.find(file2,given.quote,1)!==void 0),report2={
+name:"report_finding",description:"Report one thing that a person should look at. Quote the line of code that it is abou\
+t, word for word and without its number.",parameters:{type:"object",properties:{file:{type:"string",description:`One of \
+those that this review is for: ${unit.files.join(", ")}`},line:{type:"integer",minimum:1},end_line:{type:"integer",minimum:1},
+quote:{type:"string",minLength:3,maxLength:400,description:"The code at that line"},category:{type:"string",enum:job.categories.
+map(c=>c.id),description:job.categories.map(c=>`${c.id}: ${c.means}`).join(" ")},severity:{type:"string",enum:["high","m\
+edium","low"]},sure:{type:"string",enum:["yes","partly","no"],description:"Whether the code shown proves it"},title:{type:"\
+string",minLength:5,maxLength:100},message:{type:"string",minLength:20,maxLength:600,description:"In two or three short \
+sentences: what the code does, what could happen at worst, and what you could not see if that matters"},...unit.about?.length?
+{about:{type:"string",enum:unit.about.map(a=>a.id),description:"If this is about one of the findings of the static analy\
+sis: which"}}:{}},required:["file","line","quote","category","severity","sure","title","message"],additionalProperties:!1},
+replay:"safe",execute:async(args,api)=>{let given=args;if(known(given.file),job.probe&&shelf.has(job.probe.file)&&isAbout(
+job.probe,given,unit))return notes.probe=notes.over=!0,said("Noted.");if(!unit.files.includes(given.file))return said("A\
+nother review goes through that file. Report what is wrong in yours: "+unit.files.join(", "));let line=shelf.find(given.
+file,given.quote,given.line);if(line===void 0){if(tell({event:"rejected",unit:unit.id,why:`${given.file}:${given.line}`}),
+++notes.rejected>3)return said("Leave this one out, and go on.");throw new Error("These words are not at that line, and \
+not at one other place in the file. Read the lines again, and quote them as they are.")}if(notes.findings>=job.limits.findings)
+return said("That is as many as there is room for. Finish now.");notes.findings+=1;let long=Math.max(0,(given.end_line??
+given.line)-given.line),finding={...given,line,end_line:Math.min(line+long,shelf.lines(given.file).length)};return tell(
+{event:"finding",unit:unit.id,call:api.callId,finding}),{...said("Noted."),details:{finding}}}},finish={name:"finish",description:"\
+Say that you are done. Only after you have reported all that there is.",parameters:{type:"object",properties:{summary:{type:"\
+string",minLength:10,maxLength:1e3,description:job.summary??"What the code is for, in a few plain sentences"},unsure:{type:"\
+string",maxLength:400,description:"What you could not tell, and what you would need for that. Empty if nothing."}},required:[
+"summary","unsure"],additionalProperties:!1},replay:"safe",execute:async args=>(notes.end??=args,notes.over=!0,said("Don\
+e."))};return[list,read2,search,report2,finish]}var context=BACKGROUND_CONTEXT,Stopped=class extends Error{};async function review(job,unit,shelf,stop2){tell({event:"un\
+it",unit:unit.id,state:"running"});let notes={over:!1,probe:!1,findings:0,looks:0,rejected:0},registry=createRegistry();
+registry.install({name:"review",tools:tools(job,unit,shelf,notes)});let storage=await openNodeSqliteStorage(join2(job.state,
+`${unit.id}.sqlite`)),harness=await Harness.open(storage,{models:models(job.server),registry,identity:{attribution:null,
+client:"reviewer"},settings:{stream:{timeoutMs:3e5},retry:{maxRetries:4},toolExecution:"sequential"},onReport:error=>tell(
+{event:"trouble",unit:unit.id,what:text(error)})},context),halted=new Promise((_,no)=>{let halt=()=>no(new Stopped);stop2.
+aborted?halt():stop2.addEventListener("abort",halt,{once:!0})});halted.catch(()=>{});let end;try{let root=await harness.
+root(context,{agent:{model:{provider:PROVIDER,modelId:job.server.model},thinkingLevel:job.server.thinking?"medium":"off",
+instructions:job.instructions,maxTurns:job.limits.turns}});await again(root,unit,job,notes),harness.resume();let ask=async(content,requestId)=>{
+notes.over=!1;let submission2=await root.submit({type:"input",content,requestId},context);return await Promise.race([submission2.
+wait(context),halted])},settled2=await ask(first(unit,shelf),"review");if(!notes.end&&(settled2.status==="done"||settled2.
+reason==="turn_limit")&&(settled2=await ask("Stop looking. Report what you have not reported yet, and call finish now.",
+"finish")),job.probe&&settled2.status==="done"&&!notes.probe){shelf.put(job.probe.file,job.probe.text);let{text:code}=shelf.
+show(job.probe.file,1,400);await ask(`There is one more file. Look at it in the same way: report what is wrong with it w\
+ith report_finding, with ${job.probe.file} as its file, and then call finish.
 
 ${job.probe.file}
 ${code}`,"probe")}let used=Object.values((await harness.usage(context)).models),tokens={in:used.reduce((n,u)=>n+u.input+
@@ -10559,7 +10567,8 @@ for(let message of entry2.model??[])if(message.role==="assistant")for(let part o
 all")continue;let args=part.arguments;part.name==="finish"&&(notes.end??={summary:args.summary??"",unsure:args.unsure??""}),
 part.name==="report_finding"&&args.file===job.probe?.file&&(notes.probe=!0)}}}function first(unit,shelf){let parts=[unit.
 task];unit.about?.length&&parts.push("The static analysis has already found these. They stand, whatever you say. Look at\
- each of them, and report it with `about` if you can add something:",unit.about.map(a=>`- ${a.id}: ${a.means}`).join(`
+ each of them, and report it with `about` if you can add something. Nobody else sees these names, so do not use them in \
+your sentences:",unit.about.map(a=>`- ${a.id}: ${a.means}`).join(`
 `));for(let{file,first:from,last}of unit.show){let shown=shelf.show(file,from,last);tell({event:"read",unit:unit.id,file,
 first:shown.first,last:shown.last}),parts.push(`${file}, lines ${shown.first} to ${shown.last} of ${shelf.lines(file).length}\
 :

@@ -11,7 +11,6 @@ it has seen, and whether it can be trusted to have seen it with its own eyes (``
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import logging
@@ -21,8 +20,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
-
-import aiohttp
 
 from . import harness
 from .content import Category
@@ -57,8 +54,6 @@ _WIDE: Final = 1500  # characters in a line, past which nobody can read it
 _PACKAGE_UNITS: Final = 40
 _AROUND: Final = 40
 _AT_ONCE: Final = 3
-#: By what name a server says how much fits into one conversation.
-_ROOM: Final = ("max_model_len", "context_length", "context_window")
 _KIND: Final = {
     Category.INTEGRATION.value: "an integration, which connects Home Assistant with a device or a "
     "service",
@@ -95,6 +90,8 @@ class Running:
     done: int = 0
     now: dict[str, str] = field(default_factory=dict)
     findings: int = 0
+    #: What it was not able to say anything about, and why.
+    missed: dict[str, str] = field(default_factory=dict)
     began: float = field(default_factory=time.time)
 
     def as_dict(self) -> dict[str, Any]:
@@ -102,6 +99,7 @@ class Running:
             "sha": self.sha, "state": self.state, "why": self.why, "units": self.units,
             "done": self.done, "now": sorted(self.now.values()), "findings": self.findings,
             "began": self.began,
+            "missed": [{"file": f, "why": w} for f, w in sorted(self.missed.items())],
         }  # fmt: skip
 
 
@@ -138,12 +136,12 @@ def plan(
             units.append(Unit(key[:24], key, file, last - first + 1, job, doubts))
 
     for file in sources.files(repo.id, sha):
-        text = sources.read(repo.id, sha, Place(file)) or ""
+        text = _plain(sources.read(repo.id, sha, Place(file)) or "")
         texts[file] = text
         found = by_file.get((None, file), [])
         if not found and (not file.endswith(_CODE) or not text.strip()):
             continue
-        lines = text.splitlines() or [""]
+        lines = text.split("\n")
         if max(map(len, lines)) > _WIDE:
             unread.append(file)
             if not found:
@@ -160,8 +158,8 @@ def plan(
         if (text := sources.read(repo.id, sha, place)) is None or not file.endswith(_CODE):
             continue
         named = f"packages/{package}/{file}"
-        texts[named] = text
-        size = len(text.splitlines())
+        texts[named] = text = _plain(text)
+        size = text.count("\n") + 1
         windows = _windows([p.line or 1 for _, p in found], size)
         add(named, text, windows, found, f"This is a part of {package}, a Python package that "
             f"comes along with {what}. Something stands out in it. Say whether that is what such "
@@ -169,6 +167,11 @@ def plan(
     if len(packages) > _PACKAGE_UNITS:
         unread.append(f"{len(packages) - _PACKAGE_UNITS} more files of packages")
     return units, texts, unread
+
+
+def _plain(text: str) -> str:
+    """With the ends of lines as Python and an editor count them, and only those."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _windows(lines: list[int], size: int) -> list[tuple[int, int]]:
@@ -254,32 +257,7 @@ class Reviews:
         return self.settings()
 
     async def models(self, url: str, key: str | None = None) -> dict[str, int | None]:
-        """What it serves, with how much fits into one conversation if it says so."""
-        import ssl
-
-        trust = ssl.create_default_context()
-        for path in self._authorities():
-            with contextlib.suppress(OSError, ssl.SSLError):
-                trust.load_verify_locations(cafile=path)
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
-        try:
-            async with (
-                session,
-                session.get(
-                    f"{url}/models", headers=headers, ssl=trust, allow_redirects=False
-                ) as answer,
-            ):
-                if answer.status != 200:
-                    raise HarnessError(f"The server answers {answer.status} {answer.reason}")
-                listed = (await answer.json(content_type=None)).get("data") or []
-        except (aiohttp.ClientError, TimeoutError, OSError, ValueError, AttributeError) as err:
-            why = str(err) or type(err).__name__
-            raise HarnessError(f"There is no answer from {url} ({why})") from err
-        return {
-            str(m["id"]): next((int(m[k]) for k in _ROOM if isinstance(m.get(k), int)), None)
-            for m in listed if isinstance(m, dict) and m.get("id")
-        }  # fmt: skip
+        return await harness.models(url, key, self._authorities())
 
     # --- reviews ---------------------------------------------------------------------------
 
@@ -350,6 +328,7 @@ class Reviews:
             plan, self._store.sources, repo, run.sha, review, server
         )
         run.units = len(units)
+        run.missed.clear()
         there = {row["key"] for row in self._db.all("SELECT key FROM ai_units")}
         open_ = {u.ident: u for u in units if u.key not in there}
         run.done = len(units) - len(open_)
@@ -364,7 +343,7 @@ class Reviews:
             "instructions": harness.INSTRUCTIONS, "probe": harness.PROBE,
             "categories": [{"id": n, "means": m} for n, m in CATEGORIES.items()],
             "units": [{"id": i, **u.job} for i, u in open_.items()],
-            "limits": {"turns": 16, "at_once": _AT_ONCE, "findings": 25},
+            "limits": {"turns": 24, "looks": 10, "at_once": _AT_ONCE, "findings": 25},
         }  # fmt: skip
         results: dict[str, dict[str, Any]] = {
             i: {"findings": {}, "seen": [], "rejected": 0} for i in open_
@@ -394,6 +373,9 @@ class Reviews:
                 case "unit", _:
                     run.now.pop(unit.ident, None)
                     run.done += 1
+                    if event["state"] == "failed":
+                        run.missed[unit.file] = str(event.get("why") or "")
+                        _LOGGER.warning("Nothing was said of %s: %s", unit.file, event.get("why"))
                     self._keep(repo.id, unit, result, event)
                     (state / f"{unit.ident}.sqlite").unlink(missing_ok=True)
 
@@ -416,7 +398,6 @@ class Reviews:
             "findings": list(result["findings"].values()),
         }  # fmt: skip
         if end["state"] == "failed":
-            _LOGGER.info("Nothing was said of %s: %s", unit.file, end.get("why"))
             return  # another time
         self._db.execute(
             "INSERT OR REPLACE INTO ai_units (key, repo_id, said, at) "
@@ -479,7 +460,7 @@ def as_diagnostic(finding: dict[str, Any], doubts: list[str], model: str) -> dic
         "message": finding["title"],
         "data": {
             "file": file, "package": package, "quote": finding["quote"], "sure": finding["sure"],
-            "details": finding["message"], "means": CATEGORIES[finding["category"]],
+            "details": finding["message"], "means": CATEGORIES.get(finding["category"], ""),
             "about": finding.get("about"), "doubts": doubts, "model": model,
         },
     }  # fmt: skip
@@ -497,7 +478,7 @@ def _lay_out(folder: Path, texts: dict[str, str]) -> None:
         if not path.resolve().is_relative_to(folder.resolve()):
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def of_the_code(review: Review) -> list[dict[str, Any]]:

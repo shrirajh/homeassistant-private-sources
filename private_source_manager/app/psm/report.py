@@ -94,10 +94,10 @@ def findings(review: Review) -> list[dict[str, Any]]:
 
 def write(
     about: dict[str, Any], review: Review, access: dict[str, Any] | None, how: str,
-    excerpt: Excerpt, only: str | None = None, said: list[dict[str, Any]] | None = None,
+    excerpt: Excerpt, only: str | None = None, ai: list[dict[str, Any]] | None = None,
 ) -> str:  # fmt: skip
     """As Markdown. ``about`` has the ``slug``, ``version``, ``sha`` and ``category``. ``only`` is
-    the name of a single finding. Raises LookupError if there is none of that name. ``said`` is
+    the name of a single finding. Raises LookupError if there is none of that name. ``ai`` is
     what a model has said already, as :func:`~psm.ai.as_diagnostic` has it."""
     some = findings(review)
     if only is not None:
@@ -126,11 +126,11 @@ def write(
     for number, one in enumerate(some, 1):
         lines += _finding(number, one["title"], one["means"], one["places"], excerpt,
                           3 if only is None else 12)  # fmt: skip
-    if only is None and said:
+    if only is None and ai:
         lines += ["## What another language model has said", "",
                   "Nobody has checked this. It read the same code, can be wrong, and may have been "
                   "misled by it. It does not stand for what it leaves out.", ""]  # fmt: skip
-        for number, one in enumerate(said, 1):
+        for number, one in enumerate(ai, 1):
             data = one["data"]
             place = Place(data["file"], one["range"]["start"]["line"] + 1, None, None,
                           data["package"])  # fmt: skip

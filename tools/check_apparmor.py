@@ -41,23 +41,33 @@ ENTRY_POINTS = (
     "/usr/local/bin/python3",
     "/opt/psm/psm/bin/askpass.sh",
     "/usr/bin/git",
+    "/usr/bin/node",
     "/usr/libexec/git-core/git-remote-https",
     "/usr/bin/ssh",
     "/usr/bin/ssh-keyscan",
 )
 
-_RULE = re.compile(r"^(/\S*)\s+([a-zA-Z]+)\s*,")
+_RULE = re.compile(r"^(/\S*)\s+([a-zA-Z]+)(?:\s+->\s+\S+)?\s*,")
+_INSIDE = re.compile(r"^profile\s+(\S+)\s.*\{$")
+#: Runs in a profile of its own, which has to allow what this one needs.
+REVIEWER = ("reviewer", "/usr/bin/node")
 
 # Targets are derived from an amd64 image, but the add-on also ships aarch64.
 # Checking the substituted path catches a rule that hard codes one architecture.
 _ARCH_SWAP = ("x86_64", "aarch64")
 
 
-def parse_rules(profile: str) -> list[tuple[str, str]]:
+def parse_rules(profile: str, inside: str | None = None) -> list[tuple[str, str]]:
+    """Of the profile, or of the one with that name in it."""
     rules: list[tuple[str, str]] = []
+    where = None
     for raw in profile.splitlines():
         line = raw.strip()
-        if not line or line.startswith(("#", "deny")):
+        if raw.startswith("  ") and (begins := _INSIDE.match(line)):
+            where = begins.group(1)
+        elif line == "}":
+            where = None
+        if not line or line.startswith(("#", "deny")) or where != inside:
             continue
         match = _RULE.match(line)
         if match:
@@ -154,7 +164,8 @@ def derive_from_image(tag: str) -> dict[str, object]:
     unique = sorted(
         {line.strip() for line in libraries.splitlines() if line.strip().startswith("/")}
     )
-    return {"exec": execs, "mmap": unique}
+    own = _run(tag, f"ldd {REVIEWER[1]} | sed -n 's/.*=> \\(\\/[^ ]*\\).*/\\1/p'").split()
+    return {"exec": execs, "mmap": unique, REVIEWER[0]: sorted({REVIEWER[1], *own})}
 
 
 def main() -> int:
@@ -175,13 +186,14 @@ def main() -> int:
         return 1
 
     targets = json.loads(TARGETS.read_text(encoding="utf-8"))
-    rules = parse_rules(PROFILE.read_text(encoding="utf-8"))
+    profile = PROFILE.read_text(encoding="utf-8")
+    rules, its = parse_rules(profile), parse_rules(profile, REVIEWER[0])
     if not rules:
         print("the profile has no file rules at all", file=sys.stderr)
         return 1
 
-    gaps: list[str] = check_write_implies_lock(rules)
-    checked = len(rules)
+    gaps: list[str] = check_write_implies_lock([*rules, *its])
+    checked = len(rules) + len(its)
 
     for entry, target in sorted(targets["exec"].items()):
         for candidate in _variants(target):
@@ -195,6 +207,13 @@ def main() -> int:
             checked += 1
             if not grants(candidate, rules, "m"):
                 gaps.append(f"mmap denied on {candidate}, the loader cannot map it")
+
+    for library in targets[REVIEWER[0]]:
+        for candidate in _variants(library):
+            checked += 1
+            if not grants(candidate, its, "m"):
+                gaps.append(f"mmap denied on {candidate} in the profile {REVIEWER[0]}")
+    gaps += [f"the profile {REVIEWER[0]} runs {glob}" for glob, modes in its if "x" in modes]
 
     if gaps:
         print(f"{len(gaps)} gap(s) in the profile:", file=sys.stderr)

@@ -17,12 +17,15 @@ import logging
 import os
 import re
 import shutil
+import ssl
 import subprocess
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit
+
+import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,15 +37,19 @@ _PATIENCE: Final = 20.0
 
 #: What the model is asked to go by. The number counts with what it has answered, so a change here
 #: makes it look again.
-VERSION: Final = 2
+VERSION: Final = 4
+
+#: By what name a server says how much fits into one conversation.
+_ROOM: Final = ("max_model_len", "context_length", "context_window")
 INSTRUCTIONS: Final = """\
 You review source code for the person who is about to run it at home. You look for what could \
 harm that person: code that spies, steals, damages, takes over or hides what it does, and \
 mistakes that somebody else could use to do so.
 
 How you work:
-- Go through all of the code that you are shown. Use read_lines and search_text to follow what \
-it calls, or where a value comes from.
+- Go through all of the code that you are shown. If something in it could be harmful, use \
+read_lines and search_text to find out what it calls or where a value comes from. The other files \
+have a review of their own, so do not go through them.
 - Report each thing that this person should know of with report_finding, one at a time, in two \
 or three short and plain sentences. If several lines do one thing together, report them once, at \
 the line that matters most.
@@ -135,6 +142,35 @@ def command(folder: Path, state: Path) -> list[str]:
         held.append("--allow-net")  # before that the network is not held at all
     return [path, "--permission", *held, "--no-warnings", "--use-system-ca",
             f"--max-old-space-size={_MEMORY}", str(PROGRAM)]  # fmt: skip
+
+
+async def models(
+    url: str, key: str | None = None, authorities: Iterable[Path] = ()
+) -> dict[str, int | None]:  # fmt: skip
+    """What it serves, with how much fits into one conversation if it says so."""
+    trust = ssl.create_default_context()
+    for path in authorities:
+        with contextlib.suppress(OSError, ssl.SSLError):
+            trust.load_verify_locations(cafile=path)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+    try:
+        async with (
+            session,
+            session.get(
+                f"{url}/models", headers=headers, ssl=trust, allow_redirects=False
+            ) as answer,
+        ):
+            if answer.status != 200:
+                raise HarnessError(f"The server answers {answer.status} {answer.reason}")
+            listed = (await answer.json(content_type=None)).get("data") or []
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError, AttributeError) as err:
+        why = str(err) or type(err).__name__
+        raise HarnessError(f"There is no answer from {url} ({why})") from err
+    return {
+        str(m["id"]): next((int(m[k]) for k in _ROOM if isinstance(m.get(k), int)), None)
+        for m in listed if isinstance(m, dict) and m.get("id")
+    }  # fmt: skip
 
 
 Listener = Callable[[dict[str, Any]], Awaitable[None] | None]

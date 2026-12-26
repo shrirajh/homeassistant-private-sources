@@ -991,7 +991,7 @@
       ${this.error?r`<div class="banner bad">${this.error}</div>`:l}
       ${e.can?l:r`<div class="banner warn">Node.js is missing here, which this needs.</div>`}
       ${t?this.renderProgress(t,s):l}
-      ${t?.looked_at?this.renderWorth(t):l}
+      ${t?.looked_at||t?.progress?.missed.length?this.renderWorth(t):l}
       ${t?.findings.map(i=>this.renderOne(i))}
       ${t?.looked_at?this.renderFiles(t):l}
     </section>`}renderProgress(e,t){const s=e.progress;if(s?.state==="failed")return r`<div class="banner bad">It stopped: ${s.why}</div>`;if(!t&&this.state_!=="paused")return e.looked_at?l:r`<p class="hint">
@@ -1009,7 +1009,7 @@
       </p>
     </div>`}renderWorth(e){const t=e.files.filter(s=>s.doubts.length);return r`
       <p class="hint" style="margin:0 0 8px">
-        It has read ${e.seen} of ${e.lines} lines
+        It has read ${e.seen} of ${e.lines} lines${e.looked_at<e.units?`, ${e.looked_at} of ${e.units} pieces,`:""}
         and ${e.findings.length?`reports ${e.findings.length===1?"one thing":`${e.findings.length} things`}`:"has nothing to report"}.
         An AI can be wrong in both directions, and code can be written to mislead it. So nothing that it
         says takes anything back of what was found without it, and nothing here says that the code is safe.
@@ -1019,6 +1019,9 @@
             <ul style="margin:4px 0 0; padding-left:18px">
               ${t.map(s=>r`<li><span class="mono">${s.file}</span> ${s.doubts.map(n=>As[n]??n).join(", and ")}</li>`)}
             </ul>
+          </div>`:l}
+      ${e.progress?.missed.length?r`<div class="banner warn">
+            It has said nothing about ${e.progress.missed.map((s,n)=>r`${n?", ":""}<span class="mono" title=${s.why}>${s.file}</span>`)}: ${e.progress.missed[0].why}
           </div>`:l}
       ${e.unread.length?r`<p class="hint">Cannot be read by it: ${e.unread.join(", ")}.</p>`:l}
     `}renderOne(e){const[t,s]=ks[e.severity];return r`<div class="perm">

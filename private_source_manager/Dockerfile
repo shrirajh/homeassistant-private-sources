@@ -11,6 +11,7 @@ ENV LANG=C.UTF-8 \
 RUN apk add --no-cache \
         ca-certificates \
         git \
+        nodejs \
         openssh-client
 
 COPY requirements.txt /tmp/requirements.txt

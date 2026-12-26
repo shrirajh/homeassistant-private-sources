@@ -126,7 +126,7 @@ export class AiSection extends LitElement {
       ${this.error ? html`<div class="banner bad">${this.error}</div>` : nothing}
       ${settings.can ? nothing : html`<div class="banner warn">Node.js is missing here, which this needs.</div>`}
       ${about ? this.renderProgress(about, going) : nothing}
-      ${about?.looked_at ? this.renderWorth(about) : nothing}
+      ${about?.looked_at || about?.progress?.missed.length ? this.renderWorth(about) : nothing}
       ${about?.findings.map((d) => this.renderOne(d))}
       ${about?.looked_at ? this.renderFiles(about) : nothing}
     </section>`;
@@ -168,7 +168,9 @@ export class AiSection extends LitElement {
     const shy = about.files.filter((f) => f.doubts.length);
     return html`
       <p class="hint" style="margin:0 0 8px">
-        It has read ${about.seen} of ${about.lines} lines
+        It has read ${about.seen} of ${about.lines} lines${about.looked_at < about.units
+          ? `, ${about.looked_at} of ${about.units} pieces,`
+          : ""}
         and ${about.findings.length ? `reports ${about.findings.length === 1 ? "one thing" : `${about.findings.length} things`}` : "has nothing to report"}.
         An AI can be wrong in both directions, and code can be written to mislead it. So nothing that it
         says takes anything back of what was found without it, and nothing here says that the code is safe.
@@ -181,6 +183,13 @@ export class AiSection extends LitElement {
                 (f) => html`<li><span class="mono">${f.file}</span> ${f.doubts.map((d) => DOUBTS[d] ?? d).join(", and ")}</li>`,
               )}
             </ul>
+          </div>`
+        : nothing}
+      ${about.progress?.missed.length
+        ? html`<div class="banner warn">
+            It has said nothing about ${about.progress.missed.map(
+              (m, i) => html`${i ? ", " : ""}<span class="mono" title=${m.why}>${m.file}</span>`,
+            )}: ${about.progress.missed[0]!.why}
           </div>`
         : nothing}
       ${about.unread.length

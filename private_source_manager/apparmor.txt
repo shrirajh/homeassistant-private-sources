@@ -44,6 +44,43 @@ profile private_source_manager flags=(attach_disconnected,mediate_deleted) {
   /dev/** rwk,
   /opt/psm/** r,
 
+  # What asks a language model about code (psm/harness.py). It reads code that nobody trusts and
+  # hands it to a model that nobody can vouch for, so it gets a profile of its own: its program,
+  # the folder that this code was put into, and the network. cx and not Cx, for Node.js takes no
+  # certificates from its environment otherwise.
+  /usr/bin/node cx -> reviewer,
+
+  profile reviewer flags=(attach_disconnected,mediate_deleted) {
+    #include <abstractions/base>
+
+    network inet,
+    network inet6,
+    signal (receive), # the Supervisor gives the profile around this one another name
+
+    /usr/bin/node mr,
+    /lib/** mr,
+    /usr/lib/** mr,
+    /opt/psm/psm/reviewer/** r,
+    /data/cache/ai/ r,
+    /data/cache/ai/** rwk,
+
+    # Where the server is, and whose certificates count.
+    /etc/{hosts,resolv.conf,nsswitch.conf,host.conf,gai.conf,services} r,
+    /etc/ssl/** r,
+    /etc/ssl1.1/** r,
+    /usr/share/ca-certificates/** r,
+    /usr/share/icu/** r,
+
+    /dev/{null,zero,random,urandom} rwk,
+    @{PROC}/** r,
+    /sys/fs/cgroup/** r,
+    /sys/devices/system/** r,
+
+    deny /homeassistant/** rwklmx,
+    deny /data/*.{db,db-wal,db-shm,json,key} rwklmx,
+    deny capability,
+  }
+
   # Nothing here should ever rewrite the container's own configuration.
   deny /etc/passwd w,
   deny /etc/shadow rw,

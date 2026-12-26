@@ -581,14 +581,14 @@ class Source:
             steps = [ref]
             while steps[-1] in way and len(steps) < 30:
                 steps.append(way[steps[-1]])
-            by = " < ".join(_short(s) for s in steps)
+            by = " < ".join(short(s) for s in steps)
             if _ON_ORDERS.get(ref):
                 risks.setdefault("orders", []).append(f"{_ON_ORDERS[ref]} in {by}")
             for kind, whats in one.does.items():
                 if kind == "files" and any(s.startswith(_ITS_OWN_FILES) for s in steps):
                     kind = "storage"
                 risks.setdefault(kind, []).extend(f"{w} in {by}" for w in sorted(whats))
-            untraced.extend(f"{u} in {_short(ref)}" for u in sorted(one.untraced))
+            untraced.extend(f"{u} in {short(ref)}" for u in sorted(one.untraced))
         print_of = hashlib.sha256()
         # Without the module, for code that has only been moved to another file is the same.
         for one in sorted(f"{ref.partition(':')[2]}={found[ref].own};" for ref in found):
@@ -596,7 +596,7 @@ class Source:
         return Findings(print_of.hexdigest()[:12] if found else "", found, risks, untraced)
 
 
-def _short(ref: str) -> str:
+def short(ref: str) -> str:
     return ref.removeprefix("homeassistant.").removeprefix("components.").replace(":", ".")
 
 

@@ -35,7 +35,10 @@ export interface Job {
   /** Code with something wrong in it that is plain to see, to find out whether the model still
    * says so after it has read what it was given. */
   probe?: { file: string; text: string; category: string };
-  limits: { turns: number; at_once: number; findings: number };
+  /** What it is to say at the end, if not what the code is for. */
+  summary?: string;
+  /** ``looks`` is how often it can ask for more than it was shown. */
+  limits: { turns: number; looks: number; at_once: number; findings: number };
 }
 
 export type Severity = "high" | "medium" | "low";

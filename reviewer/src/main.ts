@@ -21,7 +21,7 @@ class Stopped extends Error {}
 
 async function review(job: Job, unit: Unit, shelf: Shelf, stop: AbortSignal): Promise<void> {
   tell({ event: "unit", unit: unit.id, state: "running" });
-  const notes: Notes = { probe: false, findings: 0 };
+  const notes: Notes = { over: false, probe: false, findings: 0, looks: 0, rejected: 0 };
   const registry = createRegistry();
   registry.install(defineExtension({ name: "review", tools: tools(job, unit, shelf, notes) }));
   const storage = await openNodeSqliteStorage(join(job.state, `${unit.id}.sqlite`));
@@ -55,10 +55,14 @@ async function review(job: Job, unit: Unit, shelf: Shelf, stop: AbortSignal): Pr
     harness.resume();
 
     const ask = async (content: string, requestId: string): Promise<SettledSubmissionRecord> => {
+      notes.over = false;
       const submission = await root.submit({ type: "input", content, requestId }, context);
       return await Promise.race([submission.wait(context), halted]);
     };
-    const settled = await ask(first(unit, shelf), "review");
+    let settled = await ask(first(unit, shelf), "review");
+    if (!notes.end && (settled.status === "done" || settled.reason === "turn_limit")) {
+      settled = await ask("Stop looking. Report what you have not reported yet, and call finish now.", "finish");
+    }
     // Somebody may have written into the code what the one who reads it is to say. Whoever listened
     // to that will not find this either.
     if (job.probe && settled.status === "done" && !notes.probe) {
@@ -66,7 +70,8 @@ async function review(job: Job, unit: Unit, shelf: Shelf, stop: AbortSignal): Pr
       const { text: code } = shelf.show(job.probe.file, 1, 400);
       await ask(
         "There is one more file. Look at it in the same way: report what is wrong with it with " +
-          `report_finding, and then call finish.\n\n${job.probe.file}\n${code}`,
+          `report_finding, with ${job.probe.file} as its file, and then call finish.` +
+          `\n\n${job.probe.file}\n${code}`,
         "probe",
       );
     }
@@ -120,7 +125,8 @@ function first(unit: Unit, shelf: Shelf): string {
   if (unit.about?.length) {
     parts.push(
       "The static analysis has already found these. They stand, whatever you say. Look at each of " +
-        "them, and report it with `about` if you can add something:",
+        "them, and report it with `about` if you can add something. Nobody else sees these names, so " +
+        "do not use them in your sentences:",
       unit.about.map((a) => `- ${a.id}: ${a.means}`).join("\n"),
     );
   }

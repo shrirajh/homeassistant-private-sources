@@ -204,6 +204,7 @@ export interface AiReview {
     done: number;
     now: string[];
     findings: number;
+    missed: { file: string; why: string }[];
   } | null;
   findings: Diagnostic[];
   files: { file: string; summary: string; unsure: string; doubts: string[] }[];
