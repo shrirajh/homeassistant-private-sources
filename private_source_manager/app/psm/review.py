@@ -16,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from fnmatch import fnmatchcase
@@ -36,7 +37,7 @@ _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
 _VERSION: Final = 1  # of what is found; reviews by an older one are made again
 
-_REQUIREMENT = re.compile(r"^([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?\s*(.*)$")
+_REQUIREMENT = re.compile(r"^([A-Za-z0-9][\w.-]*)(\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?\s*(.*)$")
 
 #: A name, with a star for any number of labels before it.
 _PATTERN = re.compile(
@@ -72,6 +73,8 @@ class Package:
     pinned: bool = True
     #: Why it was not read.
     problem: str | None = None
+    #: Whether it is asked for with parts that are not installed otherwise.
+    extras: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -231,8 +234,10 @@ def _requirements(manifests: list[dict[str, Any]]) -> list[Package]:
         if match is None:
             found[text] = Package(text, None, pinned=False, problem="It could not be understood")
             continue
-        name, version, rest = match.groups()
-        found[name.lower()] = Package(name, version, pinned=version is not None and not rest)
+        name, extras, version, rest = match.groups()
+        found[name.lower()] = Package(
+            name, version, pinned=version is not None and not rest, extras=extras is not None
+        )
     return list(found.values())
 
 
@@ -284,6 +289,8 @@ class Reviewer:
                                                  for f in files)), default=None)  # fmt: skip
             async with self._few:
                 found = await self._scan_file(_best(files))
+            if not package.extras:
+                found = _without_extras(found, about["info"].get("requires_dist") or ())
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError, KeyError) as err:
             _LOGGER.info("Could not read the package %s: %s", package.name, err)
             package.problem = f"It could not be read ({type(err).__name__})"
@@ -324,6 +331,32 @@ class Reviewer:
         self._cache.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(found), encoding="utf-8")
         return found
+
+
+def _without_extras(
+    found: dict[str, dict[str, list[str]]], requires: Iterable[str]
+) -> dict[str, dict[str, list[str]]]:
+    """Without the files that only work with packages that are not installed along: pyserial can
+    talk to one USB chip through hidapi, if somebody has that, and is no reason to open every USB
+    device."""
+    optional = [
+        re.split(r"[^\w.-]", r, maxsplit=1)[0].lower() for r in requires
+        if re.search(r";.*\bextra\s*==", r)
+    ]  # fmt: skip
+
+    idle = {
+        place.partition(":")[0]
+        for things in found.values() for places in things.values() for place in places
+        if (module := re.search(r"\(imports (\w+)", place))
+        and any(module[1].lower() in name for name in optional)
+    }  # fmt: skip
+    return {
+        kind: {
+            name: kept for name, places in things.items()
+            if (kept := [p for p in places if p.partition(":")[0] not in idle])
+        }
+        for kind, things in found.items()
+    }  # fmt: skip
 
 
 def _best(files: list[dict[str, Any]]) -> dict[str, Any]:

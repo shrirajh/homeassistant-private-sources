@@ -108,6 +108,7 @@ class Helper:
             "bundled_version": self.bundled_version,
             "installed_version": installed,
             "running_version": running,
+            "isolates": self.isolates,
         }
 
     async def _running_version(self) -> str | None:

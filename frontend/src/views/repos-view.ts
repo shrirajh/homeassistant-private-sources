@@ -1,7 +1,25 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { ApiError, api, type Credential, type GitRef, type Repo, type VaultStatus } from "../api";
+import { live } from "lit/directives/live.js";
+import {
+  ApiError,
+  api,
+  type Access,
+  type AccessOptions,
+  type Credential,
+  type GitRef,
+  type HacsRepository,
+  type HelperStatus,
+  type InstallResult,
+  type Machine,
+  type Process,
+  type Repo,
+  type Review,
+  type VaultStatus,
+} from "../api";
 import { base, tokens } from "../styles";
+import "./access-view";
+import { renderFindings } from "./access-view";
 
 const CATEGORIES = [
   ["", "detect automatically"],
@@ -78,6 +96,15 @@ export class ReposView extends LitElement {
   @state() private refs: Record<string, GitRef[]> = {};
   /** A commit hash prefilled into a repository's exception form. */
   @state() private exceptionDraft: Record<string, string> = {};
+  @state() private options?: AccessOptions;
+  /** What was found in the code, by repository. */
+  @state() private reviews: Record<string, Review> = {};
+  /** The repository whose installation waits for somebody to look at that. */
+  @state() private asking?: { id: string; ref?: string };
+  @state() private processes: Record<string, Record<string, Process>> = {};
+  @state() private machines: Machine[] = [];
+  @state() private hacs: HacsRepository[] = [];
+  @state() private helper?: HelperStatus;
 
   connectedCallback() {
     super.connectedCallback();
@@ -87,6 +114,9 @@ export class ReposView extends LitElement {
   async load() {
     try {
       this.items = await api.repos.list();
+      this.options ??= await api.access();
+      this.helper = await api.helper.status();
+      this.hacs = (await api.hacs.list()).repositories.filter((r) => r.supported && !r.ours);
     } catch (err) {
       this.error = err instanceof ApiError ? err.message : String(err);
     }
@@ -113,7 +143,7 @@ export class ReposView extends LitElement {
         </div>
       </div>
 
-      ${this.adding ? this.renderAdd() : nothing}
+      ${this.adding ? this.renderAdd() : nothing} ${this.hacs.length ? this.renderHacs() : nothing}
       ${this.items.length === 0 && !this.adding
         ? html`<div class="card"><div class="empty">Nothing tracked yet.</div></div>`
         : this.items.map((repo) => this.renderRepo(repo))}
@@ -174,6 +204,106 @@ export class ReposView extends LitElement {
     `;
   }
 
+  private renderHacs() {
+    return html`
+      <div class="card">
+        <h3>Installed by HACS</h3>
+        <p class="hint">
+          Taking one over changes nothing about it: the same files at the same version stay where
+          they are. From then on its updates come from here, with everything that goes with that,
+          and HACS lets go of it.
+        </p>
+        <div class="scroll">
+          <table class="list">
+            ${this.hacs.map(
+              (r) => html`<tr>
+                <td>${r.full_name} <span class="hint">${r.category}</span></td>
+                <td>${r.version ?? ""}</td>
+                <td style="text-align:right">
+                  <button class="small" ?disabled=${this.busy !== ""} @click=${() => this.takeOver([r])}>
+                    Take over
+                  </button>
+                </td>
+              </tr>`,
+            )}
+          </table>
+        </div>
+        ${this.hacs.length > 1
+          ? html`<div class="actions">
+              <button ?disabled=${this.busy !== ""} @click=${() => this.takeOver(this.hacs)}>
+                Take over all ${this.hacs.length}
+              </button>
+            </div>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  /** What it wants, before it is installed. */
+  private renderAsking(repo: Repo, ref?: string) {
+    const review = this.reviews[repo.id];
+    if (!review || !this.options) {
+      return html`<p class="hint" style="margin:14px 0 0">Reading its code…</p>`;
+    }
+    const more = review.asks_for_more;
+    // It is there already, and only moves.
+    const moves = review.sha === repo.installed_ref;
+    const does = moves ? "Move it" : repo.installed ? "Update" : "Install";
+    const held = this.helper?.isolates;
+    const cancel = html`<button @click=${() => (this.asking = undefined)}>Cancel</button>`;
+    return html`
+      <div style="margin-top:16px; border-top:1px solid var(--psm-line); padding-top:14px">
+        <h3>
+          ${moves ? "A process of its own for" : repo.installed ? "Update to" : "Install"}
+          ${review.version}
+        </h3>
+        <p class="hint" style="margin:4px 0 10px">
+          ${more.length
+            ? html`It asks for more than it has now: ${more.join("; ")}.`
+            : "This is what its code was found to do."}
+          ${held ? "It runs in a process of its own, and gets only what is allowed here." : nothing}
+        </p>
+        ${held
+          ? nothing
+          : html`<div class="banner warn">
+              Nothing would hold it to this yet. It takes the current helper to run it in a process
+              of its own, and without that it runs inside Home Assistant, where it can do anything.
+              Install or update the helper on the Settings tab first.
+            </div>`}
+        ${renderFindings(review, !held)}
+        ${held
+          ? html`<psm-access
+              .options=${this.options}
+              .review=${review}
+              .access=${this.wanted(repo, review)}
+              ?busy=${this.busy !== ""}
+              action=${does}
+              @access=${(e: CustomEvent<Access>) => this.installNow(repo, ref, e.detail)}
+            >
+              ${cancel}
+            </psm-access>`
+          : html`<div class="actions">
+              <button ?disabled=${this.busy !== ""} @click=${() => this.installNow(repo, ref)}>
+                ${does} all the same
+              </button>
+              ${cancel}
+            </div>`}
+      </div>
+    `;
+  }
+
+  /** What it has, and what is new on top of that. */
+  private wanted(repo: Repo, review: Review): Access {
+    const now = repo.access;
+    if (!now) return review.suggested;
+    const both = (a: string[] = [], b: string[] = []) => [...new Set([...a, ...b])];
+    return {
+      permissions: both(now.permissions, review.suggested.permissions),
+      devices: both(now.devices, review.suggested.devices),
+      network: { ...now.network, hosts: both(now.network?.hosts, review.suggested.network.hosts) },
+    };
+  }
+
   private renderRepo(repo: Repo) {
     const open = this.expanded === repo.id;
     const working = this.busy === repo.id;
@@ -214,7 +344,7 @@ export class ReposView extends LitElement {
         <div class="actions">
           <button
             class=${(repo.update_available && !repo.pinned) || !repo.installed ? "primary" : ""}
-            ?disabled=${working}
+            ?disabled=${working || this.asking?.id === repo.id}
             title=${repo.pinned ? `Installs the pin, ${repo.pinned_label ?? repo.pinned_ref}` : ""}
             @click=${() => this.install(repo)}
           >
@@ -236,8 +366,124 @@ export class ReposView extends LitElement {
           <button class="danger" ?disabled=${working} @click=${() => this.deleteRepo(repo)}>Remove</button>
         </div>
 
+        ${this.asking?.id === repo.id ? this.renderAsking(repo, this.asking.ref) : nothing}
         ${open ? this.renderDetails(repo) : nothing}
       </div>
+    `;
+  }
+
+  private renderProcess(repo: Repo) {
+    const running = Object.entries(this.processes[repo.id] ?? {});
+    return html`
+      <h4>Process</h4>
+      <label class="inline">
+        <input
+          type="checkbox"
+          .checked=${live(repo.isolated)}
+          @change=${(e: Event) => this.isolate(repo, (e.target as HTMLInputElement).checked)}
+        />
+        Run it in a process of its own, where it cannot hold up or bring down Home Assistant
+      </label>
+      ${repo.isolated && !repo.isolation_active && repo.installed
+        ? html`<p class="hint" style="margin:0 0 8px">
+              It runs inside Home Assistant${repo.isolation_note ? `: ${repo.isolation_note}` : ""}.
+            </p>
+            ${this.helper?.isolates
+              ? html`<button
+                  class="small"
+                  ?disabled=${this.busy !== ""}
+                  @click=${() => this.isolate(repo, true)}
+                >
+                  Move it to a process of its own
+                </button>`
+              : nothing}`
+        : nothing}
+      ${running.map(
+        ([domain, p]) => html`
+          <dl>
+            <dt>${domain}</dt>
+            <dd>
+              ${p.running ? "running" : "not running"}${p.machine ? ` on ${p.machine}` : ""}${p.memory
+                ? `, ${Math.round(p.memory / 1048576)} MB`
+                : ""}
+            </dd>
+            ${p.ended
+              ? html`<dt>Last ended</dt>
+                  <dd>${when(new Date(p.ended.at * 1000).toISOString())}: ${p.ended.why}</dd>`
+              : nothing}
+            ${p.not_confined.length
+              ? html`<dt>Not confined</dt><dd>${p.not_confined.join("; ")}</dd>`
+              : nothing}
+          </dl>
+          ${this.renderTurnedAway(repo, p)}
+        `,
+      )}
+      ${repo.isolation_active && this.machines.length
+        ? html`<label style="margin-top:14px">
+            <span>Runs on</span>
+            <select
+              @change=${(e: Event) => this.move(repo, (e.target as HTMLSelectElement).value || null)}
+            >
+              <option value="" ?selected=${!repo.machine}>the machine that Home Assistant is on</option>
+              ${this.machines.map(
+                (m) => html`<option value=${m.name} ?selected=${m.name === repo.machine}>
+                  ${m.name}${m.problem ? " (does not answer)" : ""}
+                </option>`,
+              )}
+            </select>
+          </label>`
+        : nothing}
+      ${repo.isolation_active && this.options
+        ? html`<psm-access
+            .options=${this.options}
+            .review=${this.reviews[repo.id]}
+            .access=${repo.access}
+            ?busy=${this.busy !== ""}
+            action="Save what it may do"
+            @access=${(e: CustomEvent<Access>) => this.allow(repo, e.detail)}
+          ></psm-access>`
+        : nothing}
+    `;
+  }
+
+  private renderTurnedAway(repo: Repo, process: Process) {
+    const names = Object.entries(process.turned_away.names);
+    const all = [...names.map(([n]) => n), ...process.turned_away.addresses];
+    if (!all.length) return nothing;
+    return html`
+      <p class="hint" style="margin:10px 0 6px">It wanted to reach these, and was not let:</p>
+      <div class="scroll">
+        <table class="list">
+          ${all.map(
+            (host) => html`<tr>
+              <td class="mono">${host}</td>
+              <td style="text-align:right">
+                <button class="small" ?disabled=${this.busy !== ""} @click=${() => this.allowHost(repo, host)}>
+                  Allow
+                </button>
+              </td>
+            </tr>`,
+          )}
+        </table>
+      </div>
+    `;
+  }
+
+  private renderReview(repo: Repo) {
+    const review = this.reviews[repo.id];
+    return html`
+      <h4>${review?.exact ? "What it may do" : "What its code does"}</h4>
+      ${review
+        ? html`<p class="hint" style="margin:0 0 8px">
+              ${review.version}.
+              ${review.exact
+                ? "An add-on declares its rights, and Home Assistant holds it to them."
+                : "Found by reading it, without running any of it. What is put together while it runs does not show."}
+            </p>
+            ${renderFindings(review, !repo.isolation_active)}`
+        : html`<button class="small" ?disabled=${this.busy !== ""} @click=${() => this.read(repo)}>
+            Read it now
+          </button>`}
     `;
   }
 
@@ -378,10 +624,13 @@ export class ReposView extends LitElement {
                 @change=${(e: Event) =>
                   this.patch(repo, { hot_reload: (e.target as HTMLInputElement).checked })}
               />
-              Apply updates without restarting Home Assistant, if the repository supports it
+              Apply updates without restarting Home
+              Assistant${repo.isolation_active ? "" : ", if the repository supports it"}
             </label>`
           : nothing}
 
+        ${repo.category === "integration" ? this.renderProcess(repo) : nothing}
+        ${repo.category === "theme" ? nothing : this.renderReview(repo)}
         ${this.renderMinAge(repo)} ${this.renderRefs(repo, refs)}
       </div>
     `;
@@ -419,7 +668,8 @@ export class ReposView extends LitElement {
         A compromised release is usually caught within days. Age counts from the host's release
         date, or from when this add-on first saw the commit, never from dates inside git, which
         anyone can write. Moving a tag starts its clock again. Applies to every install,
-        including pins and refs installed by hand.
+        including pins and refs installed by hand, and to the Python packages an integration
+        brings along.
       </p>
       ${on || repo.age_exceptions.length ? this.renderExceptions(repo) : nothing}
     `;
@@ -522,6 +772,8 @@ export class ReposView extends LitElement {
       await this.load();
       if (this.expanded) await this.loadRefs(this.expanded);
     } catch (err) {
+      // Some of it may have happened.
+      await this.load();
       this.error = err instanceof ApiError ? `${err.message}${err.detail ? ` — ${err.detail}` : ""}` : String(err);
     } finally {
       this.busy = "";
@@ -547,11 +799,122 @@ export class ReposView extends LitElement {
 
   private install(repo: Repo, ref?: string) {
     if (ref === "") return;
-    void this.act(repo.id, () => api.repos.install(repo.id, ref), (result) => {
-      if (result.reloaded) return `Installed ${repo.slug} and loaded it, no restart needed`;
-      if (repo.category !== "integration") return `Installed ${repo.slug}`;
-      return `Installed ${repo.slug}. ${result.reload_note ?? "Restart Home Assistant to load it."}`;
-    });
+    // The first time, somebody looks at what it wants. After that only if it wants more.
+    if (repo.category === "integration" && repo.isolated && !repo.access) {
+      void this.ask(repo, ref);
+    } else {
+      void this.installNow(repo, ref);
+    }
+  }
+
+  private async ask(repo: Repo, ref?: string) {
+    this.error = this.notice = "";
+    const { [repo.id]: _, ...rest } = this.reviews;
+    this.reviews = rest;
+    this.asking = { id: repo.id, ref };
+    await this.read(repo, ref);
+    if (!this.reviews[repo.id]) this.asking = undefined;
+  }
+
+  private async read(repo: Repo, ref?: string) {
+    this.busy = repo.id;
+    try {
+      this.reviews = { ...this.reviews, [repo.id]: await api.repos.review(repo.id, ref) };
+    } catch (err) {
+      this.error = err instanceof ApiError ? err.message : String(err);
+    } finally {
+      this.busy = "";
+    }
+  }
+
+  private async installNow(repo: Repo, ref?: string, access?: Access) {
+    let wantsMore = false;
+    await this.act(
+      repo.id,
+      async () => {
+        try {
+          const result = await api.repos.install(repo.id, ref, access);
+          this.asking = undefined;
+          return result;
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.code !== "AsksForMore") throw err;
+          wantsMore = true;
+          return undefined;
+        }
+      },
+      (result) => (result ? this.installed(repo, result) : ""),
+    );
+    if (wantsMore) await this.ask(this.items.find((r) => r.id === repo.id) ?? repo, ref);
+  }
+
+  private installed(repo: Repo, result: InstallResult): string {
+    if (result.reloaded) return `Installed ${repo.slug} and loaded it, no restart needed`;
+    if (repo.category !== "integration") return `Installed ${repo.slug}`;
+    return `Installed ${repo.slug}. ${result.reload_note ?? "Restart Home Assistant to load it."}`;
+  }
+
+  /** Moves it in or out, which takes the version that is there to be installed again. */
+  private async isolate(repo: Repo, isolated: boolean) {
+    const unasked = isolated && !!this.helper?.isolates && !repo.access;
+    await this.act(
+      repo.id,
+      async () => {
+        await api.repos.patch(repo.id, { isolated });
+        if (!repo.installed_ref || unasked) return undefined;
+        return await api.repos.install(repo.id, repo.installed_ref);
+      },
+      (result) => (result ? this.installed(repo, result) : "Saved"),
+    );
+    if (unasked && repo.installed_ref) await this.ask(repo, repo.installed_ref);
+  }
+
+  private allow(repo: Repo, access: Access) {
+    void this.act(
+      repo.id,
+      () => api.repos.setAccess(repo.id, access),
+      ({ note }) => (note ? `Saved, but ${note}` : "Saved, and it has started again with that"),
+    );
+  }
+
+  private allowHost(repo: Repo, host: string) {
+    const access = repo.access;
+    if (!access) return;
+    const network = { ...access.network, hosts: [...(access.network.hosts ?? []), host] };
+    // A list only counts for a side that goes by the list.
+    const near = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cde])/i.test(host);
+    const side = near ? "lan" : "internet";
+    if (network[side] === "none") network[side] = "listed";
+    this.allow(repo, { permissions: access.permissions, devices: access.devices, network });
+  }
+
+  private move(repo: Repo, machine: string | null) {
+    void this.act(
+      repo.id,
+      () => api.repos.setMachine(repo.id, machine),
+      ({ note }) => (note ? `Saved, but ${note}` : `It runs on ${machine ?? "this machine"} now`),
+    );
+  }
+
+  private takeOver(some: HacsRepository[]) {
+    void this.act(
+      "hacs",
+      async () => {
+        const said: string[] = [];
+        for (const one of some) {
+          try {
+            const { modified, note } = await api.hacs.takeOver(one.id);
+            if (modified.length) {
+              said.push(`${one.full_name} has files that were changed by hand, and the next update replaces them: ${modified.join(", ")}`);
+            }
+            if (note) said.push(note);
+          } catch (err) {
+            said.push(`${one.full_name}: ${err instanceof ApiError ? err.message : String(err)}`);
+          }
+        }
+        return said;
+      },
+      (said) => said.join(". ") || `Took over ${some.map((r) => r.full_name).join(", ")}`,
+    );
   }
 
   private refresh(repo: Repo) {
@@ -610,7 +973,19 @@ export class ReposView extends LitElement {
     );
   }
 
+  private async loadProcess(repo: Repo) {
+    if (repo.category !== "integration") return;
+    try {
+      this.processes = { ...this.processes, [repo.id]: await api.repos.process(repo.id) };
+      this.machines = (await api.machines.list()).machines;
+    } catch {
+      // Without the helper there are none.
+    }
+  }
+
   private async loadRefs(id: string) {
+    const repo = this.items.find((r) => r.id === id);
+    if (repo) void this.loadProcess(repo);
     try {
       this.refs = { ...this.refs, [id]: await api.repos.refs(id) };
     } catch {
@@ -633,7 +1008,7 @@ export class ReposView extends LitElement {
       const held = summary.held_back?.length ?? 0;
       this.notice = `Checked ${summary.checked}, ${summary.updates.length} with updates${
         held ? `, ${held} held back by minimum age` : ""
-      }${summary.skipped_locked ? `, ${summary.skipped_locked} skipped while locked` : ""}`;
+      }${Object.keys(summary.asking ?? {}).length ? `, ${Object.keys(summary.asking ?? {}).length} asking for more` : ""}${summary.skipped_locked ? `, ${summary.skipped_locked} skipped while locked` : ""}`;
     }, "");
   }
 }

@@ -54,10 +54,12 @@ export const base = css`
     font-weight: 600;
   }
 
-  p.hint {
-    margin: 0 0 16px;
+  .hint {
     color: var(--psm-muted);
     font-size: 13px;
+  }
+  p.hint {
+    margin: 0 0 16px;
   }
 
   button {
@@ -143,7 +145,7 @@ export const base = css`
     flex-wrap: wrap;
   }
   .grow {
-    flex: 1;
+    flex: 1 1 150px;
     min-width: 0;
   }
   .actions {
@@ -229,6 +231,7 @@ export const base = css`
   }
   dd {
     margin: 0;
+    overflow-wrap: anywhere;
   }
 
   h4 {

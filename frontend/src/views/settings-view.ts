@@ -7,6 +7,8 @@ import {
   type HelperStatus,
   type HostKey,
   type Info,
+  type Machine,
+  type Machines,
 } from "../api";
 import { base, tokens } from "../styles";
 
@@ -24,11 +26,21 @@ export class SettingsView extends LitElement {
   @state() private helper?: HelperStatus;
   @state() private certificates?: Certificate[];
   @state() private removing = "";
+  @state() private machines?: Machines;
 
   connectedCallback() {
     super.connectedCallback();
     void this.loadHelper();
     void this.loadCertificates();
+    void this.loadMachines();
+  }
+
+  private async loadMachines() {
+    try {
+      this.machines = await api.machines.list();
+    } catch {
+      this.machines = undefined;
+    }
   }
 
   private async loadCertificates() {
@@ -114,6 +126,8 @@ export class SettingsView extends LitElement {
         </form>
       </div>
 
+      ${this.machines ? this.renderMachines(this.machines) : nothing}
+
       <div class="card">
         <h2>Home Assistant</h2>
         <p class="hint">
@@ -138,11 +152,11 @@ export class SettingsView extends LitElement {
       </div>
 
       <div class="card">
-        <h2>Restart-free updates</h2>
+        <h2>Helper</h2>
         <p class="hint">
-          A small helper integration lets integrations that support it (their repository has a
-          <code>psm.json</code> with <code>"hot_reload": true</code>) load updates without restarting
-          Home Assistant. Installing the helper itself needs one restart.
+          A small integration that does in Home Assistant what an add-on cannot. It runs integrations
+          in processes of their own, so that one that hangs or crashes takes only itself down, and
+          loads their updates without a restart. Installing the helper itself needs one.
         </p>
         <p>${this.helperText()}</p>
         <div class="actions">
@@ -170,6 +184,105 @@ export class SettingsView extends LitElement {
         </dl>
       </div>
     `;
+  }
+
+  private renderMachines(all: Machines) {
+    return html`
+      <div class="card">
+        <h2>Other machines</h2>
+        <p class="hint">
+          An integration can run on another machine, next to the device it is for: a Bluetooth or
+          serial adapter in the garage, say. Home Assistant shows it as if it were here.
+        </p>
+        ${all.machines.map((m) => this.machine(m, all.home_assistant))}
+        <h4>Add one</h4>
+        <p class="hint" style="margin:0 0 8px">
+          It needs Docker. Start this there, and it shows a code (with
+          <code>docker logs psm-agent</code>):
+        </p>
+        ${all.command
+          ? html`<textarea readonly rows="5" @focus=${(e: Event) => (e.target as HTMLTextAreaElement).select()}>
+${all.command}</textarea
+            >`
+          : html`<div class="banner warn">
+              Home Assistant does not know its own address in the home network. Set it under
+              Settings, System, Network.
+            </div>`}
+        <form @submit=${this.onPair} style="margin-top:12px">
+          <div class="grid2">
+            <label><span>Name</span><input name="name" required placeholder="Garage" /></label>
+            <label><span>Address</span><input name="address" required placeholder="192.168.1.20" /></label>
+            <label>
+              <span>Port</span>
+              <input name="port" type="number" min="1" max="65535" value=${String(all.port)} />
+            </label>
+            <label>
+              <span>Code</span>
+              <input name="code" class="mono" required autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
+          <div class="actions">
+            <button class="primary" ?disabled=${this.busy} type="submit">Add</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  private machine(one: Machine, version: string) {
+    const other = one.home_assistant && one.home_assistant !== version;
+    return html`
+      <div style="margin:14px 0">
+        <div class="row">
+          <h3 class="grow">${one.name}</h3>
+          <span class="pill ${one.problem ? "bad" : other ? "warn" : "ok"}">
+            ${one.problem ? "does not answer" : other ? "other version" : "ready"}
+          </span>
+          <button
+            class="small"
+            ?disabled=${this.busy || one.used_by.length > 0}
+            title=${one.used_by.length ? `${one.used_by.join(", ")} runs there` : ""}
+            @click=${() => this.onForget(one)}
+          >
+            Remove
+          </button>
+        </div>
+        <p class="hint" style="margin:2px 0 0">
+          ${one.address}:${one.port}${one.used_by.length ? `, runs ${one.used_by.join(", ")}` : ""}
+          ${one.problem ? html`<br />${one.problem}` : nothing}
+          ${other
+            ? html`<br />It has Home Assistant ${one.home_assistant} and needs ${version}, the same
+                as here. Remove the container there and start it again with the command below. It
+                stays paired.`
+            : nothing}
+        </p>
+      </div>
+    `;
+  }
+
+  private onPair(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.target as HTMLFormElement;
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(name) ?? "").trim();
+    void this.run(async () => {
+      const name = text("name");
+      this.machines = await api.machines.pair({
+        name,
+        address: text("address"),
+        port: Number(text("port")),
+        code: text("code"),
+      });
+      this.notice = `${name} is paired. Choose it in the details of an integration.`;
+      form.reset();
+    });
+  }
+
+  private onForget(one: Machine) {
+    void this.run(async () => {
+      this.machines = await api.machines.forget(one.name);
+      this.notice = `Removed ${one.name}`;
+    });
   }
 
   private certificate(one: Certificate) {
@@ -277,7 +390,7 @@ export class SettingsView extends LitElement {
       case "outdated":
         return `Active (helper ${h.running_version}); version ${h.bundled_version} is available.`;
       default:
-        return "Not installed: integration updates need a restart.";
+        return "Not installed: integrations run inside Home Assistant, and their updates need a restart.";
     }
   }
 

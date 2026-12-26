@@ -182,6 +182,8 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as wheel:
         wheel.writestr("vendorlib/api.py", 'import ctypes\nURL = "https://api.vendor.net"')
+        wheel.writestr("vendorlib/port.py", "import serial")
+        wheel.writestr("vendorlib/other_chip.py", "import hid\nPATH = '/dev/hidraw0'")
         wheel.writestr("../../escaped.py", "")
     good = data.getvalue()
     asked = []
@@ -193,7 +195,8 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
             raise web.HTTPNotFound
         digest = hashlib.sha256(good).hexdigest() if name != "forged" else "0" * 64
         return web.json_response(
-            {"info": {"version": "2.0"}, "urls": [
+            {"info": {"version": "2.0", "requires_dist": [
+                "pyserial>=3", "hidapi; extra == 'other'"]}, "urls": [
                 {"filename": f"{name}-1.0-py3-none-any.whl", "digests": {"sha256": digest},
                  "url": str(request.url.with_path(f"/file/{name}")), "size": len(good),
                  "upload_time_iso_8601": "2026-01-02T03:04:05Z", "yanked": False}]}
@@ -225,6 +228,7 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
         assert "package index" in told["git+https://x.net/y.git"][2]
         assert review.packages[0].uploaded.isoformat() == "2026-01-02T03:04:05+00:00"
         assert review.of("hosts")["api.vendor.net"][0] == "vendorlib 1.0: vendorlib/api.py:2"
+        assert set(review.of("devices")) == {"serial"}, "nobody has asked for the other part"
         assert not review.of("unclear"), "what a library does inside is no ground for a question"
         assert suggest(review)["network"]["internet"] == "all", "not all of it could be read"
         assert not list(tmp_path.rglob("escaped.py"))
@@ -233,6 +237,8 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
         assert suggest(await read(folder, reviewer))["network"]["internet"] == "listed"
         assert asked == ["/vendorlib/1.0/json"], "the same file is not read twice"
         assert Review.load(review.dump()).as_dict() == review.as_dict()
+        write(folder, "", requirements=["vendorlib[other]==1.0"])
+        assert set((await read(folder, reviewer)).of("devices")) == {"serial", "usb"}
     finally:
         await reviewer.close()
         await runner.cleanup()

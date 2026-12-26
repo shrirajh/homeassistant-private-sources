@@ -556,6 +556,14 @@ async def remove_certificate(request: web.Request) -> web.Response:
     return await _certificates(request, await certificates.apply())
 
 
+async def repo_process(request: web.Request) -> web.Response:
+    """How an integration's process is doing, and where it was not let."""
+    info = await request.app[HASS].helper_info() or {}
+    running = info.get("isolated") or {}
+    domains = request.app[REPOS].domains(request.match_info["rid"])
+    return web.json_response({d: running[d] for d in domains if d in running})
+
+
 def _agent_command(about: dict[str, Any]) -> str | None:
     """What somebody types on another machine to have it run integrations."""
     if not about.get("url"):
@@ -694,6 +702,7 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/machines", pair_machine)
     app.router.add_delete("/api/machines/{name}", forget_machine)
     app.router.add_put("/api/repos/{rid}/machine", put_machine)
+    app.router.add_get("/api/repos/{rid}/process", repo_process)
     app.router.add_get("/api/hacs", list_hacs)
     app.router.add_post("/api/hacs/{hid}/take-over", take_over)
     app.router.add_get("/api/certificates", list_certificates)

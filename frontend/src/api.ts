@@ -63,6 +63,94 @@ export interface Repo {
   held_back: HeldBack | null;
   last_checked: string | null;
   last_error: string | null;
+  /** Whether it is to run in a process of its own, whether it does, and if not, why. */
+  isolated: boolean;
+  isolation_active: boolean;
+  isolation_note: string | null;
+  access: Access | null;
+  /** The other machine that it runs on, if any. */
+  machine: string | null;
+}
+
+export type Reach = "all" | "listed" | "none";
+
+/** What an integration may do in its process. */
+export interface Access {
+  permissions: string[];
+  devices: string[];
+  network: { internet: Reach; lan: Reach; hosts: string[] };
+}
+
+export interface Finding {
+  name: string;
+  places: string[];
+  /** For permissions and devices: what they open. */
+  opens?: string;
+}
+
+/** What was found in the code of a release, by reading it. */
+export interface Review {
+  version: string;
+  sha: string;
+  /** A declaration that is held to, as add-ons have, and not a reading. */
+  exact: boolean;
+  permissions: Finding[];
+  devices: Finding[];
+  hosts: Finding[];
+  network: Finding[];
+  programs: Finding[];
+  unclear: Finding[];
+  uses: Finding[];
+  rights: Finding[];
+  packages: {
+    name: string;
+    version: string | null;
+    pinned: boolean;
+    problem: string | null;
+    uploaded: string | null;
+  }[];
+  suggested: Access;
+  asks_for_more: string[];
+}
+
+export interface AccessOptions {
+  permissions: Record<string, string>;
+  devices: Record<string, string>;
+}
+
+export interface Process {
+  running: boolean;
+  machine: string | null;
+  pid: number | null;
+  memory: number | null;
+  not_confined: string[];
+  ended: { why: string; at: number } | null;
+  turned_away: { names: Record<string, number>; addresses: string[] };
+}
+
+export interface Machine {
+  name: string;
+  address: string;
+  port: number;
+  home_assistant?: string;
+  problem: string | null;
+  used_by: string[];
+}
+
+export interface Machines {
+  machines: Machine[];
+  home_assistant: string;
+  port: number;
+  command: string | null;
+}
+
+export interface HacsRepository {
+  id: string;
+  full_name: string;
+  category: string;
+  version: string | null;
+  supported: boolean;
+  ours: boolean;
 }
 
 export interface HelperStatus {
@@ -70,6 +158,8 @@ export interface HelperStatus {
   bundled_version: string | null;
   installed_version: string | null;
   running_version: string | null;
+  /** Whether it is recent enough to run integrations in processes of their own. */
+  isolates: boolean;
 }
 
 export interface Certificate {
@@ -121,6 +211,8 @@ export interface UpdateSummary {
   updates: string[];
   upgraded: string[];
   held_back?: string[];
+  /** Updates that were not installed because they want more than they were given. */
+  asking?: Record<string, string[]>;
   failed: Record<string, string>;
 }
 
@@ -228,12 +320,15 @@ export const api = {
     refs: (id: string) => request<GitRef[]>(`api/repos/${id}/refs`),
     releases: (id: string) => request<Release[]>(`api/repos/${id}/releases`),
     refresh: (id: string) => request<Repo>(`api/repos/${id}/refresh`, "POST"),
-    install: (id: string, ref?: string) =>
-      request<InstallResult>(
-        `api/repos/${id}/install`,
-        "POST",
-        { ref },
-      ),
+    install: (id: string, ref?: string, access?: Access) =>
+      request<InstallResult>(`api/repos/${id}/install`, "POST", { ref, access }),
+    review: (id: string, ref?: string) =>
+      request<Review>(`api/repos/${id}/review${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`),
+    process: (id: string) => request<Record<string, Process>>(`api/repos/${id}/process`),
+    setAccess: (id: string, access: Access) =>
+      request<{ repo: Repo; note: string | null }>(`api/repos/${id}/access`, "PUT", access),
+    setMachine: (id: string, machine: string | null) =>
+      request<{ repo: Repo; note: string | null }>(`api/repos/${id}/machine`, "PUT", { machine }),
     uninstall: (id: string, force = false) =>
       request<{ removed: number; missing: number; modified: string[] }>(
         `api/repos/${id}/uninstall`,
@@ -244,6 +339,25 @@ export const api = {
       request<Repo>(`api/repos/${id}/age-exceptions`, "POST", { sha, note }),
     removeException: (id: string, sha: string) =>
       request<Repo>(`api/repos/${id}/age-exceptions/${sha}`, "DELETE"),
+  },
+
+  access: () => request<AccessOptions>("api/access"),
+
+  machines: {
+    list: () => request<Machines>("api/machines"),
+    pair: (payload: { name: string; address: string; port: number; code: string }) =>
+      request<Machines>("api/machines", "POST", payload),
+    forget: (name: string) =>
+      request<Machines>(`api/machines/${encodeURIComponent(name)}`, "DELETE"),
+  },
+
+  hacs: {
+    list: () => request<{ present: boolean; repositories: HacsRepository[] }>("api/hacs"),
+    takeOver: (id: string) =>
+      request<{ repo: Repo; modified: string[]; note: string | null }>(
+        `api/hacs/${encodeURIComponent(id)}/take-over`,
+        "POST",
+      ),
   },
 
   certificates: {

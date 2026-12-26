@@ -739,7 +739,7 @@ class RepositoryStore:
 
     async def uninstall(self, repo_id: str, *, force: bool = False) -> RemovalResult:
         repo = self.get(repo_id)
-        domains = self._domains(repo_id) if repo.isolation_active else []
+        domains = self.domains(repo_id) if repo.isolation_active else []
         result = self._installer.remove(repo_id, force=force)
         if not result.clean:
             return result
@@ -841,7 +841,7 @@ class RepositoryStore:
         repo = self.get(repo_id)
         if not repo.isolation_active:
             return None
-        for domain in self._domains(repo_id):
+        for domain in self.domains(repo_id):
             isolate.write_settings(self._targets, domain, repo.access or {}, repo.machine)
             try:
                 await self._hass.reload_integration(domain)
@@ -889,7 +889,7 @@ class RepositoryStore:
         self._db.execute("UPDATE repos SET access = ? WHERE id = ?", (json.dumps(access), repo.id))
         return self.get(repo.id)
 
-    def _domains(self, repo_id: str) -> list[str]:
+    def domains(self, repo_id: str) -> list[str]:
         """The integrations of an installed repository."""
         there = self._targets.ha_config_dir / "custom_components"
         found = {Path(p).relative_to(there).parts[0] for p in self._installer.tracked(repo_id)
