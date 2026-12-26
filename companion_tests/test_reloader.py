@@ -35,7 +35,10 @@ async def async_setup(hass, config):
     return True
 
 async def async_setup_entry(hass, entry):
+    if VERSION.endswith("broken"):
+        raise RuntimeError("it is broken")
     hass.data["demo"] = VERSION
+    hass.config.components.add("demo.sensor")  # as Home Assistant does for each platform
     return True
 
 async def async_unload_entry(hass, entry):
@@ -114,6 +117,21 @@ async def test_updated_code_runs_after_reload(hass: HomeAssistant, tmp_path: Pat
         hass.data["demo_setups"] == 2
     )  # the integration's own async_setup ran again, with the new code
     assert (await loader.async_get_integration(hass, "demo")).version == "2.0.0"
+
+
+async def test_an_update_that_does_not_start_is_told_and_the_next_one_does(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    write_demo(tmp_path, "1.0.0")
+    entry = await add_entry(hass)
+    module = await reloader(hass)
+    write_demo(tmp_path, "2.0.0-broken")
+    with pytest.raises(module.ReloadError, match="Demo failed to set up"):
+        await module.async_reload_integration(hass, "demo")
+    assert "demo.sensor" not in hass.config.components, "or it would be imported on the loop"
+    write_demo(tmp_path, "3.0.0")
+    assert (await module.async_reload_integration(hass, "demo"))["entries"] == 1
+    assert hass.data["demo"] == "3.0.0" and entry.state is ConfigEntryState.LOADED
 
 
 async def test_refusing_to_unload_leaves_it_running(hass: HomeAssistant, tmp_path: Path) -> None:

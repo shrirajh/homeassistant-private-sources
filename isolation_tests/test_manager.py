@@ -101,10 +101,23 @@ async def async_setup(hass, config):
     return True
 
 async def async_setup_entry(hass, entry):
+    if "{version}".endswith("broken"):
+        raise RuntimeError("it is broken")
+    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
     return True
 
 async def async_unload_entry(hass, entry):
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+"""
+
+SENSOR = """
+from homeassistant.components.sensor import SensorEntity
+
+class Version(SensorEntity):
+    _attr_name, _attr_unique_id, _attr_native_value = "Tryout version", "version", "{version}"
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([Version()])
 """
 
 
@@ -128,6 +141,7 @@ class AddOn:
                         "iot_class": "local_push", "requirements": requirements or []}))  # fmt: skip
         text = CODE.format(version=version)
         (source / "__init__.py").write_text(text)
+        (source / "sensor.py").write_text(SENSOR.format(version=version))
         (source / "config_flow.py").write_text(
             "from homeassistant.config_entries import ConfigFlow\n\n\n"
             "class TryoutFlow(ConfigFlow, domain='tryout'):\n    VERSION = 1\n"
@@ -207,15 +221,30 @@ async def test_it_starts_with_home_assistant_and_ends_with_it(hass, add_on) -> N
     await until(lambda: not Path(f"/proc/{told['pid']}").exists())
 
 
-async def test_an_update_needs_no_permission_and_no_restart(hass, add_on) -> None:
+async def test_an_update_needs_no_permission_and_no_restart(hass, add_on, caplog) -> None:
     add_on.install("1.0.0")
     entry = await add_entry(hass)
+    assert hass.states.get("sensor.tryout_version").state == "1.0.0"
     add_on.install("2.0.0")
     result = await helper().async_reload_integration(hass, "tryout")
     assert result == {"domain": "tryout", "version": "2.0.0", "entries": 1, "isolated": True}
     assert entry.state is ConfigEntryState.LOADED
     found = await about(hass)
     assert (found["version"], found["setups"]) == ("2.0.0", 1), "nothing is left of the first"
+    assert hass.states.get("sensor.tryout_version").state == "2.0.0"
+    assert "Detected blocking call" not in caplog.text
+
+
+async def test_an_update_that_does_not_start_is_told_and_the_next_one_does(hass, add_on) -> None:
+    add_on.install("1.0.0")
+    entry = await add_entry(hass)
+    add_on.install("2.0.0-broken")
+    with pytest.raises(helper().ReloadError, match="tryout failed to set up"):
+        await helper().async_reload_integration(hass, "tryout")
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    add_on.install("3.0.0")
+    assert (await helper().async_reload_integration(hass, "tryout"))["entries"] == 1
+    assert hass.states.get("sensor.tryout_version").state == "3.0.0"
 
 
 async def test_one_that_is_new_is_there_without_a_restart(hass, add_on) -> None:

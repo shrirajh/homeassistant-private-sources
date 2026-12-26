@@ -311,15 +311,16 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
     if integration.is_built_in:
         raise ReloadError(f"{domain} is part of Home Assistant itself")
     if (entries := await _renew_isolated(hass, domain)) is not None:
+        _check([e.title for e in entries if e.state is ConfigEntryState.SETUP_ERROR])
         new = await loader.async_get_integration(hass, domain)
         return {
             "domain": domain, "version": str(new.version) if new.version else None,
-            "entries": entries, "isolated": True,
+            "entries": len(entries), "isolated": True,
         }  # fmt: skip
 
-    loaded = [
-        e for e in hass.config_entries.async_entries(domain) if e.state is ConfigEntryState.LOADED
-    ]
+    # Also one that failed: the new code may be there to mend that.
+    up = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_ERROR)
+    loaded = [e for e in hass.config_entries.async_entries(domain) if e.state in up]
     unloaded: list[ConfigEntry] = []
     for entry in loaded:
         if not await hass.config_entries.async_unload(entry.entry_id):
@@ -344,10 +345,7 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
             ok = False
         if not ok and entry.state is not ConfigEntryState.LOADED:
             failed.append(entry.title)
-    if failed:
-        raise ReloadError(
-            f"the new code is loaded, but {', '.join(failed)} failed to set up (see the log)"
-        )
+    _check(failed)
     new = await loader.async_get_integration(hass, domain)
     return {
         "domain": domain,
@@ -356,7 +354,14 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
     }
 
 
-async def _renew_isolated(hass: HomeAssistant, domain: str) -> int | None:
+def _check(failed: list[str]) -> None:
+    if failed:
+        raise ReloadError(
+            f"the new code is loaded, but {', '.join(failed)} failed to set up (see the log)"
+        )
+
+
+async def _renew_isolated(hass: HomeAssistant, domain: str) -> list[ConfigEntry] | None:
     """If it runs in a process of its own, give it another one."""
     if (manager := hass.data.get(DOMAIN, {}).get("manager")) is None:
         return None
@@ -397,3 +402,7 @@ def _forget(hass: HomeAssistant, domain: str) -> None:
     # Without this, setting the entries up again would skip the integration's own async_setup.
     if domain in hass.config.components:
         hass.config.components.remove(domain)  # (it refuses discard)
+    # Of a platform that is listed there it would think that importing it takes no time, and do that
+    # on the loop. It refuses to take those off, so this goes past it.
+    for name in [n for n in hass.config.components if n.startswith(domain + ".")]:
+        set.discard(hass.config.components, name)

@@ -127,7 +127,8 @@ class Names:
         self._internet, self._lan = network.get("internet", "all"), network.get("lan", "all")
         self._hosts = [h for h in network.get("hosts", ()) if "/" not in h]
         self._opened = opened
-        self._upstream = upstream or [(server, 53) for server in servers()]
+        self._given = upstream
+        self._upstream = upstream or []
         self._open: OrderedDict[str, None] = OrderedDict()
         self._listening: list[Any] = []
         self._tasks: set[asyncio.Task] = set()
@@ -242,6 +243,8 @@ class Names:
 
     async def async_start(self) -> int:
         """Answers with the port, which is the same for all the ways to ask."""
+        if not self._given:
+            self._upstream = [(server, 53) for server in await asyncio.to_thread(servers)]
         if self._listening:
             return self.port
         loop = asyncio.get_running_loop()

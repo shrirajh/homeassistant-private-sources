@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any, Final
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, __version__
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -61,8 +61,9 @@ class Manager:
         extension.machine = settings.get("machine")
         return extension
 
-    async def async_renew(self, domain: str, forget: Any) -> int | None:
-        """Run the code there is now, and with what it may do now. None if it is not one of these.
+    async def async_renew(self, domain: str, forget: Any) -> list[ConfigEntry] | None:
+        """Run the code there is now, and with what it may do now. Answers with the entries that
+        were set up again, or None if it is not one of these.
 
         ``forget`` makes Home Assistant forget what it knows about the integration."""
         extension = await self._hass.async_add_executor_job(self._find, domain)
@@ -75,7 +76,8 @@ class Manager:
         if extension is None:
             return None
 
-        up = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY)
+        # Also one that failed: the new code may be there to mend that.
+        up = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR)
         entries = [e for e in self._hass.config_entries.async_entries(domain) if e.state in up]
         for entry in entries:
             await self._hass.config_entries.async_unload(entry.entry_id)
@@ -83,13 +85,13 @@ class Manager:
         if not entries and domain in self._hass.config.components:
             # From configuration.yaml. The new process is told of that configuration by itself.
             await extension.async_ready()
-            return 0
+            return []
         extension.forget_setup()
         forget()
         for entry in entries:
             if entry.state is not ConfigEntryState.LOADED:
                 await self._hass.config_entries.async_setup(entry.entry_id)
-        return len(entries)
+        return entries
 
     async def async_drop(self, domain: str) -> None:
         """It has been removed."""
