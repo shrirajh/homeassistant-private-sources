@@ -19,10 +19,10 @@ def _is_validator(cls: type) -> bool:
     return cls.__module__.partition(".")[0] in _VALIDATORS
 
 
-def _take_validator(value: Any) -> tuple | None:
+def _take_validator(value: Any, known: type) -> tuple | None:
     """What a schema, or a part of one, was made from. What it has worked out since is its own."""
     has = getattr(value, "__dict__", None)
-    if has is None:
+    if has is None or type(value) is not known:
         return None
     if "extra" in has and "schema" in has:
         return "schema", has["schema"], has["required"], has["extra"]
@@ -50,6 +50,23 @@ def _make_validator(cls: type, how: str, *parts: Any) -> Any:
 
 def _is_listing(cls: type) -> bool:
     return any(c.__name__ in ("BrowseMedia", "SearchMedia") for c in cls.__mro__)
+
+
+def _take_listing(value: Any, known: type) -> tuple:
+    """All of it, and if the extension has a way of its own to tell it, what that comes to."""
+    told = None
+    if type(value).as_dict is not known.as_dict:
+        told = [value.as_dict(parent=parent) for parent in (True, False)]
+    # The children come with what they are told as, and once is enough.
+    state = {k: v for k, v in vars(value).items() if k != "children" or told is None}
+    return state, told
+
+
+def _make_listing(cls: type, state: dict[str, Any], told: list | None) -> Any:
+    made = _make_plain(cls, {"children": None, **state})
+    if told is not None:
+        made.as_dict = lambda *, parent=True: told[0 if parent else 1]
+    return made
 
 
 def _make_plain(cls: type, state: dict[str, Any]) -> Any:
@@ -90,6 +107,6 @@ def teach(link: Link, hass: Any) -> None:
         ServiceCall,
     )
     link.kind("validator", _is_validator, _take_validator, _make_validator)
-    link.kind("listing", _is_listing, lambda b: (dict(vars(b)),), _make_plain)
+    link.kind("listing", _is_listing, _take_listing, _make_listing)
     for key in (HassKey, HassEntryKey):
         link.record(key, lambda k: (str(k),), key)

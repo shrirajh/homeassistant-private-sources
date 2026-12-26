@@ -31,6 +31,7 @@ import functools
 import importlib
 import inspect
 import itertools
+import logging
 import pathlib
 import select
 import socket
@@ -51,6 +52,9 @@ from typing import Any, Final
 import msgpack
 
 __all__ = ["GuestLost", "Link", "Policy", "RemoteError", "is_remote"]
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class GuestLost(ConnectionError):
@@ -282,6 +286,8 @@ def _function(link: Link, kind: str, ask: tuple, name: str) -> Callable:
     else:
 
         def remote(*args: Any, **kwargs: Any) -> Any:
+            if link.closed and link._host and not args and not kwargs:
+                return None  # as good as always something to be undone, and it is all gone
             return link._ask(*ask, args, kwargs)
 
     remote.__name__ = remote.__qualname__ = name
@@ -381,6 +387,8 @@ class Link:
         #: What undoes a registration of the guest's, while it has not been undone.
         self.undo: set[Callable[[], Any]] = set()
 
+        #: Where the host has stood still for the guest without being asked by it, and how often.
+        self.waited: dict[tuple, tuple[int, str]] = {}
         self.closed = ""
         self.heard_at = time.monotonic()
         #: Seconds of this side's event loop spent on the other side's requests.
@@ -394,7 +402,7 @@ class Link:
         self._records[cls] = (take, make)
 
     def kind(
-        self, name: str, fits: Callable[[type], bool], take: Callable[[Any], tuple | None],
+        self, name: str, fits: Callable[[type], bool], take: Callable[[Any, type], tuple | None],
         make: Callable[..., Any],
     ) -> None:  # fmt: skip
         """Copy instances of every class that ``fits``. ``take`` may say None to one after all."""
@@ -461,8 +469,12 @@ class Link:
         if isinstance(value, tuple) and hasattr(kind, "_fields") and self._shared(kind):
             return [_RECORD, kind.__module__, kind.__qualname__, *map(self._box, value)]
         for name, (fits, take, _make) in self._kinds.items():
-            if fits(kind) and self._shared(kind) and (parts := take(value)) is not None:
-                return [_KIND, name, kind.__module__, kind.__qualname__, *self._whole(parts)]
+            if not fits(kind):
+                continue
+            # The extension may have made a class of its own out of one of these.
+            known = next((c for c in kind.__mro__ if fits(c) and self._shared(c)), None)
+            if known is not None and (parts := take(value, known)) is not None:
+                return [_KIND, name, known.__module__, known.__qualname__, *self._whole(parts)]
         for fits, name, describe in self._adapters:
             if fits(value):
                 return [_ADAPTED, name, self._export(value), self._copied(describe(value))]
@@ -738,12 +750,30 @@ class Link:
         if threading.get_ident() != self._thread:
             return self._ask_from_afar(what)
         ident, chain = next(self._ids), self._chain
+        if self._host and not chain:
+            self._note_waiting(what)
         self._send([_CALL, ident, chain or ident, *self._boxed(what)])
         before, self._chain = self._chain, chain or ident
         try:
-            return self._stand_still(ident, chain or ident)
+            return self._stand_still(ident, chain or ident, what)
         finally:
             self._chain = before
+
+    def _note_waiting(self, what: tuple) -> None:
+        """The host is about to stand still for the guest, of its own accord. It is allowed, up to
+        the deadline, and each place where it happens is one that a frozen guest can hold up."""
+        # This happens often, so finding out more is for the first time at each place only.
+        frame = sys._getframe(1)
+        while frame.f_back is not None and frame.f_code.co_filename == __file__:
+            frame = frame.f_back
+        key = (frame.f_code, frame.f_lineno)
+        count, where = self.waited.get(key, (0, ""))
+        if not count:
+            name, stack = _about(what)
+            where = f"{name}, by " + " < ".join(reversed(stack))
+        self.waited[key] = (count + 1, where)
+        if not count:
+            _LOGGER.debug("Home Assistant waits for %s", where)
 
     def _ask_from_afar(self, what: tuple) -> Any:
         async def there() -> Any:
@@ -776,7 +806,11 @@ class Link:
         if threading.get_ident() != self._thread:
             self._loop.call_soon_threadsafe(self.tell, function, *args)
         elif not self.closed:
-            self._send([_POST, 0, 0, *self._boxed((_INVOKE, function._psm_id, args, {}))])
+            if (member := getattr(function, "_psm_member", None)) is not None:
+                what = (_INVOKE_MEMBER, member[0]._psm_id, member[1], args, {})
+            else:
+                what = (_INVOKE, function._psm_id, args, {})
+            self._send([_POST, 0, 0, *self._boxed(what)])
 
     async def _ask_async(self, *what: Any) -> Any:
         self._alive()
@@ -810,7 +844,7 @@ class Link:
         if self.closed:
             raise GuestLost(self.closed)
 
-    def _stand_still(self, ident: int, chain: int) -> Any:
+    def _stand_still(self, ident: int, chain: int, what: tuple) -> Any:
         until = None if self._deadline is None else time.monotonic() + self._deadline
         put_off: list[list] = []
         try:
@@ -829,7 +863,11 @@ class Link:
                         put_off.append(frame)
                 left = None if until is None else until - time.monotonic()
                 if left is not None and left <= 0:
-                    self.close(f"No answer within {self._deadline:g} s")
+                    name, where = _about(what)
+                    self.close(
+                        f"No answer within {self._deadline:g} s when asked for {name}, by "
+                        + " < ".join(reversed(where))
+                    )
                 self._alive()
                 self._poll.modify(self._sock, select.POLLIN | (select.POLLOUT if self._out else 0))
                 if self._poll.poll(None if left is None else max(1, int(left * 1000))):
@@ -1122,6 +1160,18 @@ class Link:
         self._exported.clear()
         if self._on_lost is not None:
             self._on_lost(why)
+
+
+def _about(what: tuple) -> tuple[str, list[str]]:
+    """What is being asked of the other side, and by which code. For somebody to read."""
+    if what[0] == _INVOKE:
+        name = "a call"
+    elif what[0] == _IMPORT:
+        name = f"{what[1]}.{what[2]}"
+    else:
+        name = str(what[2])
+    stack = [f for f in traceback.extract_stack(limit=16) if f.filename != __file__]
+    return name, [f"{f.filename.rpartition('/')[2]}:{f.lineno} {f.name}" for f in stack[-6:]]
 
 
 def _find(module: str, name: str) -> Any:

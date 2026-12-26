@@ -27,7 +27,7 @@ from .shared import importable, teach
 # Functions of these modules have to do with what Home Assistant knows, and run where it is.
 _REMOTE_HELPERS = frozenset(
     {"area_registry", "category_registry", "condition", "device_registry", "discovery",
-     "discovery_flow", "dispatcher", "entity_registry", "floor_registry", "instance_id",
+     "discovery_flow", "entity_registry", "floor_registry", "instance_id",
      "issue_registry", "label_registry", "llm", "network", "recorder", "restore_state", "script",
      "service", "start", "system_info", "template", "translation", "trigger"}
 )  # fmt: skip
@@ -198,9 +198,50 @@ class Runtime:
         self.link, self.domain = link, domain
         self.hass: Any = None
 
+    def _bridge_signals(self, there: Any) -> None:
+        """Signals of the extension to itself stay here, which is nearly all of them.
+
+        Were they sent round through the main process, it would have to wait for us each time.
+        Those from elsewhere come in, and it is told of ours, without anybody waiting."""
+        from homeassistant.helpers import dispatcher
+
+        connect, send = (
+            dispatcher.async_dispatcher_connect,
+            dispatcher.async_dispatcher_send_internal,
+        )
+        listening: dict[Any, int] = {}
+
+        def connect_here(hass: Any, signal: Any, target: Any) -> Any:
+            if not listening.get(signal):
+
+                def relay(*args: Any) -> None:
+                    send(hass, signal, *args)
+
+                relay._hass_callback = True
+                there.connect(signal, relay)
+            listening[signal] = listening.get(signal, 0) + 1
+            stop = connect(hass, signal, target)
+
+            def disconnect() -> None:
+                stop()
+                listening[signal] -= 1
+                if not listening[signal]:
+                    there.disconnect(signal)
+
+            return disconnect
+
+        def send_here(hass: Any, signal: Any, *args: Any) -> None:
+            send(hass, signal, *args)
+            self.link.tell(there.send, signal, *args)
+
+        connect_here._hass_callback = send_here._hass_callback = True
+        dispatcher.async_dispatcher_connect = connect_here
+        dispatcher.async_dispatcher_send_internal = send_here
+
     async def async_begin(
-        self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any
+        self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any
     ) -> None:  # fmt: skip
+        self._bridge_signals(signals)  # before anything imports what this replaces
         from homeassistant import config_entries, core
         from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
 
@@ -226,7 +267,9 @@ class Runtime:
         self.hass = hass = GuestHass(config_dir)
         private = {str(v) for m in (aiohttp_client, httpx_client) for k, v in vars(m).items()
                    if k.startswith("DATA_") and isinstance(v, str)}  # fmt: skip
-        hass.data = _Data(self.domain, there.data, frozenset(private | {"storage_manager"}))
+        hass.data = _Data(
+            self.domain, there.data, frozenset(private | {"storage_manager", "dispatcher"})
+        )
         for name in ("bus", "services", "states", "config", "config_entries"):
             setattr(hass, name, getattr(there, name))
         if there.http is not None:
@@ -413,7 +456,8 @@ class Runtime:
     def _write(self, entity: Any) -> None:
         there = getattr(entity, "_psm_there", None)
         if there is not None and (changed := self._changes(entity)) is not None:
-            there(changed)
+            # Without waiting, or it would in turn wait for whatever of ours follows this state.
+            self.link.tell(there, changed)
 
     async def async_added(
         self, entity: Any, there: Any, entity_id: str, platform: Any, registered: Any

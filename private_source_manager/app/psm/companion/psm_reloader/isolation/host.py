@@ -21,7 +21,7 @@ from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_platform
+from homeassistant.helpers import dispatcher, entity_platform
 
 from .link import GuestLost, Link, Policy, _find
 from .shared import importable, teach
@@ -68,6 +68,7 @@ class Extension:
             hidden=frozenset({"User.credentials", "User.refresh_tokens"}),
         )
         self._front: Front | None = None
+        self._signals = _Signals(hass)
         self._room: tempfile.TemporaryDirectory | None = None
         self._deadline, self._silence, self._ping_every = deadline, silence, ping_every
         self.link: Link | None = None
@@ -137,7 +138,7 @@ class Extension:
                 self._levels = {}
                 self._tell_levels(runtime)
                 await runtime.async_begin(
-                    self.hass, self.hass.config.config_dir, *self._web(), _logged
+                    self.hass, self.hass.config.config_dir, *self._web(), _logged, self._signals
                 )
                 teach(link, self.hass)
                 self._loaded.clear()
@@ -170,7 +171,7 @@ class Extension:
         changed = {n: level for n, level in now.items() if self._levels.get(n) != level}
         if changed:
             self._levels.update(changed)
-            runtime.set_levels(changed)
+            runtime._psm_link.tell(runtime.set_levels, changed)
 
     def _ping(self, link: Link) -> None:
         if link.closed:
@@ -192,7 +193,8 @@ class Extension:
         self.link = self.runtime = self.process = None
         if self._pinging is not None:
             self._pinging.cancel()
-        for undo in list(link.undo if link and not self.hass.is_stopping else ()):
+        self._signals.close()
+        for undo in list(link.undo if link and self.hass.is_running else ()):
             with contextlib.suppress(Exception):
                 undo()
         for ident, by in self._entries.items():
@@ -407,6 +409,39 @@ class _IsolatedOptions(OptionsFlow):
 #: Handed a request of the main process's web server, which is of no use in another. Home
 #: Assistant's own way of doing it asks for one picture after another.
 _NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
+
+
+class _Signals:
+    """The dispatcher, as far as an extension has to do with it. See its ``_bridge_signals``."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
+        self._connected: dict[Any, Callable[[], None]] = {}
+        self._its_own = False
+
+    def connect(self, signal: Any, relay: Callable[..., None]) -> None:
+        @callback
+        def heard(*args: Any) -> None:
+            if not self._its_own:  # it has told everybody over there by itself
+                relay(*args)
+
+        self.disconnect(signal)
+        self._connected[signal] = dispatcher.async_dispatcher_connect(self._hass, signal, heard)
+
+    def disconnect(self, signal: Any) -> None:
+        if (stop := self._connected.pop(signal, None)) is not None:
+            stop()
+
+    def send(self, signal: Any, *args: Any) -> None:
+        self._its_own = True
+        try:
+            dispatcher.async_dispatcher_send(self._hass, signal, *args)
+        finally:
+            self._its_own = False
+
+    def close(self) -> None:
+        for one in list(self._connected):
+            self.disconnect(one)
 
 
 def _logged(name: str, level: int, message: str, trouble: str | None, where: tuple) -> None:

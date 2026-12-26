@@ -16,10 +16,10 @@ pytest.importorskip("homeassistant")
 
 from homeassistant import bootstrap, loader
 from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry, entity_registry
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from isolation import host
 
 pytestmark = pytest.mark.asyncio
@@ -166,6 +166,19 @@ async def test_actions_run_there(hass, extension) -> None:
 
     with pytest.raises(vol.Invalid):
         await hass.services.async_call("shaker", "describe", {"entity": "nonsense!"}, blocking=True)
+
+
+async def test_signals_are_heard_on_both_sides_and_once(hass, extension) -> None:
+    await set_up(hass, extension)
+    heard = []
+    async_dispatcher_connect(hass, "shaker_says", callback(lambda word: heard.append(word)))
+    waited = dict(extension.link.waited)
+    answer = await hass.services.async_call(
+        "shaker", "shout", {"word": "hello"}, blocking=True, return_response=True
+    )
+    assert answer == {"at once": ["hello"], "after all": ["hello"]}
+    assert heard == ["hello", "not for me"]
+    assert extension.link.waited == waited, "and Home Assistant did not stand still for it"
 
 
 async def test_it_looks_at_home_assistants_own_tls_context(hass, extension) -> None:

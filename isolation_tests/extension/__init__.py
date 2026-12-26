@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, cal
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util.ssl import client_context
@@ -61,6 +61,20 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
         hass.loop.call_soon(spin)
 
     hass.services.async_register(DOMAIN, "freeze", freeze)
+
+    async def shout(call: ServiceCall):
+        """To whoever listens: something of our own, and somebody in the main process."""
+        heard = []
+        stop = async_dispatcher_connect(
+            hass, "shaker_says", callback(lambda word: heard.append(word))
+        )
+        async_dispatcher_send(hass, "shaker_says", call.data["word"])
+        at_once = list(heard)
+        stop()
+        async_dispatcher_send(hass, "shaker_says", "not for me")
+        return {"at once": at_once, "after all": heard}
+
+    hass.services.async_register(DOMAIN, "shout", shout, supports_response=SupportsResponse.ONLY)
 
     async def certificates(_call: ServiceCall):
         """The certificates that the running Home Assistant trusts."""

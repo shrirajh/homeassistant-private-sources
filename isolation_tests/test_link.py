@@ -244,7 +244,8 @@ async def test_the_host_stands_still_for_no_longer_than_the_deadline(guest) -> N
     with pytest.raises(GuestLost, match=r"No answer within 0\.3 s"):
         make("x")
     assert 0.25 < time.monotonic() - began < 0.4
-    assert it.lost == ["No answer within 0.3 s"]
+    [why] = it.lost
+    assert why.startswith("No answer within 0.3 s when asked for a call, by test_link.py:")
     assert it.process.wait(2) == -9
     with pytest.raises(GuestLost):
         make("y")
