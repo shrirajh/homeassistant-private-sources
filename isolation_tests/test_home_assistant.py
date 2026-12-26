@@ -181,6 +181,46 @@ async def test_signals_are_heard_on_both_sides_and_once(hass, extension) -> None
     assert extension.link.waited == waited, "and Home Assistant did not stand still for it"
 
 
+async def test_whoever_reads_many_states_has_a_copy_that_is_never_behind(hass, extension) -> None:
+    await set_up(hass, extension)
+
+    async def read(now: str) -> dict:
+        extension.link.asked.clear()
+        return await hass.services.async_call(
+            "shaker", "read_many", {"now": now}, blocking=True, return_response=True
+        )
+
+    found = await read("off")
+    asked = sum(n for (_cls, name), n in extension.link.asked.items() if name == "get")
+    assert asked == 30, "and then it had the copy"
+    assert found["own"] == ["1", [1], "2", None] and found["is"] == [True, False]
+    assert found["all"] == len(hass.states.async_all()) and found["same"] is True
+    assert found["sensors"] == len(hass.states.async_all("sensor"))
+    assert found["ids"] == ["light.lamp"]
+
+    hass.states.async_set("light.lamp", "on")
+    hass.states.async_set("light.lamp", "on")  # the same again, which is only reported
+    found = await read("on")
+    assert found["reported"] == hass.states.get("light.lamp").last_reported.isoformat()
+    assert not [name for (_cls, name) in extension.link.asked if name == "get"]
+
+
+async def test_an_entry_is_known_as_it_is_now(hass, extension) -> None:
+    entry = await set_up(hass, extension)
+
+    async def about() -> dict:
+        return await hass.services.async_call(
+            "shaker", "about_entry", {}, blocking=True, return_response=True
+        )
+
+    found = await about()
+    assert found["id"] == entry.entry_id
+    assert tuple(found["before"]) == ({"start": 10}, "Shaker")
+    assert tuple(found["after"]) == ({"start": 10, "new": True}, "B")
+    hass.config_entries.async_update_entry(entry, title="C")
+    assert (await about())["before"][1] == "C"
+
+
 async def test_it_looks_at_home_assistants_own_tls_context(hass, extension) -> None:
     """A certificate that only the running Home Assistant has loaded."""
     from homeassistant.util.ssl import client_context

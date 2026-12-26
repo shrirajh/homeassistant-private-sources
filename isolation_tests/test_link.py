@@ -134,6 +134,38 @@ async def test_calls_nest_through_both_processes(guest) -> None:
     assert await it("nested", world, 20) == 20
 
 
+async def test_reading_twice_asks_once_until_something_happens(guest) -> None:
+    it, world = guest(), World()
+
+    def change() -> None:
+        world.number, world.settings = 2, {"y": 5}
+
+    def asked() -> int:
+        return sum(n for (cls, name), n in it.link.asked.items() if name in ("number", "contents"))
+
+    world.asked = asked
+    first, again, count, after = await it("read_twice", world, change)
+    assert first == (1, 1, True, 1) and again == (1, {"x": 1})
+    assert count == 2, "once for the number and once for the dict"
+    assert after == (2, None, 5), "and never what it was before"
+
+
+async def test_what_was_read_is_forgotten_by_the_next_step(guest) -> None:
+    it, world = guest(), World()
+
+    async def later(_value):
+        world.number = 7
+
+    world.later = later
+    assert await it("read_across_an_await", world) == (1, 7)
+
+
+async def test_a_large_list_is_asked_for_piece_by_piece(guest) -> None:
+    it, world = guest(), World()
+    world.many = list(range(1000))
+    assert await it("large", world) == (1000, 700, True, sum(range(1000)))
+
+
 async def test_awaiting_and_cancelling_go_across(guest) -> None:
     it, world = guest(), World()
     assert await it("awaits_the_host", world, 1) == (2, "on purpose")

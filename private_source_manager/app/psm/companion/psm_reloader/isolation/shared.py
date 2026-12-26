@@ -79,6 +79,18 @@ def importable(module: str) -> bool:
     return module.partition(".")[0] in PACKAGES
 
 
+def _spare(link: Link) -> None:
+    """What would otherwise be asked for again and again, going by what extensions do."""
+    from homeassistant.components.websocket_api.connection import ActiveConnection
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.helpers.entity_platform import EntityPlatform
+
+    link.facts(ConfigEntry, "entry_id", "domain", "data", "options", "title", "unique_id")
+    link.facts(EntityPlatform, "domain", "platform_name")
+    link.facts(ActiveConnection, "user")
+    link.one_way(ActiveConnection, "send_message", "send_result", "send_error", "send_event")
+
+
 def teach(link: Link, hass: Any) -> None:
     """Which of Home Assistant's objects travel by value: those that never change."""
     from homeassistant.core import Context, Event, ServiceCall, State
@@ -106,6 +118,8 @@ def teach(link: Link, hass: Any) -> None:
         lambda c: (c.hass, c.domain, c.service, dict(c.data), c.context, c.return_response),
         ServiceCall,
     )
+    if link._host:
+        _spare(link)
     link.kind("validator", _is_validator, _take_validator, _make_validator)
     link.kind("listing", _is_listing, _take_listing, _make_listing)
     for key in (HassKey, HassEntryKey):

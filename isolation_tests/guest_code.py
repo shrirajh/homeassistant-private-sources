@@ -232,15 +232,36 @@ def bench(world, rounds):
     out = {}
     for name, what in (
         ("item", lambda: world["a"]),
-        ("attribute", lambda: world.number),
+        ("attribute", lambda: link._ask(0, world._psm_id, "number")),
+        ("attribute, read again", lambda: world.number),
         ("method", lambda: world.echo(1)),
         ("callback into us and back", lambda: world.apply(int, 5)),
+        ("a dict's entry", lambda: world.settings.get("x")),
     ):
         began = time.perf_counter()
         for _ in range(rounds):
             what()
         out[name] = (time.perf_counter() - began) / rounds * 1e6
     return out
+
+
+def read_twice(world, change):
+    """Without letting anything happen, and after something has."""
+    first = world.number, world.settings["x"], "x" in world.settings, len(world.settings)
+    again = world.number, dict(world.settings)
+    asked = world.asked()
+    change()
+    return first, again, asked, (world.number, world.settings.get("x"), world.settings.get("y", 0))
+
+
+async def read_across_an_await(world):
+    before = world.number
+    await world.later(0)
+    return before, world.number
+
+
+def large(world):
+    return len(world.many), world.many[700], 699 in world.many, sum(world.many)
 
 
 def raw(data):

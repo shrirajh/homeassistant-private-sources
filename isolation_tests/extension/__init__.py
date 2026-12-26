@@ -76,6 +76,40 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
     hass.services.async_register(DOMAIN, "shout", shout, supports_response=SupportsResponse.ONLY)
 
+    async def read_many(call: ServiceCall):
+        """Enough of them to be worth a copy, and then things that have only just happened."""
+        for _ in range(100):
+            assert hass.states.get("light.lamp").state == call.data["now"]
+        hass.states.async_set("shaker.own", "1", {"a": [1]})
+        own = hass.states.get("shaker.own")
+        hass.states.async_set("shaker.own", "2")
+        after = hass.states.get("shaker.own").state
+        hass.states.async_remove("shaker.own")
+        return {
+            "own": [own.state, own.attributes["a"], after, hass.states.get("shaker.own")],
+            "is": [hass.states.is_state("light.lamp", call.data["now"]),
+                   hass.states.is_state("light.none", "on")],
+            "all": len(hass.states.async_all()), "sensors": len(hass.states.async_all("sensor")),
+            "ids": sorted(hass.states.async_entity_ids("light")),
+            "same": hass.states.get("LIGHT.lamp") is hass.states.get("light.lamp"),
+            "reported": hass.states.get("light.lamp").last_reported.isoformat(),
+        }  # fmt: skip
+
+    hass.services.async_register(
+        DOMAIN, "read_many", read_many, supports_response=SupportsResponse.ONLY
+    )
+
+    async def about_entry(_call: ServiceCall):
+        """What is known of an entry is right at once after it has been changed, by anybody."""
+        [entry] = hass.config_entries.async_entries(DOMAIN)
+        before = dict(entry.data), entry.title
+        hass.config_entries.async_update_entry(entry, data={"start": 10, "new": True}, title="B")
+        return {"before": before, "after": (dict(entry.data), entry.title), "id": entry.entry_id}
+
+    hass.services.async_register(
+        DOMAIN, "about_entry", about_entry, supports_response=SupportsResponse.ONLY
+    )
+
     async def certificates(_call: ServiceCall):
         """The certificates that the running Home Assistant trusts."""
         return {"subjects": [str(c["subject"]) for c in client_context().get_ca_certs()]}

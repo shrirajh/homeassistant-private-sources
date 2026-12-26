@@ -32,6 +32,7 @@ import importlib
 import inspect
 import itertools
 import logging
+import os
 import pathlib
 import select
 import socket
@@ -89,10 +90,20 @@ class RemoteError(Exception):
 ) = range(19)
 
 # Frames: [kind, id, chain, ...]
-_CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG = range(9)
+_CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG, _NEWS = range(10)
 
 # What is asked of an object.
-_GET, _SET_, _DEL, _INVOKE, _INVOKE_MEMBER, _SPECIAL, _IMPORT = range(7)
+_GET, _SET_, _DEL, _INVOKE, _INVOKE_MEMBER, _SPECIAL, _IMPORT, _CONTENTS = range(8)
+
+#: Entries, beyond which a dict or list is asked for one at a time.
+_LARGE: Final = 500
+#: Seconds.
+_SPIN: Final = 0.00005
+#: Times something is asked for before it is sent along without being asked for.
+_OFTEN: Final = 20
+#: What may go along with an object as it is.
+_SIMPLE: Final = (str, int, float, bool, bytes)
+_ALWAYS: Final = frozenset({"user", "data", "options"})
 
 _SPECIALS: Final = (
     "__len__", "__getitem__", "__setitem__", "__delitem__", "__contains__", "__iter__",
@@ -207,6 +218,26 @@ class _Anything(Policy):
 # ------------------------------------------------------------------------ proxies --
 
 
+#: Of a plain dict or list, what only reads.
+_READS: Final[dict[str, Callable]] = {
+    "get": lambda c, *a: c.get(*a) if type(c) is dict else _no("get"),
+    "keys": lambda c: c.keys(),
+    "values": lambda c: c.values(),
+    "items": lambda c: c.items(),
+    "copy": lambda c: c.copy(),
+    "index": lambda c, *a: c.index(*a),
+    "count": lambda c, *a: c.count(*a),
+    "__getitem__": lambda c, key: c[key],
+    "__contains__": lambda c, key: key in c,
+    "__len__": len,
+}
+_PLAIN: Final = (dict, list)
+
+
+def _no(name: str) -> Any:
+    raise AttributeError(name)
+
+
 class _Ref:
     """Stands for an object on the other side."""
 
@@ -218,14 +249,17 @@ class _Ref:
         cls = type(self)
         if name == "__class__":
             return cls._psm_class or cls
-        link, ref = (
-            object.__getattribute__(self, "_psm_link"),
-            object.__getattribute__(self, "_psm_id"),
-        )
+        link = object.__getattribute__(self, "_psm_link")
+        ref = object.__getattribute__(self, "_psm_id")
         kind = cls._psm_methods.get(name)
         if kind is not None:
+            if name in _READS and (inside := link._contents(self)) is not None:
+                return functools.partial(_READS[name], inside)
             return _member(link, self, ref, name, kind)
-        return link._ask(_GET, ref, name)
+        facts = link._known.get(ref)
+        if facts is not None and name in facts:
+            return facts[name]
+        return link._get(ref, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         self._psm_link._ask(_SET_, self._psm_id, name, value)
@@ -241,14 +275,21 @@ class _Ref:
 
 
 def _special(name: str) -> Callable:
+    read = _READS.get(name)
+
     def call(self: Any, *args: Any) -> Any:
-        return self._psm_link._ask(_SPECIAL, self._psm_id, name, args)
+        link = self._psm_link
+        if read is not None and (inside := link._contents(self)) is not None:
+            return read(inside, *args)
+        return link._ask(_SPECIAL, self._psm_id, name, args)
 
     call.__name__ = name
     return call
 
 
 def _iterate(self: Any) -> Any:
+    if (inside := self._psm_link._contents(self)) is not None:
+        return iter(list(inside))
     # For a plain container this is all there is in it, fetched at once. Or else an iterator.
     found = self._psm_link._ask(_SPECIAL, self._psm_id, "__iter__", ())
     return iter(found) if type(found) is list else found
@@ -276,6 +317,11 @@ def _function(link: Link, kind: str, ask: tuple, name: str) -> Callable:
 
         async def remote(*args: Any, **kwargs: Any) -> Any:
             return await link._ask_async(*ask, args, kwargs)
+
+    elif kind == "o":
+
+        def remote(*args: Any, **kwargs: Any) -> None:
+            link._post(*ask, args, kwargs)
 
     elif kind == "b":
 
@@ -389,6 +435,24 @@ class Link:
 
         #: Where the host has stood still for the guest without being asked by it, and how often.
         self.waited: dict[tuple, tuple[int, str]] = {}
+        #: Of our classes, what never changes and goes along with an object, and the methods that
+        #: nobody waits for because they return nothing.
+        self._facts: dict[type, tuple[str, ...]] = {}
+        self._one_way: dict[type, frozenset[str]] = {}
+        #: And what came along with theirs, by reference.
+        self._known: dict[int, dict[str, Any]] = {}
+        #: Attributes that are asked for so often that they are sent along unasked.
+        self._hot: dict[type, set[str]] = {}
+        #: Does something with news that is to be known before anything else goes on.
+        self.news: dict[str, Callable[..., None]] = {"facts": self._new_facts}
+        #: What the guest has read since it last let anything happen. Reading it again would give
+        #: the same: in one process nothing could have changed it either. None for the host.
+        self._seen: dict[Any, Any] | None = None if host else {}
+        self._large: set[int] = set()
+        self._streak = 0
+        self._spin = _SPIN if (os.cpu_count() or 1) > 1 else 0.0
+        #: What the other side has asked of our objects, by class and name, and how often.
+        self.asked: dict[tuple[type, str], int] = {}
         self.closed = ""
         self.heard_at = time.monotonic()
         #: Seconds of this side's event loop spent on the other side's requests.
@@ -415,6 +479,29 @@ class Link:
 
     def adapts(self, name: str, make: Callable[[Any, Any], Any]) -> None:
         self._adapt[name] = make
+
+    def facts(self, cls: type, *names: str) -> None:
+        self._facts[cls] = names
+
+    def one_way(self, cls: type, *names: str) -> None:
+        self._one_way[cls] = frozenset(names)
+
+    def _facts_of(self, value: Any) -> dict[str, Any] | None:
+        kind = type(value)
+        names = self._facts.get(kind)
+        if names is None:
+            names = ()
+            if self._host and self._importable(kind.__module__ or ""):
+                if dataclasses.is_dataclass(kind) and kind.__dataclass_params__.frozen:
+                    names = tuple(f.name for f in dataclasses.fields(kind))
+                elif (given := getattr(kind, "__attrs_attrs__", None)) is not None:
+                    frozen = kind.__setattr__ is not object.__setattr__
+                    names = tuple(a.name for a in given) if frozen else ()
+            self._facts[kind] = names = tuple(n for n in names if not n.startswith("_"))
+        if not names:
+            return None
+        found = {n: getattr(value, n, None) for n in names}
+        return {n: v for n, v in found.items() if v is None or type(v) in _SIMPLE or n in _ALWAYS}
 
     def _whole(self, values: Any) -> list:
         before, self._copying = self._copying, True
@@ -549,14 +636,18 @@ class Link:
             more = [self._copied(hung)] if hung and not isinstance(value, functools.partial) else []
             return [_MINE, ref, 0, _kind_of(value), name, *more]
         kind = type(value)
+        about = None
         known = self._told.get(kind)
-        if known is not None:
-            return [_MINE, ref, known, None, None]
-        known = self._told[kind] = len(self._told) + 1
-        return [_MINE, ref, known, self._describe(kind), None]
+        if known is None:
+            known = self._told[kind] = len(self._told) + 1
+            about = self._describe(kind)
+        if self._exports[ref].count > 1:  # they have it, and what goes along with it
+            return [_MINE, ref, known, about, None]
+        facts = self._facts_of(value)
+        more = [{n: self._box(v) for n, v in facts.items()}] if facts else []
+        return [_MINE, ref, known, about, None, *more]
 
-    @staticmethod
-    def _describe(kind: type) -> list:
+    def _describe(self, kind: type) -> list:
         methods = {}
         for name in dir(kind):
             if name.startswith("__") and name.endswith("__"):
@@ -574,6 +665,8 @@ class Link:
         specials = [n for n in (*_SPECIALS, *_ASYNC_SPECIALS, "__await__", "__aiter__")
                     if n in given]  # fmt: skip
         bases = [[c.__module__, c.__qualname__] for c in kind.__mro__[:-1]]
+        for name in self._one_way.get(kind, ()):
+            methods[name] = "o"
         return [kind.__name__, bases, methods, specials]
 
     def _proxy_class(self, about: list) -> type:
@@ -616,6 +709,8 @@ class Link:
             made = object.__new__(self._types[kind])
             object.__setattr__(made, "_psm_link", self)
             object.__setattr__(made, "_psm_id", ref)
+            if hung:
+                self._known[ref] = {n: self._unbox(v) for n, v in hung.items()}
         else:
             made = _function(self, about, (_INVOKE, ref), name or "remote")
             made._psm_id = ref
@@ -744,9 +839,46 @@ class Link:
 
     # --- asking -----------------------------------------------------------------
 
+    def _get(self, ref: int, name: str) -> Any:
+        """An attribute. The one thing that is asked for more than anything else."""
+        seen = self._seen
+        if seen is None or threading.get_ident() != self._thread:
+            return self._ask(_GET, ref, name)
+        key = (ref, name)
+        if key in seen:
+            return seen[key]
+        found = self._ask(_GET, ref, name)
+        self._remember(key, found)
+        return found
+
+    def _contents(self, proxy: Any) -> Any:
+        """All that is in a plain dict or list of theirs, for as long as nothing has happened.
+        None if it is no such thing, or too large to be fetched for one look."""
+        if self._seen is None or type(proxy)._psm_class not in _PLAIN:
+            return None
+        ref = proxy._psm_id
+        if ref in self._large:
+            return None
+        key = (ref, None)
+        if key in self._seen and threading.get_ident() == self._thread:
+            return self._seen[key]
+        found = self._ask(_CONTENTS, ref)
+        if found is None:
+            self._large.add(ref)
+        elif threading.get_ident() == self._thread:
+            self._remember(key, found)
+        return found
+
+    def _remember(self, key: Any, found: Any) -> None:
+        if not self._seen:
+            self._loop.call_soon(self._seen.clear)
+        self._seen[key] = found
+
     def _ask(self, *what: Any) -> Any:
         """And stand still until there is an answer."""
         self._alive()
+        if self._seen and what[0] not in (_GET, _CONTENTS):
+            self._seen.clear()  # whatever this does, it may change what was read
         if threading.get_ident() != self._thread:
             return self._ask_from_afar(what)
         ident, chain = next(self._ids), self._chain
@@ -798,8 +930,29 @@ class Link:
         if threading.get_ident() != self._thread:
             self._loop.call_soon_threadsafe(self._ask_callback, *what)
         elif not self.closed:
-            self._send([_POST, 0, 0, *self._boxed(what)])
+            # A copy of what is in there now. When they get to it, it may have changed here.
+            before, self._copying = self._copying, True
+            try:
+                self._send([_POST, 0, 0, *self._boxed(what), *self._more(what)])
+            finally:
+                self._copying = before
         return None
+
+    def _more(self, what: tuple) -> list:
+        """What goes along with a call that nobody stands still for."""
+        if not self._hot or what[0] not in (_INVOKE, _INVOKE_MEMBER):
+            return []
+        along = self._along(what[-2])
+        return [along] if along else []
+
+    def _post(self, *what: Any) -> None:
+        if threading.get_ident() != self._thread:
+            self._loop.call_soon_threadsafe(self._post, *what)
+            return
+        self._alive()
+        if self._seen:
+            self._seen.clear()
+        self._send([_POST, 0, 0, *self._boxed(what)])
 
     def tell(self, function: Any, *args: Any) -> None:
         """Call one of theirs without waiting for it, whatever it is. From any thread."""
@@ -814,9 +967,11 @@ class Link:
 
     async def _ask_async(self, *what: Any) -> Any:
         self._alive()
+        if self._seen:
+            self._seen.clear()
         ident = next(self._ids)
         waiting = self._waiting[ident] = self._loop.create_future()
-        self._send([_ACALL, ident, 0, *self._boxed(what)])
+        self._send([_ACALL, ident, 0, *self._boxed(what), *self._more(what)])
         try:
             return await waiting
         except asyncio.CancelledError:
@@ -838,6 +993,8 @@ class Link:
             ]
         if op == _SPECIAL:
             return [op, rest[0], rest[1], [self._box(a) for a in rest[2]]]
+        if op in (_GET, _CONTENTS):
+            return [op, *rest]
         return [op, *(self._box(r) for r in rest)]
 
     def _alive(self) -> None:
@@ -859,6 +1016,8 @@ class Link:
                         self._serve(frame)
                     elif frame[0] == _RELEASE:
                         self._released(frame)
+                    elif frame[0] == _NEWS:
+                        self._hear(frame)
                     else:
                         put_off.append(frame)
                 left = None if until is None else until - time.monotonic()
@@ -869,6 +1028,8 @@ class Link:
                         + " < ".join(reversed(where))
                     )
                 self._alive()
+                if self._look():
+                    continue
                 self._poll.modify(self._sock, select.POLLIN | (select.POLLOUT if self._out else 0))
                 if self._poll.poll(None if left is None else max(1, int(left * 1000))):
                     self._write()
@@ -879,6 +1040,19 @@ class Link:
                 # Those, or what came in the same piece as the answer. The socket will not say
                 # again that there is something.
                 self._drain_soon()
+
+    def _look(self) -> bool:
+        """Keep looking for a moment before going to sleep.
+
+        Most answers are here sooner than it takes the system to wake somebody up."""
+        if self._out or not self._spin:
+            return False
+        until = time.perf_counter() + self._spin
+        while not self._frames and not self.closed:
+            self._read()
+            if time.perf_counter() > until:
+                break
+        return bool(self._frames) or bool(self.closed)
 
     # --- being asked -------------------------------------------------------------
 
@@ -902,8 +1076,11 @@ class Link:
         without end slows itself down, and not the house."""
         self._draining = False
         began = time.monotonic()
-        while self._frames and not self.closed:
+        while (self._frames or (self._streak > 1 and self._look())) and not self.closed:
             frame = self._frames.popleft()
+            # One question on the heels of another: there will be a third, and it is quicker to
+            # wait for that than to go to sleep and be woken up.
+            self._streak = self._streak + 1 if frame[0] == _CALL and self._host else 0
             try:
                 self._handle(frame)
             except Exception as err:
@@ -917,6 +1094,8 @@ class Link:
 
     def _handle(self, frame: list) -> None:
         kind = frame[0]
+        if self._seen:
+            self._seen.clear()
         if kind == _CALL:
             self._serve(frame)
         elif kind == _POST:
@@ -946,10 +1125,14 @@ class Link:
                 task.cancel()
         elif kind == _RELEASE:
             self._released(frame)
+        elif kind == _NEWS:
+            self._hear(frame)
         elif kind == _PING:
             self._send([_PONG, 0, 0])
 
     def _serve(self, frame: list) -> None:
+        if self._seen:
+            self._seen.clear()
         before, self._chain = self._chain, frame[2]
         try:
             if frame[3] == _IMPORT:
@@ -997,6 +1180,18 @@ class Link:
             return self._policy.value(getattr(module, what[2])) if what[2] else module
         owner = self._exports[what[1]].value
         if op == _INVOKE:
+            counted = (type(owner), getattr(owner, "__name__", "?"))
+        else:
+            counted = (type(owner), what[2] if op != _CONTENTS else "contents")
+        self.asked[counted] = count = self.asked.get(counted, 0) + 1
+        if count == _OFTEN and op == _GET and self._host:
+            self._hot.setdefault(type(owner), set()).add(what[2])
+        if op == _CONTENTS:
+            if type(owner) not in _PLAIN:
+                raise TypeError(f"{type(owner).__name__} is not a plain container")
+            return owner.copy() if len(owner) <= _LARGE else None
+        if op == _INVOKE:
+            self._heard_along(what, 4)
             args = [self._unbox(a) for a in what[2]]
             more = {k: self._unbox(v) for k, v in what[3].items()}
             return self._undoable(owner(*args, **more), args, more)
@@ -1016,6 +1211,7 @@ class Link:
         if op == _GET:
             return self._policy.value(getattr(owner, name))
         if op == _INVOKE_MEMBER:
+            self._heard_along(what, 5)
             method = self._policy.value(getattr(owner, name))
             args = [self._unbox(a) for a in what[3]]
             more = {k: self._unbox(v) for k, v in what[4].items()}
@@ -1063,6 +1259,8 @@ class Link:
             gone = []
             while self._dead:
                 gone.append(list(self._dead.popleft()))
+                if gone[-1][0] not in self._imports:
+                    self._known.pop(gone[-1][0], None)
             self._send([_RELEASE, 0, 0, gone])
 
     # --- the other side's modules and health ---------------------------------------
@@ -1073,6 +1271,51 @@ class Link:
 
     async def fetch_async(self, module: str, name: str = "") -> Any:
         return await self._ask_async(_IMPORT, module, name)
+
+    # --- news ----------------------------------------------------------------------
+
+    def tell_news(self, about: str, *what: Any) -> None:
+        """Something the other side keeps a copy of has changed. It takes note at once, also in
+        the middle of waiting for an answer, so that the answer never comes before it."""
+        if not self.closed:
+            self._send([_NEWS, 0, 0, about, self._whole(what)])
+
+    def tell_facts(self, value: Any, **facts: Any) -> None:
+        """New ones about an object they have, if they have it."""
+        ref = self._exported.get(id(value))
+        if ref is not None:
+            self.tell_news("facts", ref, facts)
+
+    def _hear(self, frame: list) -> None:
+        self.news[frame[3]](*map(self._unbox, frame[4]))
+        if self._seen:
+            self._seen.clear()
+
+    def _new_facts(self, ref: int, facts: dict[str, Any]) -> None:
+        if ref in self._known:
+            self._known[ref].update(facts)
+
+    def _along(self, args: Any) -> list:
+        """What will be asked about these first, going by what always has been."""
+        found = []
+        look = list(args)
+        while look:
+            value = look.pop()
+            kind = type(value)
+            if kind in self._facts:
+                look += [f for n in self._facts[kind] if type(f := getattr(value, n)) in self._hot]
+            if hot := self._hot.get(kind):
+                ref = self._exported.get(id(value))
+                now = [[n, v] for n in hot if type(v := getattr(value, n, ...)) in _SIMPLE]
+                if ref is not None and now:
+                    found.append([ref, now])
+        return found
+
+    def _heard_along(self, frame: list, at: int) -> None:
+        if len(frame) > at and self._seen is not None:
+            for ref, now in frame[at]:
+                for name, value in now:
+                    self._remember((ref, name), value)
 
     def ping(self) -> None:
         if not self.closed:
@@ -1199,7 +1442,7 @@ def _measure() -> int:
             return []
 
     probe = Probe()
-    probe._chain = 0
+    probe._chain, probe._seen = 0, None
     probe._serve([_CALL, 0, 0, None])
     return seen[0]
 

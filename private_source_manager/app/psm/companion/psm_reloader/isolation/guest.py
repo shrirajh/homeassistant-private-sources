@@ -41,7 +41,10 @@ _REMOTE_FUNCTIONS = {
     ),
 }
 #: Functions that only prepare something of the extension's own.
-_LOCAL = ("homeassistant.components.websocket_api.decorators",
+_LOCAL = ("homeassistant.components.http.ban",
+          "homeassistant.components.http.data_validator",
+          "homeassistant.components.http.decorators",
+          "homeassistant.components.websocket_api.decorators",
           "homeassistant.components.websocket_api.messages")  # fmt: skip
 
 
@@ -191,6 +194,79 @@ class _Report(logging.Handler):
             sys.stderr.write(f"{record.name}: {record.getMessage()}\n")
 
 
+class _States:
+    """``hass.states``. Whoever reads a lot of them gets a copy that is kept up to date.
+
+    Changes arrive in the order they were made, and before the answer to anything that made one,
+    so reading what one has just set works as it always has."""
+
+    #: Reads, before that pays.
+    _OFTEN = 30
+
+    def __init__(self, link: Link, there: Any, mirror: Any) -> None:
+        self._link, self._there, self._mirror = link, there, mirror
+        self._asked = 0
+        self._all: dict[str, Any] | None = None
+        link.news.update(states=self._begin, state=self._changed, reported=self._reported)
+
+    @property
+    def __class__(self) -> type:
+        from homeassistant.core import StateMachine
+
+        return StateMachine
+
+    def _here(self) -> dict[str, Any] | None:
+        if self._all is None:
+            self._asked += 1
+            if self._asked > self._OFTEN:
+                self._mirror()  # and by the time that is answered they are here
+        return self._all
+
+    def _begin(self, states: list) -> None:
+        self._all = {s.entity_id: s for s in states}
+
+    def _changed(self, entity_id: str, state: Any) -> None:
+        if state is None:
+            self._all.pop(entity_id, None)
+        else:
+            self._all[entity_id] = state
+
+    def _reported(self, entity_id: str, at: Any) -> None:
+        if (state := self._all.get(entity_id)) is not None:
+            # As Home Assistant does it: this one thing changes in a state that is there.
+            state.last_reported = at
+            state._cache["last_reported_timestamp"] = at.timestamp()
+
+    def get(self, entity_id: str) -> Any:
+        if (states := self._here()) is None:
+            return self._there.get(entity_id)
+        return states.get(entity_id) or states.get(entity_id.lower())
+
+    def is_state(self, entity_id: str, state: str) -> bool:
+        found = self.get(entity_id)
+        return found is not None and found.state == state
+
+    def _of(self, domain_filter: Any) -> list:
+        states = self._all.values()
+        if domain_filter is None:
+            return list(states)
+        wanted = (domain_filter,) if isinstance(domain_filter, str) else tuple(domain_filter)
+        return [s for s in states if s.domain in {w.lower() for w in wanted}]
+
+    def async_all(self, domain_filter: Any = None) -> list:
+        if self._here() is None:
+            return self._there.async_all(domain_filter)
+        return self._of(domain_filter)
+
+    def async_entity_ids(self, domain_filter: Any = None) -> list[str]:
+        if self._here() is None:
+            return self._there.async_entity_ids(domain_filter)
+        return [s.entity_id for s in self._of(domain_filter)]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._there, name)
+
+
 class Runtime:
     """What the main process asks of this one, apart from the extension itself."""
 
@@ -239,7 +315,8 @@ class Runtime:
         dispatcher.async_dispatcher_send_internal = send_here
 
     async def async_begin(
-        self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any
+        self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
+        mirror: Any,
     ) -> None:  # fmt: skip
         self._bridge_signals(signals)  # before anything imports what this replaces
         from homeassistant import config_entries, core
@@ -270,8 +347,9 @@ class Runtime:
         hass.data = _Data(
             self.domain, there.data, frozenset(private | {"storage_manager", "dispatcher"})
         )
-        for name in ("bus", "services", "states", "config", "config_entries"):
+        for name in ("bus", "services", "config", "config_entries"):
             setattr(hass, name, getattr(there, name))
+        hass.states = _States(self.link, there.states, mirror)
         if there.http is not None:
             from .web import Back
 

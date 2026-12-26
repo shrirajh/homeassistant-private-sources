@@ -19,8 +19,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow, OptionsFlow
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    OptionsFlow,
+)
+from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import dispatcher, entity_platform
 
 from .link import GuestLost, Link, Policy, _find
@@ -87,6 +94,9 @@ class Extension:
         self._deaths = 0
         self.stopping = False
         _extensions[domain] = self
+        self._stop_watching = dispatcher.async_dispatcher_connect(
+            hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._watch_entry
+        )
 
     # --- the process -------------------------------------------------------------------
 
@@ -138,7 +148,12 @@ class Extension:
                 self._levels = {}
                 self._tell_levels(runtime)
                 await runtime.async_begin(
-                    self.hass, self.hass.config.config_dir, *self._web(), _logged, self._signals
+                    self.hass,
+                    self.hass.config.config_dir,
+                    *self._web(),
+                    _logged,
+                    self._signals,
+                    self._mirror,
                 )
                 teach(link, self.hass)
                 self._loaded.clear()
@@ -161,6 +176,33 @@ class Extension:
         else:
             self._front.moved(path)
         return self._front, path
+
+    def _mirror(self) -> None:
+        """Have the extension know every state, from now on until it ends."""
+        link = self.link
+
+        @callback
+        def changed(event: Event) -> None:
+            link.tell_news("state", event.data["entity_id"], event.data["new_state"])
+
+        @callback
+        def reported(event: Event) -> None:
+            link.tell_news("reported", event.data["entity_id"], event.data["last_reported"])
+
+        link.tell_news("states", self.hass.states.async_all())
+        for kind, tell, more in (
+            (EVENT_STATE_CHANGED, changed, {}),
+            (EVENT_STATE_REPORTED, reported, {"event_filter": callback(lambda _data: True)}),
+        ):
+            link.undo.add(self.hass.bus.async_listen(kind, tell, **more))
+
+    @callback
+    def _watch_entry(self, change: Any, entry: ConfigEntry) -> None:
+        if self.link is not None and entry.domain == self.domain:
+            self.link.tell_facts(
+                entry, data=entry.data, options=entry.options, title=entry.title,
+                unique_id=entry.unique_id,
+            )  # fmt: skip
 
     def _tell_levels(self, runtime: Any) -> None:
         """How much of what the extension logs is wanted, where that has changed."""
@@ -262,6 +304,7 @@ class Extension:
 
     async def async_stop(self) -> None:
         self.stopping = True
+        self._stop_watching()
         if self.link is not None:
             self.link.close("Home Assistant is stopping")
         if self._front is not None:
