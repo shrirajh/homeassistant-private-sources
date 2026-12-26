@@ -1,0 +1,436 @@
+"""Read what a piece of code would want to do, without running any of it.
+
+What a program does cannot in general be known from its text: names and addresses can be put
+together while it runs. Most code is not like that. It imports ``serial`` if it talks to a serial
+port, and has the address of its cloud written in it. So this finds what is plain to see, and says
+where, and also where it could not follow. What it misses, the boundary still keeps from it (see
+companion/psm_reloader/isolation), and then somebody can decide with a name in front of them.
+
+An add-on is another matter. It declares its rights, the Supervisor holds it to them, and so that
+list is exact.
+
+Runs in a process of its own (``python -I scan.py FOLDER CATEGORY``), for reading Python takes a
+parser, and those can be crashed. It imports nothing of ours and nothing of what it reads."""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import ipaddress
+import json
+import re
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, Final
+
+_BIGGEST: Final = 4 << 20  # bytes of one file
+_PLACES: Final = 8  # that are named for each finding
+
+#: What importing something says. The longest that fits counts.
+_IMPORTS: Final[dict[str, str]] = {
+    # permissions, by the names that isolation/access.py has for them
+    "homeassistant.components.hassio": "supervisor",
+    "homeassistant.components.backup": "supervisor",
+    "aiohasupervisor": "supervisor",
+    "homeassistant.auth.providers": "accounts",
+    "homeassistant.auth.mfa_modules": "accounts",
+    "homeassistant.auth.auth_store": "accounts",
+    "homeassistant.components.cloud": "accounts",
+    "homeassistant.components.onboarding": "accounts",
+    "hass_nabucasa": "accounts",
+    **dict.fromkeys(("dbus", "dbus_fast", "dbus_next", "jeepney", "pydbus", "sdbus"), "dbus"),
+    **dict.fromkeys(("usb", "usb1", "hid", "hidapi", "libusb1"), "device:usb"),
+    **dict.fromkeys(("aioblescan", "bluetooth", "btsocket", "pygatt"), "bluetooth_adapter"),
+    **dict.fromkeys(("scapy", "pcap", "pcapy", "pyshark"), "raw_network"),
+    **dict.fromkeys(("serial", "serial_asyncio", "serial_asyncio_fast", "serialx"),
+                    "device:serial"),
+    **dict.fromkeys(("RPi", "gpiozero", "gpiod", "smbus", "smbus2", "spidev", "periphery",
+                     "lgpio", "pigpio", "Adafruit_DHT"), "device:pins"),
+    **dict.fromkeys(("pyaudio", "sounddevice", "alsaaudio", "pyalsa"), "device:audio"),
+    # what goes through Home Assistant, and needs no permission
+    "bleak": "uses:bluetooth", "habluetooth": "uses:bluetooth",
+    "homeassistant.components.bluetooth": "uses:bluetooth",
+    "homeassistant.components.mqtt": "uses:mqtt",
+    # the network
+    **dict.fromkeys(
+        ("aiohttp", "httpx", "requests", "urllib.request", "urllib3", "http.client", "websockets",
+         "websocket", "gql", "grpc", "socketio", "boto3", "botocore", "aiobotocore", "pycurl",
+         "homeassistant.helpers.aiohttp_client", "homeassistant.helpers.httpx_client"),
+        "net:web"),
+    **dict.fromkeys(("socket", "paho", "aiomqtt", "asyncio_mqtt", "telnetlib3", "asyncssh",
+                     "paramiko", "pysnmp", "pymodbus", "aioesphomeapi", "scp", "ftplib",
+                     "smtplib", "imaplib", "poplib"), "net:other"),
+    **dict.fromkeys(("zeroconf", "async_upnp_client", "ssdpy", "netdisco", "wakeonlan",
+                     "homeassistant.components.zeroconf", "homeassistant.components.ssdp",
+                     "homeassistant.components.dhcp"), "net:lan"),
+    # where the text says too little
+    **dict.fromkeys(("ctypes", "cffi"), "unclear:calls compiled code directly"),
+    "marshal": "unclear:loads code that is no text",
+}  # fmt: skip
+
+_CALLS: Final[dict[str, str]] = {
+    **dict.fromkeys(("eval", "exec"), "unclear:runs code that it has put together"),
+    **dict.fromkeys(("asyncio.start_server", "asyncio.start_unix_server", "socketserver.TCPServer",
+                     "http.server.HTTPServer", "aiohttp.web.TCPSite", "aiohttp.web.run_app"),
+                    "net:listens"),
+    "cv2.VideoCapture": "device:cameras",
+}  # fmt: skip
+_PROGRAMS: Final = frozenset(
+    {"subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call",
+     "subprocess.check_output", "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
+     "os.system", "os.popen", "os.execv", "os.execvp", "os.execve", "os.spawnv", "os.spawnvp"}
+)  # fmt: skip
+_ATTRIBUTES: Final[dict[str, str]] = {
+    "socket.SOCK_RAW": "raw_network", "socket.AF_PACKET": "raw_network",
+    "socket.AF_BLUETOOTH": "bluetooth_adapter", "socket.SO_BROADCAST": "net:lan",
+    "socket.IP_ADD_MEMBERSHIP": "net:lan", "socket.IPV6_JOIN_GROUP": "net:lan",
+    "homeassistant.helpers.storage.STORAGE_DIR": "secrets",
+}  # fmt: skip
+#: Parts of paths, in any text.
+_PATHS: Final[tuple[tuple[str, str], ...]] = (
+    (".storage/", "secrets"), ("secrets.yaml", "secrets"), ("home-assistant_v2.db", "secrets"),
+    ("configuration.yaml", "configuration"), ("automations.yaml", "configuration"),
+    ("SUPERVISOR_TOKEN", "supervisor"), ("HASSIO_TOKEN", "supervisor"),
+    ("http://supervisor", "supervisor"), ("docker.sock", "supervisor"), ("/run/dbus", "dbus"),
+    ("/dev/tty", "device:serial"), ("/dev/serial", "device:serial"),
+    ("/dev/video", "device:cameras"), ("/dev/dri", "device:gpu"), ("/dev/snd", "device:audio"),
+    ("/dev/i2c", "device:pins"), ("/dev/gpio", "device:pins"), ("/dev/spidev", "device:pins"),
+    ("/dev/bus/usb", "device:usb"), ("/dev/hidraw", "device:usb"),
+)  # fmt: skip
+_SERVICES: Final = {"hassio": "supervisor", "backup": "supervisor", "shell_command": "commands",
+                    "python_script": "commands"}  # fmt: skip
+_USERS_ONLY: Final = frozenset({"async_get_user", "async_get_users"})
+
+_URL = re.compile(
+    r"\b(?:https?|wss?|mqtts?|rtsps?|ftps?|tcp|ssl)://([^\s/\"'<>|\\]*)", re.IGNORECASE
+)
+_HOST = re.compile(
+    r"(?:[a-z0-9_*](?:[a-z0-9_-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", re.IGNORECASE
+)
+_HOLE = re.compile(r"\{[^{}]*\}|%s|%\(\w+\)s|\$\{?\w+\}?")
+#: Where code and what is said about it is kept. Only some of it is there for programs.
+_FORGE = re.compile(
+    r"https?://(?:www\.)?git(?:hub|lab)\.com/(?!\S*(?:/releases/download/|/raw/))\S*", re.IGNORECASE
+)
+#: Only names of something, or for people to click on.
+_NO_ADDRESS: Final = ("w3.org", "schemas.xmlsoap.org", "schemas.upnp.org", "json-schema.org",
+                      "purl.org", "example.com", "example.org", "example.invalid", "xmlsoap.org",
+                      "home-assistant.io", "python.org", "readthedocs.io", "onvif.org")  # fmt: skip
+_FOR_PEOPLE = re.compile(
+    r"configuration_url|documentation|issue|learn_more|placeholder|help|readme|description|docs?_|"
+    r"homepage|support|attribution|license|title|namespace|xmlns", re.IGNORECASE)  # fmt: skip
+_NAMES_A_HOST = re.compile(r"host|url|server|endpoint|domain|base|broker|address|api|gateway",
+                           re.IGNORECASE)  # fmt: skip
+#: Of a name without a scheme, so that ``url.path`` and ``data.json`` are not taken for hosts.
+_TOP: Final = re.compile(
+    r"com|net|org|io|dev|app|cloud|ai|co|eu|info|biz|me|tv|cc|xyz|online|site|tech|services|aws|"
+    r"page|link|live|world|systems|network|energy|solar|house|homes|tools|shop|store|"
+    r"a[rtu]|b[er]|c[ahnz]|d[ek]|e[es]|f[ir]|g[r]|h[kru]|i[elnst]|j[p]|k[r]|l[tv]|mx|n[loz]|"
+    r"p[lt]|r[ou]|s[egk]|t[hrw]|u[aks]|vn|za"
+)
+
+
+class Findings:
+    """What was found, and where."""
+
+    def __init__(self) -> None:
+        self.found: dict[str, dict[str, list[str]]] = {}
+
+    def add(self, kind: str, what: str, where: str) -> None:
+        places = self.found.setdefault(kind, {}).setdefault(what, [])
+        if where not in places and len(places) < _PLACES:
+            places.append(where)
+
+    def note(self, said: str, where: str, why: str) -> None:
+        """``said`` is a value of the tables above."""
+        kind, _, what = said.partition(":")
+        if kind == "device":
+            self.add("devices", what, f"{where} ({why})")
+        elif kind == "uses":
+            self.add("uses", what, where)
+        elif kind == "net":
+            self.add("network", what, f"{where} ({why})")
+        elif kind == "unclear":
+            self.add("unclear", what, where)
+        else:
+            self.add("permissions", said, f"{where} ({why})")
+
+
+def address(text: str) -> tuple[str, str] | None:
+    """What an address in some code says: ``("host", name)`` for a public one, with ``*`` for what
+    is filled in later, ``("lan", …)`` or ``("given", "")`` if somebody enters all of it."""
+    text = text.rpartition("@")[2]
+    if text.startswith("["):
+        name = text[1:].partition("]")[0]
+    else:
+        name = _HOLE.sub("\0", text).partition(":")[0]
+    name = name.strip(".").lower()
+    if not name or name == "\0":
+        return "given", ""
+    with contextlib.suppress(ValueError):
+        ip = ipaddress.ip_address(name)
+        return ("lan", name) if not ip.is_global else ("host", name)
+    if name in ("localhost", "supervisor", "homeassistant") or name.endswith(
+        (".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost")
+    ):
+        return "lan", name.replace("\0", "*")
+    labels = name.split(".")
+    if "\0" in name:
+        # Whatever is left of the last hole can be anything.
+        last = max(i for i, label in enumerate(labels) if "\0" in label)
+        labels = ["*", *labels[last + 1 :]]
+        if len(labels) < 3:
+            return "given", ""
+    name = ".".join(labels)
+    if any(name == n or name.endswith("." + n) for n in _NO_ADDRESS):
+        return None
+    return ("host", name) if _HOST.fullmatch(name) else None
+
+
+class _Reader(ast.NodeVisitor):
+    def __init__(self, findings: Findings, name: str) -> None:
+        self._findings, self._file = findings, name
+        #: What a name stands for here: a module, or something out of one.
+        self._means: dict[str, str] = {}
+        self._for_people = 0
+
+    def _at(self, node: ast.AST) -> str:
+        return f"{self._file}:{getattr(node, 'lineno', 0)}"
+
+    # --- names -------------------------------------------------------------------------
+
+    def _imported(self, module: str, node: ast.AST) -> None:
+        parts = module.split(".")
+        for size in range(len(parts), 0, -1):
+            if (said := _IMPORTS.get(".".join(parts[:size]))) is not None:
+                self._findings.note(said, self._at(node), f"imports {module}")
+                return
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for one in node.names:
+            self._means[one.asname or one.name.partition(".")[0]] = (
+                one.name if one.asname else one.name.partition(".")[0]
+            )
+            self._imported(one.name, node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if node.level or not node.module:
+            return  # its own
+        for one in node.names:
+            whole = f"{node.module}.{one.name}"
+            self._means[one.asname or one.name] = whole
+            if whole in _ATTRIBUTES:
+                self._findings.note(_ATTRIBUTES[whole], self._at(node), whole)
+            self._imported(whole, node)
+
+    def _dotted(self, node: ast.AST) -> str | None:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return None
+        return ".".join([self._means.get(node.id, node.id), *reversed(parts)])
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if (name := self._dotted(node)) is not None:
+            if name in _ATTRIBUTES:
+                self._findings.note(_ATTRIBUTES[name], self._at(node), name)
+            before, _, last = name.rpartition(".")
+            if before.endswith("hass.auth") and last not in _USERS_ONLY:
+                self._findings.note("accounts", self._at(node), f"hass.auth.{last}")
+        self.generic_visit(node)
+
+    # --- what is done ------------------------------------------------------------------
+
+    def _patched(self, target: ast.AST, node: ast.AST) -> None:
+        """Something of Home Assistant's is given another value, not on an object of one's own."""
+        if isinstance(target, ast.Attribute):
+            owner = target.value
+        elif isinstance(target, ast.Subscript) and self._dotted(target.value) == "sys.modules":
+            self._findings.note("core", self._at(node), "replaces a module")
+            return
+        else:
+            return
+        name = self._dotted(owner)
+        if name and name.startswith("homeassistant.") and name.count(".") >= 1:
+            self._findings.note("core", self._at(node), f"changes {name}.{target.attr}")
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        for target in node.targets:
+            self._patched(target, node)
+        names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        self._named_value(names[0] if names else "", node.value)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self._patched(node.target, node)
+        name = node.target.id if isinstance(node.target, ast.Name) else ""
+        if node.value is not None:
+            self._named_value(name, node.value)
+
+    def _named_value(self, name: str, value: ast.AST) -> None:
+        """A value, and what it is called: an address without a scheme only counts if it is called
+        one, and a link for people not at all."""
+        people = bool(name and _FOR_PEOPLE.search(name))
+        if not people and name and _NAMES_A_HOST.search(name):
+            self._bare_host(value)
+        self._for_people += people
+        self.visit(value)
+        self._for_people -= people
+
+    def _bare_host(self, value: ast.AST) -> None:
+        text = value.value if isinstance(value, ast.Constant) else None
+        if not isinstance(text, str):
+            return
+        name = text.partition(":")[0]
+        if _HOST.fullmatch(name) and _TOP.fullmatch(name.rpartition(".")[2].lower()):
+            self._address(text, value)
+
+    def visit_keyword(self, node: ast.keyword) -> None:
+        self._named_value(node.arg or "", node.value)
+
+    def visit_Dict(self, node: ast.Dict) -> None:
+        for key, value in zip(node.keys, node.values, strict=True):
+            said = key.value if isinstance(key, ast.Constant) else getattr(key, "id", "")
+            self._named_value(str(said), value)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        name = self._dotted(node.func) or ""
+        where = self._at(node)
+        first = node.args[0] if node.args else None
+        if name in _CALLS:
+            self._findings.note(_CALLS[name], where, name)
+        if name in _PROGRAMS:
+            self._findings.add("programs", self._program(first), where)
+        if name.endswith((".create_server", ".create_datagram_endpoint")):
+            self._findings.note("net:other", where, name.rpartition(".")[2])
+        if name.endswith(("services.async_call", "services.call")) and first is not None:
+            domain = first.value if isinstance(first, ast.Constant) else None
+            if domain in _SERVICES:
+                self._findings.note(_SERVICES[domain], where, f"uses actions of {domain}")
+        if name in ("setattr", "builtins.setattr") and first is not None:
+            owner = self._dotted(first) or ""
+            if owner.startswith("homeassistant."):
+                self._findings.note("core", where, f"changes {owner}")
+        if name in ("importlib.import_module", "__import__") and not isinstance(
+            first, ast.Constant
+        ):
+            self._findings.add("unclear", "imports what it has put a name together for", where)
+        self.generic_visit(node)
+
+    @staticmethod
+    def _program(first: ast.AST | None) -> str:
+        if isinstance(first, (ast.List, ast.Tuple)) and first.elts:
+            first = first.elts[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value.strip():
+            return first.value.split()[0]
+        return "?"
+
+    # --- text --------------------------------------------------------------------------
+
+    def _address(self, text: str, node: ast.AST) -> None:
+        if (found := address(text)) is None:
+            return
+        kind, name = found
+        if kind == "host":
+            self._findings.add("hosts", name, self._at(node))
+        elif kind == "lan":
+            self._findings.note("net:lan", self._at(node), name)
+        else:
+            self._findings.add("network", "given", self._at(node))
+
+    def _text(self, text: str, node: ast.AST) -> None:
+        for part, said in _PATHS:
+            if part in text:
+                self._findings.note(said, self._at(node), part)
+        # In a sentence, it is for whoever reads that.
+        if not self._for_people and not re.search(r"\S\s+\S", text.strip()):
+            for found in _URL.finditer(_FORGE.sub("", text)):
+                self._address(found[1], node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if isinstance(node.value, str):
+            self._text(node.value, node)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        self._text(
+            "".join(str(v.value) if isinstance(v, ast.Constant) else "{}" for v in node.values),
+            node,
+        )
+        for value in node.values:
+            if isinstance(value, ast.FormattedValue):
+                self.visit(value.value)
+
+    def visit_Expr(self, node: ast.Expr) -> None:
+        if not isinstance(node.value, ast.Constant):  # what explains something does nothing
+            self.generic_visit(node)
+
+
+_NOT_RUN: Final = frozenset({"tests", "test", "testing", "docs", "doc", "examples", ".git"})
+_A_TEST = re.compile(r"tests?\.py|test_\w+\.py|\w+_test\.py|conftest\.py|setup\.py")
+
+
+def _files(folder: Path) -> Iterator[Path]:
+    for path in sorted(folder.rglob("*")):
+        inside = path.relative_to(folder).parts
+        if path.is_symlink() or not path.is_file() or _NOT_RUN & set(inside[:-1]):
+            continue
+        if not _A_TEST.fullmatch(path.name):
+            yield path
+
+
+def read_python(folder: Path, findings: Findings) -> None:
+    for path in _files(folder):
+        name = path.relative_to(folder).as_posix()
+        if path.suffix in (".so", ".pyd", ".pyc", ".dll", ".dylib"):
+            if "__pycache__" not in name:
+                findings.add("unclear", "comes with compiled code", name)
+        elif path.suffix == ".py":
+            if path.stat().st_size > _BIGGEST:
+                findings.add("unclear", "is too large to be read", name)
+                continue
+            try:
+                tree = ast.parse(path.read_bytes())
+                _Reader(findings, name).visit(tree)
+            except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
+                findings.add("unclear", f"could not be read ({type(err).__name__})", name)
+
+
+_JAVASCRIPT: Final[tuple[tuple[str, str], ...]] = (
+    (r"\beval\s*\(|new\s+Function\s*\(", "runs code that it has put together"),
+    (r"hassTokens|refresh_token", "touches the sign-in of whoever looks at the page"),
+    (r"document\.cookie", "reads cookies"),
+    (r"createElement\(\s*[\"']script[\"']\s*\)", "loads more code"),
+)
+
+
+def read_javascript(folder: Path, findings: Findings) -> None:
+    for path in _files(folder):
+        if path.suffix not in (".js", ".mjs") or path.stat().st_size > _BIGGEST:
+            continue
+        name = path.relative_to(folder).as_posix()
+        for number, line in enumerate(path.read_text("utf-8", "replace").splitlines(), 1):
+            for pattern, what in _JAVASCRIPT:
+                if re.search(pattern, line):
+                    findings.add("unclear", what, f"{name}:{number}")
+            for found in _URL.finditer(_FORGE.sub("", line)):
+                if (said := address(found[1])) is not None and said[0] == "host":
+                    findings.add("hosts", said[1], f"{name}:{number}")
+
+
+def main() -> None:
+    folder, category = Path(sys.argv[1]), sys.argv[2]
+    with contextlib.suppress(ImportError):
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+        resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+    findings = Findings()
+    {"plugin": read_javascript}.get(category, read_python)(folder, findings)
+    result: dict[str, Any] = findings.found
+    json.dump(result, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

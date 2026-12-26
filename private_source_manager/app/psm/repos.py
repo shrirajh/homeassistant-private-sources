@@ -36,6 +36,7 @@ from .gitops import Auth, Git, GitError, Ref
 from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
 from .installer import Installer, InstallResult, RemovalResult
+from .review import Review, Reviewer, asks_for_more, suggest
 from .vault import VaultError
 
 if TYPE_CHECKING:
@@ -92,6 +93,14 @@ class TooYoung(RepositoryError):
             "min_age_days": self.verdict.min_age_days,
             **self.verdict.as_dict(),
         }
+
+
+class AsksForMore(RepositoryError):
+    """An update wants something that nobody has said it may."""
+
+    def __init__(self, slug: str, version: str, more: list[str]) -> None:
+        self.slug, self.version, self.more = slug, version, more
+        super().__init__(f"{slug} {version} asks for more than it was given: {'; '.join(more)}")
 
 
 def parse_url(url: str) -> tuple[str, str, str]:
@@ -369,6 +378,7 @@ class RepositoryStore:
         hosts: Hosts | None = None,
         clock: Callable[[], datetime] = utcnow,
         helper: Helper | None = None,
+        reviewer: Reviewer | None = None,
     ) -> None:
         self._db = db
         self._credentials = credentials
@@ -379,6 +389,7 @@ class RepositoryStore:
         self._hosts = hosts or Hosts()
         self._clock = clock
         self._helper = helper
+        self._reviewer = reviewer
 
     def list(self) -> list[Repo]:
         exceptions: dict[str, list[AgeException]] = {}
@@ -557,7 +568,51 @@ class RepositoryStore:
         extract_zip(archive, staging)
         _LOGGER.info("Installed %s from release archive %s", repo.slug, asset.name)
 
-    async def install(self, repo_id: str, ref: str | None = None) -> InstallResult:
+    async def review(self, repo_id: str, ref: str | None = None) -> tuple[Target, Review]:
+        """What would be installed now, or what ``ref`` is, and what that wants to do."""
+        repo = self.get(repo_id)
+        refs = await self._git.local_refs(repo_id)
+        book = self._book(repo, refs)
+        target = await self._install_target(repo, ref, refs, book)
+        if (known := self._reviewed(repo_id, target.sha)) is not None:
+            return target, known
+        manifest = await self._manifest(repo_id, target.sha)
+        with tempfile.TemporaryDirectory(prefix="psm-review-") as tmp:
+            staging = Path(tmp) / "tree"
+            if manifest.zip_release:
+                await self._fetch_zip_release(repo, target, manifest, staging, Path(tmp), book)
+            else:
+                await self._git.export(repo_id, target.sha, staging)
+            layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
+            return target, await self._review(repo, target.sha, layout, staging)
+
+    def _reviewed(self, repo_id: str, sha: str) -> Review | None:
+        row = self._db.one(
+            "SELECT found FROM reviews WHERE repo_id = ? AND sha = ?", (repo_id, sha)
+        )
+        return Review.load(row["found"]) if row else None
+
+    async def _review(self, repo: Repo, sha: str, layout: Plan, staging: Path) -> Review:
+        if (known := self._reviewed(repo.id, sha)) is not None:
+            return known
+        if self._reviewer is None:
+            return Review()
+        folders = {
+            source.parent for source, dest in layout.files if dest.parent in layout.swap_roots
+        }
+        review = await self._reviewer.review(Category(repo.category), sorted(folders) or [staging])
+        if not any(p.problem for p in review.packages):  # or it is worth another try
+            with self._db.transaction() as conn:
+                conn.execute("DELETE FROM reviews WHERE repo_id = ?", (repo.id,))
+                conn.execute("INSERT INTO reviews (repo_id, sha, found) VALUES (?, ?, ?)",
+                             (repo.id, sha, review.dump()))  # fmt: skip
+        return review
+
+    async def install(
+        self, repo_id: str, ref: str | None = None, *, access: dict[str, Any] | None = None
+    ) -> InstallResult:
+        """``access`` is what it may do, by somebody who has seen what it wants. Without that, the
+        first install gives it what is no danger to others, and an update that wants more waits."""
         repo = self.get(repo_id)
         auth = self._auth_for(repo.credential_id)
         await self._git.mirror(repo_id, repo.url, auth)
@@ -587,7 +642,10 @@ class RepositoryStore:
             apart, why_not = False, None
             if category is Category.INTEGRATION:
                 apart, why_not = self._runs_apart(repo)
+                review = await self._review(repo, sha, layout, staging)
+                self._check_packages(repo, target, review, book)
                 if apart:
+                    repo = self._allow(repo, target, review, access)
                     layout = isolate.apart(layout, self._targets, Path(tmp) / "stand-ins")
                 else:
                     layout = isolate.together(layout, self._targets)
@@ -710,6 +768,46 @@ class RepositoryStore:
             except HomeAssistantError as err:
                 return f"it applies after a restart of Home Assistant ({err})"
         return None
+
+    def _check_packages(self, repo: Repo, target: Target, review: Review, book: AgeBook) -> None:
+        """The minimum release age is there because something bad is found out after some days. The
+        packages that come along are no different."""
+        if not book.enforced or target.sha == repo.installed_ref:
+            return
+        for package in review.packages:
+            what = f"{package.name} {package.version or ''}".strip()
+            verdict = book.judge(target.sha, package.uploaded, "its upload to the package index")
+            if verdict.eligible:
+                continue
+            if package.uploaded is None:
+                raise RepositoryError(
+                    f"{target.version} needs {what}, and how long that has been public is unknown "
+                    f"({package.problem}). Try again later, or add an exception for commit "
+                    f"{target.sha}"
+                )
+            raise TooYoung(repo.slug, f"{what}, which {target.version} needs,", verdict)
+
+    def _allow(
+        self, repo: Repo, target: Target, review: Review, access: dict[str, Any] | None
+    ) -> Repo:
+        if self._reviewer is None and access is None:
+            return repo  # nobody has looked, so there is nothing to go by
+        wants = suggest(review)
+        if access is not None:
+            # What was there to be seen and was not given has been refused, and is not asked again.
+            refused = {n for kind in ("permissions", "devices") for n in wants[kind]
+                       if n not in access.get(kind, ())}  # fmt: skip
+            refused |= {h for h in wants["network"]["hosts"]
+                        if h not in (access.get("network") or {}).get("hosts", ())}  # fmt: skip
+            access = {**access, "refused": sorted(refused)}
+        elif repo.access is None:
+            access = {**wants, "permissions": [], "refused": wants["permissions"]}
+        elif more := asks_for_more(review, repo.access):
+            raise AsksForMore(repo.slug, target.version, more)
+        else:
+            return repo
+        self._db.execute("UPDATE repos SET access = ? WHERE id = ?", (json.dumps(access), repo.id))
+        return self.get(repo.id)
 
     def _domains(self, repo_id: str) -> list[str]:
         """The integrations of an installed repository."""

@@ -44,6 +44,11 @@ async def async_setup(hass, config):
                 found["module"] = f"refused: {{err}}"
             except Exception as err:
                 found["module"] = type(err).__name__
+        if key := call.data.get("data"):
+            try:
+                found["data"] = str(hass.data[key])
+            except PermissionError as err:
+                found["data"] = f"refused: {{err}}"
         if action := call.data.get("action"):
             try:
                 await hass.services.async_call(action, "x", {{}}, blocking=True)
@@ -201,18 +206,21 @@ async def test_moving_in_or_out_waits_for_a_restart(hass, add_on, isolated_first
 
 
 async def test_what_it_may_do_is_up_to_the_user_and_can_change(hass, add_on) -> None:
-    asks = {"module": "homeassistant.components.hassio", "action": "shell_command"}
+    asks = {"module": "homeassistant.components.hassio", "action": "shell_command", "data": "cloud"}
+    hass.data["cloud"] = "a token"
     add_on.install("1.0.0")
     await add_entry(hass)
     found = await about(hass, **asks)
     assert "no permission for the module homeassistant.components.hassio" in found["module"]
     assert "no permission for actions of shell_command" in found["action"]
+    assert "no permission for what is kept as cloud" in found["data"]
     assert (await about(hass, action="light"))["action"] == "ServiceNotFound", "others are asked"
 
-    add_on.install("1.0.0", access={"permissions": ["supervisor", "commands"]})
+    add_on.install("1.0.0", access={"permissions": ["supervisor", "commands", "accounts"]})
     await helper().async_reload_integration(hass, "tryout")
     found = await about(hass, **asks)
     assert (found["module"], found["action"]) == ("HassioNotReadyError", "ServiceNotFound")
+    assert found["data"] == "a token"
 
 
 async def test_one_that_is_removed_is_ended(hass, add_on) -> None:

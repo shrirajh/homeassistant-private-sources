@@ -6,12 +6,13 @@ import json
 import os
 import sqlite3
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from psm.content import Targets
+from psm.content import Category, Targets
 from psm.credentials import CredentialStore
 from psm.db import Database
 from psm.gitops import Git
@@ -19,7 +20,8 @@ from psm.hass import HomeAssistant, HomeAssistantError
 from psm.helper import Helper
 from psm.installer import Installer
 from psm.keystore import LocalKeystore
-from psm.repos import RepositoryStore
+from psm.repos import AsksForMore, RepositoryError, RepositoryStore, TooYoung
+from psm.review import Package, Review, Reviewer
 from psm.vault import Vault
 
 _GIT_ENV = {
@@ -260,3 +262,85 @@ def test_what_is_installed_already_stays_as_it_is(tmp_path: Path) -> None:
     other.close()
     db.close()
     assert {r["isolated"] for r in Database(tmp_path / "old.db").all("SELECT * FROM repos")} == {1}
+
+
+# --- what it may do, decided by somebody who has seen what it wants ------------------------------
+
+
+class Reads(Reviewer):
+    """Finds what the test says, and packages of the age that it says."""
+
+    def __init__(self, found: dict, uploaded: datetime | None = None) -> None:
+        super().__init__(Path())
+        self.found, self.uploaded, self.times = found, uploaded, 0
+
+    async def review(self, category: Category, folders: list[Path]) -> Review:
+        self.times += 1
+        assert [f.name for f in folders] == ["demo"], "the integration, and not the repository"
+        problem = None if self.uploaded else "It could not be read"
+        return Review(self.found, [Package("lib", "1", self.uploaded, problem=problem)])
+
+
+LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
+WANTS = {"permissions": {"dbus": ["a.py:1"]}, "devices": {"serial": ["a.py:2"]},
+         "hosts": {"api.vendor.net": ["a.py:3"]}}  # fmt: skip
+
+
+async def test_the_first_install_gives_what_harms_nobody_and_keeps_the_rest(
+    store: RepositoryStore, source: Path
+) -> None:
+    store._reviewer = Reads(WANTS, LONG_AGO)
+    repo = await store.add(source.as_uri())
+    _, review = await store.review(repo.id)
+    await store.install(repo.id)
+    assert store._reviewer.times == 1, "it is the same commit"
+    assert store.get(repo.id).access == {
+        "permissions": [], "devices": ["serial"], "refused": ["dbus"],
+        "network": {"internet": "listed", "lan": "none", "hosts": ["api.vendor.net"]},
+    }  # fmt: skip
+    assert review.as_dict()["permissions"][0]["name"] == "dbus", "and says that it wanted this"
+
+
+async def test_an_update_that_wants_more_waits_for_somebody(
+    store: RepositoryStore, targets: Targets, source: Path
+) -> None:
+    store._reviewer = Reads(WANTS, LONG_AGO)
+    repo = await store.add(source.as_uri())
+    allowed = {"permissions": ["dbus"], "devices": [], "network": {"internet": "all"}}
+    await store.install(repo.id, access=allowed)
+    assert store.get(repo.id).access["refused"] == ["api.vendor.net", "serial"]
+    release(source, "v1.1.0")
+    await store.install(repo.id)
+    assert store.get(repo.id).installed_version == "v1.1.0", "what it wanted then, it still wants"
+
+    store._reviewer.found = {"permissions": {"dbus": [], "secrets": []}, "devices": {"serial": []}}
+    release(source, "v1.2.0")
+    with pytest.raises(AsksForMore, match=r"v1\.2\.0 asks for more .*credentials"):
+        await store.install(repo.id)
+    assert store.get(repo.id).installed_version == "v1.1.0"
+    assert "1.0.0" in (places(targets)[1] / "__init__.py").read_text(), "nothing was touched"
+    await store.install(repo.id, access={**allowed, "permissions": ["dbus", "secrets"]})
+    assert store.get(repo.id).installed_version == "v1.2.0"
+
+
+async def test_the_minimum_age_is_for_its_packages_too(
+    store: RepositoryStore, source: Path
+) -> None:
+    store._clock = lambda: datetime.now(UTC) + timedelta(days=30)
+    yesterday = store._clock() - timedelta(days=1)
+    store._reviewer = Reads({}, yesterday)
+    repo = await store.add(source.as_uri(), min_age_days=7)
+    store._db.execute("UPDATE ref_sightings SET first_seen = '2020-01-01T00:00:00+00:00'")
+    with pytest.raises(
+        TooYoung, match=r"lib 1, which v1\.0\.0 needs, has been public for 24 hours"
+    ):
+        await store.install(repo.id)
+    store._db.execute("DELETE FROM reviews")
+    store._reviewer = Reads({}, None)
+    with pytest.raises(RepositoryError, match="how long that has been public is unknown"):
+        await store.install(repo.id)
+    store.add_exception(repo.id, subprocess.run(
+        ["git", "rev-parse", "v1.0.0^{commit}"], cwd=source, capture_output=True, text=True,
+        check=True).stdout.strip(), "looked at it")  # fmt: skip
+    await store.install(repo.id)
+    assert store.get(repo.id).installed

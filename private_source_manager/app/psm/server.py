@@ -38,6 +38,7 @@ from .ingress import base_href, peer_guard
 from .installer import Installer
 from .keystore import LocalKeystore
 from .repos import RepositoryStore
+from .review import Reviewer
 from .updater import Updater
 from .vault import Vault
 
@@ -111,7 +112,10 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[HASS] = hass
     app[INSTALLER] = installer
     helper = Helper(hass, targets)
-    repos = RepositoryStore(db, credentials, git, installer, hass, targets, hosts, helper=helper)
+    reviewer = Reviewer(settings.cache_dir)
+    repos = RepositoryStore(
+        db, credentials, git, installer, hass, targets, hosts, helper=helper, reviewer=reviewer
+    )
     updater = Updater(repos, credentials, vault, hass, settings)
 
     app[HOSTS] = hosts
@@ -135,6 +139,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
             await task
     await hass.close()
     await hosts.close()
+    await reviewer.close()
     vault.shutdown()
     db.close()
 

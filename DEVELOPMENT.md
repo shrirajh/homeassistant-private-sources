@@ -145,7 +145,7 @@ workstation:
 
 ```bash
 docker build \
-  --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base-python:3.13-alpine3.23-2026.06.1 \
+  --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base-python:3.14-alpine3.23-2026.11.1 \
   -t psm-test:local private_source_manager
 ```
 

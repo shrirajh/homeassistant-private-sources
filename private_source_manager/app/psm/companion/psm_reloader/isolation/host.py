@@ -193,7 +193,7 @@ class Extension:
                     self._signals,
                     Files(self.hass, self.domain),
                     Radio(self.hass),
-                    _Data(self.hass),
+                    _Data(self.hass, allowed.data_of_others(self.access)),
                     self._mirror,
                 )
                 if _authorities:
@@ -533,23 +533,30 @@ _NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
 class _Data:
     """``hass.data``, by the entry. All at once would mean every integration's, and their code."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
-        self._data = hass.data
+    def __init__(self, hass: HomeAssistant, refused: tuple[str, ...]) -> None:
+        self._data, self._refused = hass.data, refused
+
+    def _look(self, key: Any) -> dict:
+        """An extension may have something to do with any other one, bar those with a way to
+        everything."""
+        if any(str(key) == r or str(key).startswith((r + "_", r + ".")) for r in self._refused):
+            raise PermissionError(f"This extension has no permission for what is kept as {key}")
+        return self._data
 
     def has(self, key: Any) -> bool:
         return key in self._data
 
     def get(self, key: Any) -> Any:
-        return self._data[key]
+        return self._look(key)[key]
 
     def set(self, key: Any, value: Any) -> None:
-        self._data[key] = value
+        self._look(key)[key] = value
 
     def setdefault(self, key: Any, value: Any) -> Any:
-        return self._data.setdefault(key, value)
+        return self._look(key).setdefault(key, value)
 
     def pop(self, key: Any, *default: Any) -> Any:
-        return self._data.pop(key, *default)
+        return self._look(key).pop(key, *default)
 
 
 class _Signals:

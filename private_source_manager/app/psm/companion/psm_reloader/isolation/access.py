@@ -60,6 +60,16 @@ def policy(access: dict[str, Any]) -> Policy:
     )  # fmt: skip
 
 
+def data_of_others(access: dict[str, Any]) -> tuple[str, ...]:
+    """Entries of ``hass.data`` that lead to what it has no permission for."""
+    refused: tuple[str, ...] = ()
+    if not _has(access, "supervisor"):
+        refused += ("hassio", "backup")
+    if not _has(access, "accounts"):
+        refused += ("auth", "cloud", "onboarding")
+    return refused
+
+
 def remote(access: dict[str, Any]) -> tuple[str, ...]:
     """Modules whose functions run in Home Assistant, though its own would do for most: for one
     that looks into Home Assistant's TLS context, rather than having one."""

@@ -106,6 +106,14 @@ CREATE TABLE IF NOT EXISTS release_dates (
     PRIMARY KEY (repo_id, tag)
 );
 
+-- What a commit was found to want when it was read. See review.py.
+CREATE TABLE IF NOT EXISTS reviews (
+    repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    sha     TEXT NOT NULL,
+    found   TEXT NOT NULL,
+    PRIMARY KEY (repo_id, sha)
+);
+
 -- Commits allowed in before they reach the repository's minimum release age.
 CREATE TABLE IF NOT EXISTS age_exceptions (
     repo_id  TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,

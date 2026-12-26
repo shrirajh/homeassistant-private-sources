@@ -27,7 +27,8 @@ from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
 from .hass import HomeAssistantError
 from .hosts import HostError
-from .repos import RepositoryError, TooYoung, UnknownRepository
+from .repos import AsksForMore, RepositoryError, TooYoung, UnknownRepository
+from .review import DEVICES, PERMISSIONS, asks_for_more, check_access
 from .sshkeys import InvalidKeyMaterial
 from .vault import (
     InvalidPassphrase,
@@ -80,6 +81,11 @@ async def error_middleware(request: web.Request, handler: Handler) -> web.Stream
     except TooYoung as err:
         return web.json_response(
             {"error": str(err), "code": "TooYoung", **err.as_dict()}, status=409
+        )
+    except AsksForMore as err:
+        return web.json_response(
+            {"error": str(err), "code": "AsksForMore", "version": err.version, "more": err.more},
+            status=409,
         )
     except RepositoryError as err:
         return web.json_response({"error": str(err), "code": "RepositoryError"}, status=400)
@@ -431,10 +437,48 @@ async def refresh_repo(request: web.Request) -> web.Response:
     )
 
 
+def _access(payload: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        return check_access(payload.get("access"))
+    except ValueError as err:
+        raise ApiError(400, str(err)) from err
+
+
+async def access_options(_request: web.Request) -> web.Response:
+    """What can be given to an integration that runs in a process of its own."""
+    return web.json_response({"permissions": PERMISSIONS, "devices": DEVICES})
+
+
+async def review_repo(request: web.Request) -> web.Response:
+    store = request.app[REPOS]
+    rid = request.match_info["rid"]
+    target, review = await store.review(rid, request.query.get("ref") or None)
+    access = store.get(rid).access
+    return web.json_response(
+        {
+            "version": target.version,
+            "sha": target.sha,
+            **review.as_dict(),
+            "asks_for_more": asks_for_more(review, access) if access is not None else [],
+        }
+    )
+
+
+async def put_access(request: web.Request) -> web.Response:
+    store = request.app[REPOS]
+    rid = request.match_info["rid"]
+    access = _access({"access": await body(request)})
+    before = store.get(rid).access or {}
+    note = await store.set_access(rid, {**(access or {}), "refused": before.get("refused", [])})
+    return web.json_response({"repo": store.get(rid).as_dict(), "note": note})
+
+
 async def install_repo(request: web.Request) -> web.Response:
     payload = await body(request) if request.can_read_body else {}
     store = request.app[REPOS]
-    result = await store.install(request.match_info["rid"], payload.get("ref") or None)
+    result = await store.install(
+        request.match_info["rid"], payload.get("ref") or None, access=_access(payload)
+    )
     return web.json_response(
         {
             "files": result.files,
@@ -547,6 +591,9 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/repos/{rid}/refresh", refresh_repo)
     app.router.add_post("/api/repos/{rid}/install", install_repo)
     app.router.add_post("/api/repos/{rid}/uninstall", uninstall_repo)
+    app.router.add_get("/api/repos/{rid}/review", review_repo)
+    app.router.add_put("/api/repos/{rid}/access", put_access)
+    app.router.add_get("/api/access", access_options)
 
     app.router.add_get("/api/theme", get_theme)
     app.router.add_post("/api/updates/check", check_updates)

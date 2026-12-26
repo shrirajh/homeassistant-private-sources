@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from .config import Settings
 from .credentials import CredentialStore, UnknownCredential
 from .hass import HomeAssistant
-from .repos import Repo, RepositoryStore
+from .repos import AsksForMore, Repo, RepositoryStore
 from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,7 +25,11 @@ class UpdateSummary:
     skipped_locked: int = 0
     updates: list[str] = field(default_factory=list)
     upgraded: list[str] = field(default_factory=list)
+    #: Of those, the ones that Home Assistant has loaded already.
+    loaded: list[str] = field(default_factory=list)
     held_back: list[str] = field(default_factory=list)
+    #: Not installed, for they want something that nobody has said they may.
+    asking: dict[str, list[str]] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
@@ -34,7 +38,9 @@ class UpdateSummary:
             "skipped_locked": self.skipped_locked,
             "updates": self.updates,
             "upgraded": self.upgraded,
+            "loaded": self.loaded,
             "held_back": self.held_back,
+            "asking": self.asking,
             "failed": self.failed,
         }
 
@@ -122,12 +128,17 @@ class Updater:
 
     async def _auto_update(self, repo: Repo, summary: UpdateSummary) -> None:
         try:
-            await self._repos.install(repo.id)
+            result = await self._repos.install(repo.id)
+        except AsksForMore as err:
+            summary.asking[f"{repo.slug} {err.version}"] = err.more
+            return
         except Exception as err:  # noqa: BLE001 - a failed upgrade must not stop the sweep
             _LOGGER.warning("Auto update of %s failed: %s", repo.slug, err)
             summary.failed[repo.slug] = str(err)
             return
         summary.upgraded.append(repo.slug)
+        if result.reloaded:
+            summary.loaded.append(repo.slug)
         summary.updates.remove(f"{repo.slug} {repo.available_version}")
 
     async def _announce(self, summary: UpdateSummary) -> None:
@@ -147,10 +158,24 @@ class Updater:
 
         if summary.upgraded:
             lines = "\n".join(f"- {slug}" for slug in summary.upgraded)
+            waiting = [slug for slug in summary.upgraded if slug not in summary.loaded]
+            then = "They are running already."
+            if waiting:
+                then = f"Restart Home Assistant to load {', '.join(waiting)}."
             await self._hass.notify(
                 "Private sources updated",
-                f"Installed updates for:\n{lines}\n\nRestart Home Assistant to load them.",
+                f"Installed updates for:\n{lines}\n\n{then}",
                 "psm_auto_updated",
+            )
+
+        if summary.asking:
+            lines = "\n".join(f"- {what}: {'; '.join(more)}"
+                              for what, more in summary.asking.items())  # fmt: skip
+            await self._hass.notify(
+                "Updates that ask for more",
+                f"These were not installed, for they want something they were not given:\n{lines}"
+                "\n\nInstall them in the Private Sources panel, if that is all right.",
+                "psm_asking",
             )
 
         await self._announce_lock(summary)
