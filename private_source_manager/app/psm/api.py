@@ -556,6 +556,73 @@ async def remove_certificate(request: web.Request) -> web.Response:
     return await _certificates(request, await certificates.apply())
 
 
+def _agent_command(about: dict[str, Any]) -> str | None:
+    """What somebody types on another machine to have it run integrations."""
+    if not about.get("url"):
+        return None
+    url = f"{about['url'].rstrip('/')}{about['path']}"
+    fetch = (
+        "[ -f /data/agent.pyz ] || { wget -qO /data/new "
+        f'"{url}" && echo "{about["sha256"]}  /data/new" | sha256sum -c '
+        "&& mv /data/new /data/agent.pyz; }; exec python3 /data/agent.pyz /data"
+    )
+    image = f"ghcr.io/home-assistant/home-assistant:{about['home_assistant']}"
+    return (
+        "docker run -d --name psm-agent --restart unless-stopped --privileged --network host "
+        f"-v psm-agent:/data --entrypoint sh {image} -c '{fetch}'"
+    )
+
+
+async def list_machines(request: web.Request) -> web.Response:
+    about = await request.app[HASS].machines()
+    used: dict[str, list[str]] = {}
+    for repo in request.app[REPOS].list():
+        if repo.machine:
+            used.setdefault(repo.machine, []).append(repo.slug)
+    return web.json_response(
+        {
+            "machines": [{**m, "used_by": used.get(m["name"], [])} for m in about["machines"]],
+            "home_assistant": about["home_assistant"],
+            "port": about["port"],
+            "command": _agent_command(about),
+        }
+    )
+
+
+async def pair_machine(request: web.Request) -> web.Response:
+    payload = await body(request)
+    port = payload.get("port")
+    if not isinstance(port, int) or not 0 < port < 65536:
+        raise ApiError(400, "port must be a number from 1 to 65535")
+    await request.app[HASS].pair_machine(
+        field(payload, "name"), field(payload, "address"), port, field(payload, "code")
+    )
+    return await list_machines(request)
+
+
+async def forget_machine(request: web.Request) -> web.Response:
+    name = request.match_info["name"]
+    using = [r.slug for r in request.app[REPOS].list() if r.machine == name]
+    if using:
+        raise ApiError(409, f"{', '.join(using)} would have nowhere to run. Move them first")
+    await request.app[HASS].forget_machine(name)
+    return await list_machines(request)
+
+
+async def put_machine(request: web.Request) -> web.Response:
+    """Which one an integration runs on."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    name = (await body(request)).get("machine")
+    if name is not None and not isinstance(name, str):
+        raise ApiError(400, "machine must be a name, or null for this one")
+    if name:
+        known = [m["name"] for m in (await request.app[HASS].machines())["machines"]]
+        if name not in known:
+            raise ApiError(404, f"There is no machine called {name}")
+    note = await store.set_machine(rid, name)
+    return web.json_response({"repo": store.get(rid).as_dict(), "note": note})
+
+
 async def list_hacs(request: web.Request) -> web.Response:
     """What HACS has installed, and what of that is managed from here by now."""
     installed = await asyncio.to_thread(request.app[HACS].installed)
@@ -623,6 +690,10 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/core/restart", restart_core)
     app.router.add_get("/api/helper", helper_status)
     app.router.add_post("/api/helper/install", install_helper)
+    app.router.add_get("/api/machines", list_machines)
+    app.router.add_post("/api/machines", pair_machine)
+    app.router.add_delete("/api/machines/{name}", forget_machine)
+    app.router.add_put("/api/repos/{rid}/machine", put_machine)
     app.router.add_get("/api/hacs", list_hacs)
     app.router.add_post("/api/hacs/{hid}/take-over", take_over)
     app.router.add_get("/api/certificates", list_certificates)

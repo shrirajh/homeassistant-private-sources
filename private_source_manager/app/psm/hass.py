@@ -123,6 +123,19 @@ class HomeAssistant:
         """Ask the helper to end the process of an integration that has been removed."""
         await self._command({"type": "psm_reloader/stop", "domain": domain})
 
+    async def machines(self) -> dict[str, Any]:
+        """Other machines that integrations can run on, and what it takes to start one."""
+        return await self._command({"type": "psm_reloader/machines"})
+
+    async def pair_machine(self, name: str, address: str, port: int, code: str) -> dict[str, Any]:
+        return await self._command(
+            {"type": "psm_reloader/pair", "name": name, "address": address, "port": port,
+             "code": code}
+        )  # fmt: skip
+
+    async def forget_machine(self, name: str) -> None:
+        await self._command({"type": "psm_reloader/forget_machine", "name": name})
+
     async def release_from_hacs(self, ident: str) -> bool:
         """Have HACS forget that it has installed something. False if there is no HACS running."""
         answer = await self._command(

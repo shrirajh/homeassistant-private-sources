@@ -63,16 +63,10 @@ COMMON: Final = (
 # ------------------------------------------------------------------ in that process --
 
 
-def run() -> None:
-    """``python -c BOOT HELPER FD [MODULE...]``"""
+def become_a_nursery() -> None:
+    """Everything is loaded, and from here on there are only copies."""
     import ctypes
 
-    from . import guest
-
-    sys.path.pop(0)  # where this is from. The extension's modules must not be mixed up with ours
-    control = socket.socket(fileno=int(sys.argv[1]))
-    gc.disable()
-    guest.prepare([*COMMON, *sys.argv[2:]])
     prctl = ctypes.CDLL(None).prctl
     prctl(15, b"psm:nursery", 0, 0, 0)  # its name in lists of processes
     prctl(36, 1, 0, 0, 0)  # orphaned grandchildren come to us
@@ -83,6 +77,17 @@ def run() -> None:
     gc.freeze()
     if (threads := threading.active_count()) > 1:
         sys.stderr.write(f"{threads} threads are running, of which copies will have one\n")
+
+
+def run() -> None:
+    """``python -c BOOT HELPER FD [MODULE...]``"""
+    from . import guest
+
+    sys.path.pop(0)  # where this is from. The extension's modules must not be mixed up with ours
+    control = socket.socket(fileno=int(sys.argv[1]))
+    gc.disable()
+    guest.prepare([*COMMON, *sys.argv[2:]])
+    become_a_nursery()
     control.send(b"{}")
     #: With what each of them has of the network, if that is less than everything.
     children: dict[int, network.Group | None] = {}
@@ -198,12 +203,17 @@ def _grow_up(
     os.write(tell, (json.dumps({"missing": missing}) + "\n").encode())
     os.close(tell)
     os.environ.update(environment)
+    settle_in(domain)
+    guest.work(socket.socket(fileno=link), domain, code, wanted)
+    os._exit(0)
+
+
+def settle_in(domain: str) -> None:
+    """A copy, about to become a process of its own."""
     with contextlib.suppress(OSError):
         Path("/proc/self/comm").write_text(f"psm:{domain}"[:15])
     _differ()
     gc.enable()
-    guest.work(link, domain, code, wanted)
-    os._exit(0)
 
 
 def _differ() -> None:

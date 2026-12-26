@@ -17,6 +17,7 @@ Home Assistant trust the certificate authorities that the add-on keeps (see cert
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import logging
 import shutil
@@ -58,7 +59,8 @@ class ReloadError(Exception):
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Before any integration that runs in a process of its own, for they all depend on this."""
-    for command in (ws_info, ws_reload, ws_stop, ws_certificates, ws_release_from_hacs):
+    for command in (ws_info, ws_reload, ws_stop, ws_certificates, ws_release_from_hacs,
+                    ws_machines, ws_pair, ws_forget_machine):  # fmt: skip
         websocket_api.async_register_command(hass, command)
     state = hass.data.setdefault(DOMAIN, {})
     state.update(lock=asyncio.Lock(), manager=None)
@@ -70,7 +72,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     folder = Path(hass.config.path(CERTIFICATES))
     state["manager"] = manager = Manager(hass, lambda room: certificates_for(folder, room))
     await manager.async_load()
+    _serve_agent(hass)
     return True
+
+
+def _serve_agent(hass: HomeAssistant) -> None:
+    """What another machine runs. Whoever starts it there has its checksum from the add-on."""
+    if hass.http is None:
+        return
+    from aiohttp import web
+    from homeassistant.components.http import HomeAssistantView
+
+    from .isolation.agent import make_bundle
+    from .isolation.manager import AGENT_PATH
+
+    class AgentView(HomeAssistantView):
+        url, name, requires_auth = AGENT_PATH, "api:psm_reloader:agent", False
+
+        async def get(self, request: web.Request) -> web.Response:
+            body = await hass.async_add_executor_job(make_bundle)
+            return web.Response(body=body, content_type="application/zip")
+
+    hass.http.register_view(AgentView())
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -183,6 +206,57 @@ async def ws_stop(
     """End the process of an integration that is not there any more."""
     if (manager := hass.data[DOMAIN].get("manager")) is not None:
         await manager.async_drop(msg["domain"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/machines"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_machines(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Other machines that extensions can run on."""
+    if (manager := hass.data[DOMAIN]["manager"]) is None:
+        connection.send_error(msg["id"], "not_possible", "extensions cannot run on their own here")
+        return
+    connection.send_result(msg["id"], await manager.async_machines())
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "psm_reloader/pair", vol.Required("name"): str,
+     vol.Required("address"): str, vol.Required("port"): int, vol.Required("code"): str}
+)  # fmt: skip
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_pair(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    from .isolation.machines import MachineError
+
+    machines = hass.data[DOMAIN]["manager"].machines
+    try:
+        about = await hass.async_add_executor_job(
+            machines.pair, msg["name"], msg["address"], msg["port"], msg["code"]
+        )
+    except MachineError as err:
+        connection.send_error(msg["id"], "not_paired", str(err))
+        return
+    connection.send_result(msg["id"], about)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "psm_reloader/forget_machine", vol.Required("name"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_forget_machine(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    from .isolation.machines import MachineError
+
+    with contextlib.suppress(MachineError):
+        machines = hass.data[DOMAIN]["manager"].machines
+        await hass.async_add_executor_job(machines.forget, msg["name"])
     connection.send_result(msg["id"])
 
 

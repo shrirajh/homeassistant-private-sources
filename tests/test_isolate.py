@@ -127,7 +127,7 @@ async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
     assert manifest["requirements"] == ["x==1"], "Home Assistant installs them as ever"
     assert "psm_reloader" not in (code / "manifest.json").read_text()
     settings = json.loads((targets.ha_config_dir / "psm_isolated/demo/isolation.json").read_text())
-    assert settings == {"domain": "demo", "access": {}}
+    assert settings == {"domain": "demo", "access": {}, "machine": None}
 
     assert hass.reloads == ["demo"] and result.reloaded, "without the repository's permission"
     repo = store.get(repo.id)

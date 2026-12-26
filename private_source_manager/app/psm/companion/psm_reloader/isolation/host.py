@@ -26,12 +26,15 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import dispatcher, entity_platform
 
 from . import access as allowed
 from . import network
 from .files import Files
 from .link import GuestLost, Link, _find
+from .machines import Machine, MachineError, Machines, RemoteWorker
+from .machines import async_worker as async_remote_worker
 from .names import Names, servers
 from .nursery import Nursery, NurseryError, Worker
 from .radio import Radio
@@ -96,6 +99,8 @@ class Extension:
         ping_every: float = PING_EVERY,
         environment: Callable[[Path], dict[str, str]] = lambda _room: {},
     ) -> None:  # fmt: skip
+        #: The name of the machine that it runs on, if that is another one.
+        self.machine: str | None = None
         #: What the user lets it do. See ``access``. Another one counts from the next process on.
         self.access = access or {}
         #: Modules whose functions are to run in Home Assistant, besides those it has access for.
@@ -113,7 +118,7 @@ class Extension:
         self._deadline, self._silence, self._ping_every = deadline, silence, ping_every
         self.link: Link | None = None
         self.runtime: Any = None
-        self.process: Worker | None = None
+        self.process: Worker | RemoteWorker | None = None
         self._starting: asyncio.Task | None = None
         self._pinging: asyncio.TimerHandle | None = None
         self._ending: set[asyncio.Task] = set()
@@ -151,31 +156,12 @@ class Extension:
         self._starting = None
 
     async def _start(self) -> Any:
-        ours, theirs = socket.socketpair()
-
-        def prepare() -> tuple[dict, dict[str, str]]:
-            if self._room is None:
-                self._room = tempfile.TemporaryDirectory(prefix="psm-")
-            own = str(self.code / "custom_components" / self.domain)
-            limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
-            self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
-            given = allowed.environment(self.access) | self._environment(Path(self._room.name))
-            return limits, given
-
-        limits, environment = await self.hass.async_add_executor_job(prepare)
-        reach = await self._async_reach()
-        try:
-            with theirs:
-                self.process = process = await _nursery_of(self.hass).async_worker(
-                    theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
-                    room=self._room.name, limits=limits, reach=reach,
-                    wanted=[*self._remote, *allowed.remote(self.access)],
-                    environment=environment,
-                )  # fmt: skip
-        except NurseryError as err:
-            ours.close()
-            self._says.close()
-            raise GuestLost(f"{self.domain} could not be started: {err}") from err
+        web_at = None
+        if self.machine is None:
+            ours, process = await self._async_here()
+        else:
+            ours, process, web_at = await self._async_there(self.machine)
+        self.process = process
         if process.missing:
             missing = "; ".join(process.missing)
             _LOGGER.warning("%s is not fully confined: %s", self.domain, missing)
@@ -194,7 +180,7 @@ class Extension:
                 await runtime.async_begin(
                     self.hass,
                     self.hass.config.config_dir,
-                    *self._web(),
+                    *self._web(web_at),
                     _logged,
                     self._signals,
                     Files(self.hass, self.domain),
@@ -214,7 +200,8 @@ class Extension:
         self.runtime = runtime
         self._well_since = time.monotonic()
         self._ping(link)
-        _LOGGER.info("%s runs in process %d", self.domain, process.pid)
+        where = f"on {self.machine}" if self.machine else f"in process {process.pid}"
+        _LOGGER.info("%s runs %s", self.domain, where)
         return runtime
 
     async def _async_reach(self) -> dict[str, Any] | None:
@@ -247,14 +234,64 @@ class Extension:
             "addresses": sorted(set(table.turned_away())) if table is not None else [],
         }
 
-    def _web(self) -> tuple[Front, str]:
+    async def _async_here(self) -> tuple[socket.socket, Worker]:
+        ours, theirs = socket.socketpair()
+
+        def prepare() -> tuple[dict, dict[str, str]]:
+            room = self._make_room()
+            own = str(self.code / "custom_components" / self.domain)
+            limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
+            self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
+            return limits, allowed.environment(self.access) | self._environment(Path(room))
+
+        limits, environment = await self.hass.async_add_executor_job(prepare)
+        reach = await self._async_reach()
+        try:
+            with theirs:
+                return ours, await _nursery_of(self.hass).async_worker(
+                    theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
+                    room=self._room.name, limits=limits, reach=reach, environment=environment,
+                    wanted=[*self._remote, *allowed.remote(self.access)],
+                )  # fmt: skip
+        except NurseryError as err:
+            ours.close()
+            self._says.close()
+            raise GuestLost(f"{self.domain} could not be started: {err}") from err
+
+    async def _async_there(self, machine: str) -> tuple[socket.socket, RemoteWorker, str]:
+        """On another machine. Under the same path as here, so that both mean the same files."""
+
+        def find() -> tuple[Machine, str]:
+            config = Path(self.hass.config.config_dir)
+            return Machines(config).get(machine), self._make_room()
+
+        self._says = None
+        try:
+            there, room = await self.hass.async_add_executor_job(find)
+            connection, worker, web_at = await async_remote_worker(
+                there, self.hass.async_add_executor_job, domain=self.domain,
+                config=self.hass.config.config_dir, code=self.code, access=self.access,
+                wanted=[*self._remote, *allowed.remote(self.access)], room=room,
+            )  # fmt: skip
+        except MachineError as err:
+            raise GuestLost(f"{self.domain} could not be started: {err}") from err
+        return connection, worker, web_at
+
+    def _make_room(self) -> str:
+        if self._room is None:
+            self._room = tempfile.TemporaryDirectory(prefix="psm-")
+        return self._room.name
+
+    def _web(self, there: str | None) -> tuple[Front, str]:
         """Where this process is to listen. In a directory that nobody else may look into."""
         path = f"{self._room.name}/{self.process.pid}"
+        if there is not None:
+            path = str(self.process.tunnel.path)
         if self._front is None:
             self._front = Front(self.hass, path)
         else:
             self._front.moved(path)
-        return self._front, path
+        return self._front, there or path
 
     def _mirror(self) -> None:
         """Have the extension know every state, from now on until it ends."""
@@ -345,6 +382,11 @@ class Extension:
                 entity.async_write_ha_state()  # which now says that it is unavailable
         self._deaths = 1 if well else self._deaths + 1
         lost = [i for i, by in self._entries.items() if by is link]
+        if self.machine is not None:
+            # A cable, a power cut: it will be there again, and nobody needs to look after that.
+            pause = min(60.0, 5.0 * (self._deaths - 1))
+            self.hass.loop.call_later(pause, self._reload, lost)
+            return
         if self._deaths > len(PAUSES):
             _LOGGER.error("%s has failed %d times in a row and is not started again. Reload it to "
                           "try once more", self.domain, self._deaths)  # fmt: skip
@@ -371,6 +413,8 @@ class Extension:
             worker.ended(5.0)
 
         def said() -> str:
+            if says is None:
+                return worker.words
             with says:
                 says.seek(0)
                 return says.read().decode("utf-8", "replace")[-8000:]
@@ -476,7 +520,12 @@ class Extension:
             return await self.hass.config_entries.async_unload_platforms(
                 entry, {p.domain for p in mine}
             )
-        runtime = await self.async_ready()
+        try:
+            runtime = await self.async_ready()
+        except GuestLost as err:
+            if package and name == "async_setup_entry":
+                raise ConfigEntryNotReady(str(err)) from err  # so that it is tried again
+            raise
         if package and name in ("async_setup", "setup"):
             self._setup = (module, name, args)
         found = await self._call(runtime, module, name, args)

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS repos (
     isolation_active  INTEGER NOT NULL DEFAULT 0,
     isolation_note    TEXT,
     access            TEXT,
+    machine           TEXT,
     held_back_version TEXT,
     held_back_ref     TEXT,
     held_back_until   TEXT,
@@ -141,6 +142,7 @@ _ADDED_REPO_COLUMNS: tuple[tuple[str, str], ...] = (
     ("isolation_active", "INTEGER NOT NULL DEFAULT 0"),
     ("isolation_note", "TEXT"),
     ("access", "TEXT"),
+    ("machine", "TEXT"),
 )
 
 

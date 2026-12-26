@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import sys
@@ -11,15 +12,19 @@ from pathlib import Path
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, __version__
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 
-from . import host
+from . import agent, host
+from .machines import Machine, MachineError, Machines
 
 _LOGGER = logging.getLogger(__name__)
 
 FOLDER: Final = "psm_isolated"  # in the configuration directory, and the add-on's to write
 SETTINGS: Final = "isolation.json"
+#: What another machine runs is fetched from here. Nothing in it is a secret.
+AGENT_PATH: Final = "/api/psm_reloader/agent.pyz"
 
 
 class Manager:
@@ -27,6 +32,7 @@ class Manager:
         self._hass, self._environment = hass, environment
         self._folder = Path(hass.config.path(FOLDER))
         self.extensions: dict[str, host.Extension] = {}
+        self.machines = Machines(Path(hass.config.config_dir))
         host._find_extension = self._find
 
     async def async_load(self) -> None:
@@ -52,6 +58,7 @@ class Manager:
                 self._hass, domain, self._folder / domain, environment=self._environment
             )
         extension.access = settings.get("access") or {}
+        extension.machine = settings.get("machine")
         return extension
 
     async def async_renew(self, domain: str, forget: Any) -> int | None:
@@ -97,6 +104,33 @@ class Manager:
             with contextlib.suppress(Exception):
                 await self.async_drop(domain)
 
+    # --- other machines ---------------------------------------------------------------------
+
+    async def async_machines(self) -> dict[str, Any]:
+        """Those there are, whether they answer, and how to start another one."""
+
+        def look(machine: Machine) -> dict[str, Any]:
+            try:
+                return {**machine.as_dict(), **machine.about(), "problem": None}
+            except MachineError as err:
+                return {**machine.as_dict(), "problem": str(err)}
+
+        run = self._hass.async_add_executor_job
+        machines = await run(self.machines.all)
+        bundle = await run(agent.make_bundle)
+        return {
+            "machines": await asyncio.gather(*(run(look, m) for m in machines)),
+            "home_assistant": __version__, "port": agent.PORT,
+            "sha256": hashlib.sha256(bundle).hexdigest(), "path": AGENT_PATH, "url": self._url(),
+        }  # fmt: skip
+
+    def _url(self) -> str | None:
+        """Where another machine in the house finds this Home Assistant."""
+        try:
+            return get_url(self._hass, allow_cloud=False, prefer_external=False)
+        except NoURLAvailableError:
+            return None
+
     async def async_about(self) -> dict[str, dict[str, Any]]:
         """For the add-on's page."""
 
@@ -106,6 +140,7 @@ class Manager:
                 worker = extension.process
                 found[domain] = {
                     "running": extension.runtime is not None,
+                    "machine": extension.machine,
                     "pid": worker.pid if worker else None,
                     "memory": worker.memory() if worker else None,
                     "not_confined": worker.missing if worker else [],

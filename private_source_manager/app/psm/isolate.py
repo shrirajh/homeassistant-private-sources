@@ -81,12 +81,15 @@ def together(plan: Plan, targets: Targets) -> Plan:
     )
 
 
-def write_settings(targets: Targets, domain: str, access: dict[str, Any]) -> None:
-    """For the helper to read when it starts the process."""
+def write_settings(
+    targets: Targets, domain: str, access: dict[str, Any], machine: str | None = None
+) -> None:
+    """For the helper to read when it starts the process. ``machine`` is where, if not here."""
     path = folder(targets, domain) / SETTINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_suffix(".tmp")
-    fresh.write_text(json.dumps({"domain": domain, "access": access}, indent=2), encoding="utf-8")
+    settings = {"domain": domain, "access": access, "machine": machine}
+    fresh.write_text(json.dumps(settings, indent=2), encoding="utf-8")
     os.replace(fresh, path)
 
 

@@ -691,7 +691,7 @@ def _compile(code: str) -> None:
     os.waitpid(child, 0)
 
 
-def work(descriptor: int, domain: str, code: str, wanted: list[str]) -> None:
+def work(connection: socket.socket, domain: str, code: str, wanted: list[str]) -> None:
     """Be the process of this extension, until Home Assistant is gone or has had enough of it."""
     global runtime, _wanted
     # From C, so that it also works when Python no longer gets a turn.
@@ -711,8 +711,7 @@ def work(descriptor: int, domain: str, code: str, wanted: list[str]) -> None:
     async def main() -> None:
         global runtime
         over = asyncio.Event()
-        link = Link(socket.socket(fileno=descriptor), host=False, importable=importable,
-                    lost=lambda _why: over.set())  # fmt: skip
+        link = Link(connection, host=False, importable=importable, lost=lambda _why: over.set())
         runtime = Runtime(link, domain)
         await over.wait()
 

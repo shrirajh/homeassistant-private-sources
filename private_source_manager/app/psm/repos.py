@@ -241,6 +241,8 @@ class Repo:
     isolation_note: str | None = None
     #: What it may do there, as the user has it. See access.py.
     access: dict[str, Any] | None = None
+    #: The machine that its process runs on, if that is another one.
+    machine: str | None = None
     age_exceptions: tuple[AgeException, ...] = ()
 
     @property
@@ -304,6 +306,7 @@ class Repo:
             "isolation_active": self.isolation_active,
             "isolation_note": self.isolation_note,
             "access": self.access,
+            "machine": self.machine,
         }
 
 
@@ -312,7 +315,7 @@ SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref
        installed_ref, installed_version, available_version, available_ref, pinned_label,
        auto_update, hot_reload, min_age_days, held_back_version, held_back_ref,
        held_back_until, last_observed, hacs_json, last_checked, last_error, isolated,
-       isolation_active, isolation_note, access
+       isolation_active, isolation_note, access, machine
   FROM repos
 """
 
@@ -347,6 +350,7 @@ def _to_repo(row, exceptions: tuple[AgeException, ...] = ()) -> Repo:
         isolation_active=bool(row["isolation_active"]),
         isolation_note=row["isolation_note"],
         access=json.loads(row["access"]) if row["access"] else None,
+        machine=row["machine"],
         age_exceptions=exceptions,
     )
 
@@ -822,11 +826,23 @@ class RepositoryStore:
             "UPDATE repos SET access = ?, updated_at = datetime('now') WHERE id = ?",
             (json.dumps(access) if access is not None else None, repo_id),
         )
+        return await self._apply(repo_id)
+
+    async def set_machine(self, repo_id: str, machine: str | None) -> str | None:
+        """Which machine an integration runs on. None is the one that Home Assistant is on."""
+        self._db.execute(
+            "UPDATE repos SET machine = ?, updated_at = datetime('now') WHERE id = ?",
+            (machine or None, repo_id),
+        )
+        return await self._apply(repo_id)
+
+    async def _apply(self, repo_id: str) -> str | None:
+        """What has been set for the process of an integration."""
         repo = self.get(repo_id)
         if not repo.isolation_active:
             return None
         for domain in self._domains(repo_id):
-            isolate.write_settings(self._targets, domain, repo.access or {})
+            isolate.write_settings(self._targets, domain, repo.access or {}, repo.machine)
             try:
                 await self._hass.reload_integration(domain)
             except HomeAssistantError as err:
@@ -891,7 +907,7 @@ class RepositoryStore:
     def _settle(self, repo: Repo, layout: Plan, apart: bool) -> None:
         for domain in layout.domains:
             if apart:
-                isolate.write_settings(self._targets, domain, repo.access or {})
+                isolate.write_settings(self._targets, domain, repo.access or {}, repo.machine)
             else:
                 isolate.clear(self._targets, domain, moved=True)
 

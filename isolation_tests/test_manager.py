@@ -65,6 +65,22 @@ async def async_setup(hass, config):
                 found["module"] = f"refused: {{err}}"
             except Exception as err:
                 found["module"] = type(err).__name__
+        if name := call.data.get("imports"):
+            found["imports"] = __import__(name).WORD
+        if name := call.data.get("write"):
+            with open(hass.config.path(name), "w") as file:
+                file.write("x")
+        if call.data.get("page"):
+            from aiohttp import web
+            from homeassistant.components.http import HomeAssistantView
+
+            class Page(HomeAssistantView):
+                url, extra_urls, name = "/tryout", ["/tryout/{{rest:.*}}"], "tryout"
+
+                async def get(self, request, rest=""):
+                    return web.Response(body=b"x" * int(rest))
+
+            hass.http.register_view(Page())
         if places := call.data.get("reach"):
             found["reach"] = {{p: await reach(hass, p) for p in places}}
         if key := call.data.get("data"):
@@ -99,14 +115,17 @@ class AddOn:
         self.targets = Targets(config, config / "addons")
         self.config = config
 
-    def install(self, version: str, *, isolated: bool = True, access: dict | None = None) -> None:
+    def install(
+        self, version: str, *, isolated: bool = True, access: dict | None = None,
+        machine: str | None = None, requirements: list[str] | None = None,
+    ) -> None:  # fmt: skip
         source = self.config / "source"
         shutil.rmtree(source, ignore_errors=True)
         source.mkdir()
         (source / "manifest.json").write_text(
             json.dumps({"domain": "tryout", "name": "Tryout", "version": version, "codeowners": [],
                         "config_flow": True, "documentation": "https://example.invalid",
-                        "iot_class": "local_push"}))  # fmt: skip
+                        "iot_class": "local_push", "requirements": requirements or []}))  # fmt: skip
         text = CODE.format(version=version)
         (source / "__init__.py").write_text(text)
         (source / "config_flow.py").write_text(
@@ -125,7 +144,7 @@ class AddOn:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(path, target)
         if isolated:
-            write_settings(self.targets, "tryout", access or {})
+            write_settings(self.targets, "tryout", access or {}, machine)
         else:
             shutil.rmtree(self.config / "psm_isolated" / "tryout", ignore_errors=True)
 

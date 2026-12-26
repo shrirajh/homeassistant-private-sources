@@ -139,6 +139,7 @@ def usual(config: str, domain: str, own: str) -> dict[str, list[str]]:
                     *_private_keys()],
         "hidden": [
                    # Ways to the Supervisor, and to the machine underneath.
+                   f"{config}/psm_remote",
                    "/run/s6", "/run/os", "/run/dbus", "/run/supervisor", "/run/docker.sock"],
         # Files on a network drive may be anybody's. What is out of bounds is so by the mounts.
         "keep": ["chown", "dac_override", "fowner", "net_bind_service"],
@@ -237,6 +238,12 @@ def _arrange_devices(patterns: list[str]) -> None:
     for name, target in (("ptmx", "pts/ptmx"), ("fd", "/proc/self/fd"), ("stdin", "fd/0"),
                          ("stdout", "fd/1"), ("stderr", "fd/2")):  # fmt: skip
         os.symlink(target, f"/dev/{name}")
+
+
+def show_at(path: str, where: str) -> None:
+    """A folder somewhere else as well, for this process and those that it starts."""
+    _mount("none", "/", None, _MS_REC | _MS_PRIVATE)
+    _mount(path, where, None, _MS_BIND | _MS_REC)
 
 
 def arrange(room: str, limits: dict[str, list[str]]) -> None:
