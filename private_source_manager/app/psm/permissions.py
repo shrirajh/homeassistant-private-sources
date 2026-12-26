@@ -151,6 +151,11 @@ _BELONGS: Final = {
     "secret": "secrets", "storage": "secrets", "integration": "others", "action": "unreviewed",
     "call": "unreviewed", "start": "scripts", "topic": "mqtt",
 }  # fmt: skip
+#: Entities by the kind that has to be named. See isolation/sight.py of the helper.
+_SENSITIVE: Final = {
+    "lock": "locks", "alarm_control_panel": "locks", "camera": "cameras", "image": "cameras",
+    "person": "people", "device_tracker": "people", "calendar": "notes", "todo": "notes",
+}  # fmt: skip
 #: Those that a review does not suggest to allow.
 _RATHER_NOT: Final = frozenset({p.ident for p in ALL if p.group == "all"} | {
     "scripts", "assistant", "secrets", "others", "dbus", "raw_network"})  # fmt: skip
@@ -251,8 +256,11 @@ def _has(access: dict[str, Any], want: Want) -> bool:
             return True
         return allows_host(list(network.get("hosts") or ()), name)
     if ident in ("see", "control"):
-        # With a list somebody has said which ones, and that was the answer.
-        return any(n.startswith(f"{ident}:") for n in has)
+        # All of them, but for the kinds that this does not mean unless they are named.
+        what = name.removeprefix(f"{ident}:").removeprefix("type:")
+        kind = _SENSITIVE.get(what.partition(".")[0])
+        return f"{ident}:*" in has and (
+            kind is None or kind in ((access.get(ident) or {}).get("sens") or ()))  # fmt: skip
     if "file" in want.by:
         path, write = str(want.by["file"]), bool(want.by.get("write"))
         return "configuration" in permissions and not path.startswith((".", "/")) or any(
@@ -288,15 +296,35 @@ def asks_for_more(
     ]  # fmt: skip
 
 
-def refused_of(review: Review, access: dict[str, Any]) -> list[str]:
-    """What somebody has said no to, who has seen all that a version wants and has given it this."""
+def decided(review: Review, access: dict[str, Any]) -> dict[str, Any]:
+    """The same access, with what somebody has said no to who has seen all that a version wants and
+    has given it this. It is not asked again."""
+    has = given(access)
     refused = {*(access.get("refused") or ()), *review.of("changes")}
-    refused |= {w.name for w in wants(review) if not _has(access, w)}
-    # Nothing of these means none of these, whatever it turns out to try.
-    refused |= {f"{does}:*" for does in ("see", "control")
-                if any(n.startswith(f"{does}:") for n in refused)
-                and not any(n.startswith(f"{does}:") for n in given(access))}  # fmt: skip
-    return sorted(refused - given(access))
+    seen = set(access.get("seen") or ())
+    for want in wants(review):
+        if _has(access, want):
+            continue
+        listed = any(n.startswith(f"{want.ident}:") for n in has)
+        if want.ident in ("see", "control") and listed:
+            # Some of them, and not all. If it tries another one, that is worth a question.
+            seen.add(want.name)
+        else:
+            refused.add(want.name)
+            if want.ident in ("see", "control"):
+                refused.add(f"{want.ident}:*")  # none, whatever it turns out to try
+    return {**access, "refused": sorted(refused - has), "seen": sorted(seen - has)}
+
+
+def refuse(access: dict[str, Any], name: str, *, refused: bool = True) -> dict[str, Any]:
+    """Whether somebody has said no to one thing. It does not have it either way."""
+    kept = {k: [n for n in access.get(k) or () if n != name] for k in ("refused", "seen")}
+    if refused:
+        kind, _, rest = name.partition(":")
+        # Somebody who has chosen some has not said that there are to be no questions.
+        listed = rest == "*" and any(n.startswith(f"{kind}:") for n in given(access))
+        kept["seen" if listed else "refused"].append(name)
+    return {**access, **{k: sorted(names) for k, names in kept.items()}}
 
 
 def what_changed(before: Review, after: Review) -> dict[str, Any]:
@@ -385,15 +413,17 @@ def look(
     refused, tried = set(access.get("refused") or ()), list(asked)
     guesses = wants(review) if review is not None else []
     if how == ENFORCED:
-        known = {one["name"] for one in tried}
+        known = {one["name"] for one in tried} | set(access.get("seen") or ())
         guesses = [w for w in guesses
                    if not _has(access, w) and w.name not in refused | known]  # fmt: skip
     found = []
     for permission in ALL:
         ident = permission.ident
         wide, items = _items(ident, access)
+        # What it was refused before it was allowed is no question any more.
         open_tried = [one for one in tried if one["allowed_by"] and not one["settled"]
-                      and belongs_to(one["name"]) == ident]  # fmt: skip
+                      and belongs_to(one["name"]) == ident
+                      and not _has(access, Want(one["allowed_by"], one["name"]))]  # fmt: skip
         open_guessed = [w for w in guesses if w.ident == ident]
         allowed = wide or any(not one.get("never") for one in items)
         denied = sorted(n for n in refused if belongs_to(n) == ident)
@@ -406,9 +436,11 @@ def look(
         else:
             state = "denied" if denied else "never"
         found.append({
-            "id": ident, "state": state, "wide": wide, "items": items, "how": how,
+            "id": ident, "kind": permission.kind, "state": state, "wide": wide, "items": items,
+            "how": how,
             "asking": [{**one, "how": TRIED} for one in open_tried]
                       + [{**w.as_dict(), "how": GUESSED} for w in open_guessed],
-            "denied": denied, "used": uses.get(ident),
+            "denied": denied, "used": uses.get(ident), "scope": access.get(ident) or None
+            if permission.kind == "entities" else None,
         })  # fmt: skip
     return found

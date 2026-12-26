@@ -81,10 +81,157 @@ export interface Access {
   network: { internet: Reach; lan: Reach; hosts: string[] };
   /** Some of what is kept from everybody otherwise. */
   shares?: Partial<Shares>;
+  see?: Scope;
+  control?: Scope;
+  /** What somebody has said no to, by name. */
+  refused?: string[];
+}
+
+export type Side = "none" | "list" | "all";
+export type RuleBy = "entity" | "area" | "label" | "type" | "integration";
+export type Rule = ["allow" | "deny", RuleBy, string];
+
+/** Which entities: those of Home Assistant's own integrations, and those of other extensions. */
+export interface Scope {
+  ha: Side;
+  ext: Side;
+  rules: Rule[];
+  /** Kinds that "all" does not mean unless they are named. */
+  sens: string[];
+}
+
+export type AllowedBy = Record<string, string | boolean>;
+/** What holds an extension to its permissions, or says that it wants one. */
+export type How = "enforced" | "tried" | "guessed" | "declared" | "none";
+
+/** One of the permissions, as the add-on describes it. */
+export interface PermissionInfo {
+  id: string;
+  group: string;
+  name: string;
+  what: string;
+  warns: string;
+  /** What there is to choose. */
+  kind: "" | "entities" | "names" | "hosts" | "topics" | "files" | "devices";
+  share: string;
+}
+
+/** Where something was found in the code. */
+export interface Place {
+  file: string;
+  line: number | null;
+  column: number | null;
+  why: string | null;
+  package: string | null;
+}
+
+export interface Item {
+  text: string;
+  by?: RuleBy;
+  never?: boolean;
+  write?: boolean;
+  /** Home Assistant does what is in there. */
+  orders?: boolean;
+  allowed_by?: AllowedBy;
+}
+
+/** Something that it wants and that nobody has decided on. */
+export interface Ask {
+  id?: string;
+  name: string;
+  allowed_by: AllowedBy;
+  opens: string | null;
+  how: How;
+  wanted?: string[];
+  times?: number;
+  what?: string;
+  places?: Place[];
+  suggested?: "allow" | "deny" | "choose";
+}
+
+/** One permission of one extension. */
+export interface Entry {
+  id: string;
+  kind: PermissionInfo["kind"];
+  state: "allowed" | "asking" | "denied" | "never";
+  wide: boolean;
+  items: Item[];
+  how: How;
+  asking: Ask[];
+  denied: string[];
+  used: number | null;
+  /** Of those about entities. */
+  scope: Scope | null;
+}
+
+export interface Flag {
+  name: string;
+  means: string;
+  places: Place[];
+}
+
+/** One extension with all permissions, as they are for it. */
+export interface Overview {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  version: string | null;
+  how: How;
+  note: string | null;
+  /** What Home Assistant calls it. */
+  domains: string[];
+  permissions: Entry[];
+  blocked: Question[];
+  flags: Flag[];
+  inside: string[];
+  /** Whether its code has been read. */
+  read: boolean;
+}
+
+export interface Entity {
+  id: string;
+  name: string | null;
+  whose: string | null;
+  /** Of an extension, and not of Home Assistant's own integrations. */
+  ext: boolean;
+  areas: string[];
+  labels: string[];
+  type: string;
+  of: string;
+  sens: string | null;
+  members: string[];
+}
+
+/** By what entities can be chosen. */
+export interface Choices {
+  entities: Entity[];
+  areas: { id: string; name: string }[];
+  labels: { id: string; name: string }[];
+  extensions: { id: string; name: string }[];
+}
+
+export interface HistoryEvent {
+  at: number;
+  domain: string;
+  name?: string;
+  gained?: string[];
+  lost?: string[];
+  by?: string | null;
+  new?: boolean;
+  removed?: boolean;
 }
 
 /** The shares that are lists of names. */
-export type NamedShare = "secrets" | "storage" | "integrations" | "calls" | "actions";
+export type NamedShare =
+  | "secrets"
+  | "storage"
+  | "integrations"
+  | "calls"
+  | "actions"
+  | "starts"
+  | "hears"
+  | "topics";
 
 export interface Shares {
   /** From the configuration folder, or whole for others. */
@@ -99,8 +246,12 @@ export interface Shares {
   calls: string[];
   /** Actions that are not among those that every integration may call. */
   actions: string[];
-  /** In place of the configuration folder that everybody shares. */
-  own_folder: boolean;
+  /** Scripts, scenes and automations, and `event:` or `tag:` with a name. */
+  starts: string[];
+  /** Events of others. */
+  hears: string[];
+  /** MQTT topics, with + and #. */
+  topics: string[];
 }
 
 /** What it wanted and was not given, by what would allow it. */
@@ -160,10 +311,27 @@ export interface Review {
   }[];
   suggested: Access;
   asks_for_more: string[];
+  /** What is in its pages and cards that most do not have. */
+  flags: Flag[];
+  /** The version that is installed, if this is another one. */
+  installed: string | null;
+  /** What nobody has said yes or no to. */
+  decisions: Ask[];
+  /** Since the version that is installed. */
+  changed: {
+    packages: { name: string; from: string | null; to: string | null }[];
+    gone: string[];
+    flags: Flag[];
+  } | null;
+  changed_files: { path: string; how: "added" | "changed" | "removed" }[];
+  source_files: string[];
 }
 
 export interface AccessOptions {
-  permissions: Record<string, string>;
+  groups: { id: string; title: string }[];
+  permissions: PermissionInfo[];
+  /** Kinds of entities that are only included if they are named. */
+  kinds: Record<string, string>;
   devices: Record<string, string>;
   /** What there is to share, by its name. */
   names: Partial<Record<NamedShare, string[]>>;
@@ -335,6 +503,11 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
   return payload as T;
 }
 
+function query(values: Record<string, string | null | undefined>): string {
+  const found = Object.entries(values).filter((pair): pair is [string, string] => !!pair[1]);
+  return new URLSearchParams(found).toString();
+}
+
 export interface Theme {
   name: string | null;
   dark: boolean;
@@ -392,10 +565,19 @@ export const api = {
       request<Review>(`api/repos/${id}/review${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`),
     process: (id: string) => request<Record<string, Process>>(`api/repos/${id}/process`),
     processes: () => request<Record<string, Record<string, Process>>>("api/processes"),
-    allow: (id: string, allowed_by: Question["allowed_by"]) =>
+    allow: (id: string, allowed_by: AllowedBy[]) =>
       request<{ repo: Repo; note: string | null }>(`api/repos/${id}/allow`, "POST", { allowed_by }),
-    refuse: (id: string, name: string, refused: boolean) =>
-      request<Repo>(`api/repos/${id}/refuse`, "POST", { name, refused }),
+    refuse: (id: string, names: string[], refused = true) =>
+      request<Repo>(`api/repos/${id}/refuse`, "POST", { names, refused }),
+    permissions: (id: string) => request<Overview>(`api/repos/${id}/permissions`),
+    source: (id: string, place: Pick<Place, "file" | "package">, ref?: string) =>
+      request<{ sha: string; file: string; text: string }>(
+        `api/repos/${id}/source?${query({ file: place.file, package: place.package, ref })}`,
+      ),
+    report: (id: string, ref?: string, finding?: string) =>
+      request<{ text: string; findings: string[]; private: boolean }>(
+        `api/repos/${id}/report?${query({ ref, finding })}`,
+      ),
     entries: (id: string) => request<Entries>(`api/repos/${id}/entries`),
     setAccess: (id: string, access: Access) =>
       request<{ repo: Repo; note: string | null }>(`api/repos/${id}/access`, "PUT", access),
@@ -414,6 +596,9 @@ export const api = {
   },
 
   access: () => request<AccessOptions>("api/access"),
+  choices: () => request<Choices>("api/access/choices"),
+  history: () => request<HistoryEvent[]>("api/access/history"),
+  permissions: () => request<Overview[]>("api/permissions"),
 
   machines: {
     list: () => request<Machines>("api/machines"),

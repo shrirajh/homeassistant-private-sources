@@ -96,7 +96,8 @@ _ATTRIBUTES: Final[dict[str, str]] = {
 #: Parts of paths, in any text.
 _PATHS: Final[tuple[tuple[str, str], ...]] = (
     ("secrets.yaml", "file:secrets.yaml"), ("home-assistant_v2.db", "file:home-assistant_v2.db"),
-    ("configuration.yaml", "configuration"), ("automations.yaml", "configuration"),
+    *((f"{name}.yaml", "configuration") for name in
+      ("configuration", "automations", "scripts", "scenes", "customize", "ui-lovelace")),
     ("SUPERVISOR_TOKEN", "supervisor"), ("HASSIO_TOKEN", "supervisor"),
     ("http://supervisor", "supervisor"), ("docker.sock", "supervisor"), ("/run/dbus", "dbus"),
     ("/dev/tty", "device:serial"), ("/dev/serial", "device:serial"),

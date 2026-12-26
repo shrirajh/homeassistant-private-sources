@@ -258,7 +258,7 @@ def opens(by: dict[str, Any]) -> str | None:
         if name := by.get(kind):
             group, sign, rest = name.partition(":")
             if sign:
-                return f"{does} entities of the {group} {rest}"
+                return f"{does} entities of the {'kind' if group == 'type' else group} {rest}"
             return f"{does} {'all entities' if name == '*' else name}"
     if name := by.get("network"):
         return {"internet": "The whole internet", "lan": "Your whole home network"}.get(name)

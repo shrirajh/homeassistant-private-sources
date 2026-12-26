@@ -309,4 +309,221 @@ export const base = css`
     border-bottom: 1px solid var(--psm-line);
     vertical-align: middle;
   }
+
+  button.link {
+    border: 0;
+    padding: 0;
+    color: var(--psm-accent);
+    text-align: left;
+  }
+  :focus-visible {
+    outline: 2px solid var(--psm-accent);
+    outline-offset: 2px;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+`;
+
+/** For everything that is about permissions. */
+export const permission = css`
+  .pill.ask {
+    background: color-mix(in srgb, var(--psm-accent) 16%, transparent);
+    color: color-mix(in srgb, var(--psm-accent) 75%, var(--psm-fg));
+  }
+  .pill.wild {
+    border: 1px solid var(--psm-bad);
+    color: var(--psm-bad);
+  }
+  .pill.list {
+    border: 1px solid var(--psm-line);
+    color: var(--psm-fg);
+    white-space: normal;
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+  }
+  .mark {
+    font-size: 11px;
+    color: var(--psm-muted);
+    white-space: nowrap;
+  }
+  .mark::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: var(--psm-muted);
+  }
+  .mark.enforced::before {
+    background: var(--psm-ok);
+  }
+  .mark.tried::before {
+    background: var(--psm-accent);
+  }
+  .mark.guessed::before {
+    background: transparent;
+    border: 2px solid var(--psm-muted);
+  }
+  .mark.none::before {
+    background: var(--psm-bad);
+  }
+
+  .group > header {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding-bottom: 4px;
+  }
+  .group h2 {
+    font-size: 16px;
+  }
+  .perm {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 12px 0;
+    border-top: 1px solid var(--psm-line);
+  }
+  .perm > div:first-child {
+    flex: 1 1 340px;
+    min-width: 0;
+  }
+  .perm h3 {
+    font-size: 14px;
+  }
+  .perm p {
+    margin: 2px 0 0;
+  }
+  .perm .act {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    align-content: flex-start;
+    justify-content: flex-end;
+  }
+  @media (max-width: 600px) {
+    .perm .act {
+      justify-content: flex-start;
+    }
+    .card {
+      padding: 14px 14px;
+    }
+  }
+  .want {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--psm-accent) 7%, transparent);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .want .row {
+    margin-top: 6px;
+  }
+
+  .note {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-left: 3px solid var(--psm-warn);
+    background: color-mix(in srgb, var(--psm-warn) 9%, transparent);
+    font-size: 13px;
+  }
+  .danger-box {
+    margin: 0 0 12px;
+    padding: 14px 18px;
+    border: 2px solid var(--psm-bad);
+    border-radius: var(--psm-radius);
+    background: color-mix(in srgb, var(--psm-bad) 8%, var(--psm-card));
+  }
+  .danger-box h3 {
+    color: var(--psm-bad);
+    margin-bottom: 4px;
+  }
+  .danger-box p {
+    margin: 0;
+  }
+
+  summary {
+    cursor: pointer;
+  }
+
+  dialog {
+    width: min(720px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    padding: 0;
+    border: 1px solid var(--psm-line);
+    border-radius: var(--psm-radius);
+    background: var(--psm-card);
+    color: var(--psm-fg);
+  }
+  dialog::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+  }
+  dialog .in {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 26px);
+  }
+  dialog .body {
+    overflow: auto;
+    padding: 18px 20px;
+  }
+  dialog footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 12px 20px;
+    border-top: 1px solid var(--psm-line);
+  }
+
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--psm-line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .seg button {
+    border: 0;
+    border-radius: 0;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--psm-line);
+  }
+  .seg button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--psm-accent) 20%, transparent);
+    font-weight: 600;
+  }
+  .part {
+    padding: 12px 0;
+    border-top: 1px solid var(--psm-line);
+  }
+  .checks {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 2px 14px;
+  }
+  .checks label {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    margin: 0;
+    padding: 3px 0;
+    font-size: 13px;
+    color: var(--psm-fg);
+    overflow-wrap: anywhere;
+  }
+  .checks input,
+  input[type="radio"],
+  input[type="checkbox"] {
+    width: auto;
+    flex: none;
+  }
 `;

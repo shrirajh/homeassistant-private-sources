@@ -25,9 +25,7 @@ def peer_guard(settings: Settings):
 
     @web.middleware
     async def middleware(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if settings.dev_mode:
-            return await handler(request)
-        if request.remote != SUPERVISOR_PEER:
+        if not settings.dev_mode and request.remote != SUPERVISOR_PEER:
             _LOGGER.warning("Rejected %s %s from %s", request.method, request.path, request.remote)
             raise web.HTTPForbidden(text="Reachable through Home Assistant ingress only")
         names = (request.headers.get(f"X-Remote-User-{n}") for n in ("Display-Name", "Name"))

@@ -2,15 +2,20 @@ import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { ApiError, api, type Credential, type Info, type VaultStatus } from "./api";
 import { base, tokens } from "./styles";
+import type { Going } from "./views/acting";
 import "./views/credentials-view";
+import "./views/extension-view";
+import "./views/permissions-view";
 import "./views/repos-view";
+import "./views/review-view";
 import "./views/settings-view";
 import "./views/vault-view";
 
-type Tab = "repos" | "credentials" | "vault" | "settings";
+type Tab = "repos" | "permissions" | "credentials" | "vault" | "settings";
 
 const TABS: [Tab, string][] = [
-  ["repos", "Repositories"],
+  ["repos", "Extensions"],
+  ["permissions", "Permissions"],
   ["credentials", "Credentials"],
   ["vault", "Vault"],
   ["settings", "Settings"],
@@ -25,7 +30,7 @@ const shell = css`
     font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .page {
-    max-width: 940px;
+    max-width: 1080px;
     margin: 0 auto;
     padding: 20px 16px 48px;
   }
@@ -77,6 +82,8 @@ export class App extends LitElement {
   static styles = [tokens, base, shell];
 
   @state() private tab: Tab = "repos";
+  /** An extension, or the review of one, in place of the list. */
+  @state() private at?: Going;
   @state() private status?: VaultStatus;
   @state() private info?: Info;
   @state() private credentials: Credential[] = [];
@@ -88,6 +95,12 @@ export class App extends LitElement {
     this.addEventListener("vault-changed", (event) => {
       this.status = (event as CustomEvent<VaultStatus>).detail;
       void this.loadCredentials();
+    });
+    this.addEventListener("go", (event) => {
+      const to = (event as CustomEvent<Going>).detail;
+      this.tab = to.page === "permissions" ? "permissions" : "repos";
+      this.at = to.page === "extension" || to.page === "review" ? to : undefined;
+      window.scrollTo(0, 0);
     });
     this.addEventListener("vault-refresh", () => void this.loadStatus());
     this.addEventListener("credentials-changed", () => void this.loadCredentials());
@@ -108,7 +121,10 @@ export class App extends LitElement {
         <nav>
           ${TABS.map(
             ([id, label]) => html`
-              <button class="tab ${this.tab === id ? "active" : ""}" @click=${() => (this.tab = id)}>
+              <button class="tab ${this.tab === id ? "active" : ""}" @click=${() => {
+                this.tab = id;
+                this.at = undefined;
+              }}>
                 ${label}
                 ${id === "vault" && this.status?.passphrase_set
                   ? html`<span class="dot ${this.status.unlocked ? "ok" : "warn"}"></span>`
@@ -137,14 +153,29 @@ export class App extends LitElement {
         return html`<psm-vault-view .status=${status}></psm-vault-view>`;
       case "credentials":
         return html`<psm-credentials-view .status=${status}></psm-credentials-view>`;
+      case "permissions":
+        return html`<psm-permissions-view></psm-permissions-view>`;
       case "settings":
         return html`<psm-settings-view .info=${this.info}></psm-settings-view>`;
       default:
-        return html`<psm-repos-view
-          .status=${status}
-          .credentials=${this.credentials}
-        ></psm-repos-view>`;
+        return this.renderExtensions();
     }
+  }
+
+  private renderExtensions() {
+    const at = this.at;
+    if (at?.page === "extension") {
+      return html`<psm-extension-view
+        .rid=${at.id}
+        .tab=${at.tab ?? "permissions"}
+        .said=${at.notice ?? ""}
+        .credentials=${this.credentials}
+      ></psm-extension-view>`;
+    }
+    if (at?.page === "review") {
+      return html`<psm-review-view .rid=${at.id} .ref=${at.ref} .inside=${at.inside ?? false}></psm-review-view>`;
+    }
+    return html`<psm-repos-view .credentials=${this.credentials}></psm-repos-view>`;
   }
 
   private async bootstrap() {

@@ -214,8 +214,8 @@ class Git:
     async def changed_files(self, repo_id: str, before: str, after: str) -> list[dict[str, str]]:
         """Which files differ between two commits, and how: added, changed or removed."""
         said = await self._text(
-            ["--git-dir", str(self.mirror_path(repo_id)), "diff", "--no-renames", "--name-status",
-             "-z", before, after, "--"]
+            ["git", "--git-dir", str(self.mirror_path(repo_id)), "diff", "--no-renames",
+             "--name-status", "-z", before, after, "--"]
         )  # fmt: skip
         parts = said.split("\0")
         how = {"A": "added", "D": "removed"}

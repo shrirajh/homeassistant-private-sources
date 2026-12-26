@@ -111,7 +111,7 @@ def gained(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
         kind, _, value = name.partition(":")
         wider = {f"permission:{_WIDER.get(kind)}", f"change:{value}" if kind == "read" else ""}
         if kind == "host":
-            wider.add("network:lan" if is_near(value) else "network:internet")
+            wider.add("network:lan" if _is_near(value) else "network:internet")
         if name not in had and not wider & had.keys():
             new.append(words)
     return new + [
@@ -119,6 +119,13 @@ def gained(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
         "from it" for does, by, value in sorted(_never(before) - _never(after))
         if any(n.startswith(f"{does}:") for n in has)
     ]  # fmt: skip
+
+
+def _is_near(host: str) -> bool:
+    try:
+        return is_near(host)
+    except ValueError:
+        return False  # a name, and those are of the internet
 
 
 class History:

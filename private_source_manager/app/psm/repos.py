@@ -39,7 +39,8 @@ from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
 from .ingress import WHO
 from .installer import Installer, InstallResult, RemovalResult, sha256_file
-from .permissions import asks_for_more, open_ones, refused_of
+from .permissions import asks_for_more, decided, open_ones
+from .permissions import refuse as refuse_in
 from .review import Review, Reviewer, suggest
 from .sources import Sources
 from .vault import VaultError
@@ -891,14 +892,8 @@ class RepositoryStore:
     def refuse(self, repo_id: str, name: str, refused: bool) -> Repo:
         """Whether somebody has said no to one thing that an integration wanted. It does not have
         it either way."""
-        access = self.get(repo_id).access or {}
-        names = {n for n in access.get("refused") or () if n != name} | (
-            {name} if refused else set()
-        )
-        self._db.execute(
-            "UPDATE repos SET access = ? WHERE id = ?",
-            (json.dumps({**access, "refused": sorted(names)}), repo_id),
-        )
+        access = refuse_in(self.get(repo_id).access or {}, name, refused=refused)
+        self._db.execute("UPDATE repos SET access = ? WHERE id = ?", (json.dumps(access), repo_id))
         return self.get(repo_id)
 
     async def set_access(self, repo_id: str, access: dict[str, Any] | None) -> str | None:
@@ -959,8 +954,8 @@ class RepositoryStore:
         wants = suggest(review)
         if access is not None:
             # What was there to be seen and was not given has been refused, and is not asked again.
-            before = {"refused": (repo.access or {}).get("refused") or ()}
-            access = {**access, "refused": refused_of(review, {**before, **access})}
+            before = {k: (repo.access or {}).get(k) or () for k in ("refused", "seen")}
+            access = decided(review, {**before, **access})
         elif repo.access is None and review.of("changes"):
             # Where that is to run is not for us to decide: something that guards Home Assistant
             # would do nothing in a process of its own, and inside there is nothing it may not do.
@@ -977,6 +972,17 @@ class RepositoryStore:
             return repo
         self._db.execute("UPDATE repos SET access = ? WHERE id = ?", (json.dumps(access), repo.id))
         return self.get(repo.id)
+
+    def title(self, repo: Repo) -> str:
+        """What somebody has called it, as Home Assistant shows it, or else its repository."""
+        domains = self.domains(repo.id)
+        if len(domains) == 1:
+            path = isolate.code_of(self._targets, domains[0]) / "manifest.json"
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                name = json.loads(path.read_text(encoding="utf-8")).get("name")
+                if isinstance(name, str) and name.strip():
+                    return name.strip()[:80]
+        return repo.name
 
     def domains(self, repo_id: str) -> list[str]:
         """The integrations of an installed repository."""

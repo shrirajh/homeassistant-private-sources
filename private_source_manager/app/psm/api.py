@@ -511,8 +511,9 @@ def _overview(
             one |= {"state": "allowed" if one["id"] == "pages" else "never",
                     "wide": one["id"] == "pages", "items": []}  # fmt: skip
     return {
-        "id": repo.id, "slug": repo.slug, "name": repo.name, "category": repo.category,
+        "id": repo.id, "slug": repo.slug, "name": store.title(repo), "category": repo.category,
         "version": repo.installed_version, "how": how, "note": repo.isolation_note,
+        "domains": store.domains(repo.id),
         "permissions": entries,
         # Nothing allows these, so there is nothing to decide.
         "blocked": [one for one in tried if not one["allowed_by"]],

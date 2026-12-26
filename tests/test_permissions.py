@@ -14,9 +14,10 @@ from psm.permissions import (
     NOTHING,
     asks_for_more,
     belongs_to,
+    decided,
     look,
     open_ones,
-    refused_of,
+    refuse,
     wants,
     what_changed,
 )
@@ -81,13 +82,16 @@ def test_wildcards_and_lists_are_told_apart() -> None:
     access = check_access({
         "see": {"ha": "all", "rules": [["deny", "entity", "lock.front"]]},
         "control": {"rules": [["allow", "area", "kitchen"]]},
-        "network": {"internet": "listed", "lan": "all", "hosts": ["api.vendor.test", "192.168.1.5"]},
+        "network": {"internet": "listed", "lan": "all",
+                    "hosts": ["api.vendor.test", "192.168.1.5"]},
         "shares": {"starts": ["script.x"], "files": [{"path": "a.yaml", "write": True}]},
     })  # fmt: skip
     found = look(access, uses={"see": 5.0})
     assert of(found, "see") == {
-        "id": "see", "state": "allowed", "wide": True, "how": "enforced", "asking": [],
+        "id": "see", "kind": "entities", "state": "allowed", "wide": True, "how": "enforced",
+        "asking": [],
         "denied": [], "used": 5.0, "items": [{"text": "lock.front", "by": "entity", "never": True}],
+        "scope": access["see"],
     }  # fmt: skip
     assert not of(found, "control")["wide"] and of(found, "control")["items"][0]["by"] == "area"
     assert of(found, "lan")["wide"] and not of(found, "internet")["wide"]
@@ -114,19 +118,34 @@ def test_what_is_new_is_what_has_to_be_decided() -> None:
     assert suggested["pages"] == "deny" and suggested["see:*"] == "choose"
     assert suggested["api.vendor.test"] == "allow"
 
-    # Some of it is given. A list of entities is an answer to all that it wants of these.
+    # With some of it given all of it is decided, and what is left of that is a no.
     access = {"see": {"rules": [["allow", "area", "kitchen"]]},
               "network": {"internet": "all"}}  # fmt: skip
-    assert [w.name for w in open_ones(REVIEW, access)] == [
-        "pages", "control:type:light", "control:type:lock", "scripts", "topic:beeper/#",
-    ]  # fmt: skip
-    refused = refused_of(REVIEW, access)
-    assert "control:*" in refused and "see:*" not in refused
-    assert open_ones(REVIEW, {**access, "refused": refused}) == []
+    settled = decided(REVIEW, access)
+    assert open_ones(REVIEW, settled) == []
+    assert "control:*" in settled["refused"] and "pages" in settled["refused"]
+    assert settled["seen"] == ["see:*"], "it sees some, and may ask for others when it runs"
+    # All means all but for some kinds.
+    every = {"control": {"ha": "all"}}
+    assert "control:type:lock" in [w.name for w in open_ones(REVIEW, every)]
+    assert "control:type:light" not in [w.name for w in open_ones(REVIEW, every)]
 
     # An update is only about what the one before did not want.
     after = Review({**REVIEW.found, "permissions": {**REVIEW.of("permissions"), "commands": []}})
     assert asks_for_more(after, {}, REVIEW) == [PERMISSIONS["commands"]]
+    # And one that goes for the locks does ask, though there is a list of what it may control.
+    blinds = decided(Review({"control": {"type:cover": []}}),
+                     {"control": {"rules": [["allow", "label", "blinds"]]}})  # fmt: skip
+    assert blinds["seen"] == ["control:type:cover"]
+    locks = Review({"control": {"type:cover": [], "type:lock": []}})
+    assert [w.name for w in open_ones(locks, blinds)] == ["control:type:lock"]
+
+
+def test_a_no_to_all_is_none_if_there_are_some() -> None:
+    assert refuse({}, "see:*")["refused"] == ["see:*"]
+    some = {"see": {"rules": [["allow", "entity", "light.a"]]}, "refused": ["pages"]}
+    assert refuse(some, "see:*") == {**some, "refused": ["pages"], "seen": ["see:*"]}
+    assert refuse(some, "pages", refused=False)["refused"] == []
 
 
 def test_who_wants_no_entities_controlled_is_not_asked_about_each() -> None:
@@ -144,6 +163,9 @@ def test_who_wants_no_entities_controlled_is_not_asked_about_each() -> None:
     assert of(shown, "control")["state"] == "denied"
     assert of(shown, "see")["asking"][0]["how"] == "tried"
     assert of(shown, "see")["asking"][0]["name"] == "see:lock.a"
+    # Once it is allowed there is nothing left of the question.
+    allowed = allow(access, {"see": "lock.a"})
+    assert of(look(allowed, asked=asked(allowed, process)), "see")["asking"] == []
 
 
 def test_inside_home_assistant_nothing_holds_it_back() -> None:
