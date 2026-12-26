@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import dataclasses
 import faulthandler
+import functools
 import importlib
 import importlib.machinery
 import inspect
@@ -24,6 +25,7 @@ import types
 from typing import Any
 
 from .link import Link, _kind_of, find_markers
+from .radio import give_a_backend
 from .shared import importable, teach
 
 # Classes are the same everywhere and are used here, for extensions make subclasses of them.
@@ -44,7 +46,8 @@ _REMOTE_FUNCTIONS = {
     ),
 }
 #: Functions that only prepare something of the extension's own.
-_LOCAL = ("homeassistant.components.http.ban",
+_LOCAL = ("homeassistant.components.bluetooth.passive_update_processor",
+          "homeassistant.components.http.ban",
           "homeassistant.components.http.data_validator",
           "homeassistant.components.http.decorators",
           "homeassistant.components.websocket_api.decorators",
@@ -97,7 +100,7 @@ class _Finder:
     """Puts the functions of the main process where a module's own would be."""
 
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
-        if not name.startswith("homeassistant."):
+        if not name.startswith("homeassistant.") and name != "bleak":
             return None
         remote = _is_remote(name)
         spec = importlib.machinery.PathFinder.find_spec(name, path)
@@ -107,6 +110,8 @@ class _Finder:
 
         def exec_module(module: types.ModuleType) -> None:
             run(module)
+            if name == "bleak":
+                give_a_backend(module, lambda: runtime.radio)
             if remote is not None:
                 _replace(module, remote)
             for value in vars(module).values():
@@ -361,6 +366,19 @@ class _States:
         return getattr(self._there, name)
 
 
+@functools.cache
+def _is_glue(cls: type) -> bool:
+    """Whether a class of Home Assistant's ties an entity to something of the extension's, as those
+    for coordinators do. Such a one cannot be made without that, and belongs on this side."""
+    if not importable(cls.__module__) or "__init__" not in vars(cls):
+        return False
+    needed = [
+        p.name for p in list(inspect.signature(cls.__init__).parameters.values())[1:]
+        if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+    ]  # fmt: skip
+    return bool(needed) and needed != ["hass"]
+
+
 class Runtime:
     """What the main process asks of this one, apart from the extension itself."""
 
@@ -369,12 +387,13 @@ class Runtime:
         self.hass: Any = None
         self.signals: Any = None
         self.files: Any = None
+        self.radio: Any = None
 
     async def async_begin(
         self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
-        files: Any, data: Any, mirror: Any,
+        files: Any, radio: Any, data: Any, mirror: Any,
     ) -> None:  # fmt: skip
-        self.signals, self.files = signals, files
+        self.signals, self.files, self.radio = signals, files, radio
         from homeassistant import config_entries, core
         from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
 
@@ -400,7 +419,11 @@ class Runtime:
         self.hass = hass = GuestHass(config_dir)
         private = {str(v) for m in (aiohttp_client, httpx_client) for k, v in vars(m).items()
                    if k.startswith("DATA_") and isinstance(v, str)}  # fmt: skip
-        hass.data = _Data(self.domain, data, frozenset(private | {"storage_manager", "dispatcher"}))
+        hass.data = _Data(
+            self.domain,
+            data,
+            frozenset(private | {"storage_manager", "dispatcher", "passive_update_processor"}),
+        )
         for name in ("bus", "services", "config", "config_entries"):
             setattr(hass, name, getattr(there, name))
         hass.states = _States(self.link, there.states, mirror)
@@ -440,6 +463,7 @@ class Runtime:
     async def async_load(self, module: str) -> dict[str, Any]:
         """What a module of the extension has to offer Home Assistant."""
         found = await self.hass.async_add_executor_job(importlib.import_module, module)
+        await self._async_remember_heard()
         offered = {}
         for name, value in vars(found).items():
             if name.startswith("_") or isinstance(value, types.ModuleType):
@@ -454,6 +478,14 @@ class Runtime:
         if module.endswith(".config_flow"):
             offered["_psm_flow"] = self._describe_flow()
         return offered
+
+    async def _async_remember_heard(self) -> None:
+        """What Bluetooth devices said last is saved for the next start. In Home Assistant it is by
+        everybody together, and there each would have to be there and answer. So each its own."""
+        heard = sys.modules.get("homeassistant.components.bluetooth.passive_update_processor")
+        if heard is not None and heard.PASSIVE_UPDATE_PROCESSOR not in self.hass.data:
+            heard.STORAGE_KEY = f"{self.domain}.{heard.PASSIVE_UPDATE_PROCESSOR}"
+            await heard.async_setup(self.hass)
 
     # --- being set up ------------------------------------------------------------------
 
@@ -506,12 +538,12 @@ class Runtime:
 
         base = next(
             c for c in kind.__mro__
-            if issubclass(c, Entity) and c.__module__.startswith(
+            if issubclass(c, Entity) and not _is_glue(c) and c.__module__.startswith(
                 ("homeassistant.components.", "homeassistant.helpers.entity"))
         )  # fmt: skip
         own: dict[str, Any] = {}
         for cls in kind.__mro__[: kind.__mro__.index(base)]:
-            if importable(cls.__module__) and not cls.__name__.endswith("CoordinatorEntity"):
+            if importable(cls.__module__) and not _is_glue(cls):
                 continue
             for name, value in vars(cls).items():
                 own.setdefault(name, value)

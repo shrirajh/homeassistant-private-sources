@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
-import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,8 +13,7 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant import bootstrap, loader
-from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry, entity_registry
@@ -26,48 +23,8 @@ from isolation import host
 from conftest import until
 
 pytestmark = pytest.mark.asyncio
-CODE = Path(__file__).parent / "extension"
-
-
-@pytest.fixture
-def code(tmp_path: Path) -> Path:
-    """What a manager would have installed: the extension aside, and a stand-in in its place."""
-    code = tmp_path / "isolated" / "custom_components" / "shaker"
-    shutil.copytree(CODE, code, ignore=shutil.ignore_patterns("__pycache__"))
-    host.write_stand_in(code, tmp_path / "custom_components" / "shaker", helper="")
-    for path in (tmp_path / "custom_components").rglob("*.py"):
-        path.write_text(path.read_text().replace("from .isolation", "from isolation"))
-    return code.parents[1]
-
-
-@pytest.fixture
-async def hass(tmp_path: Path, code: Path):
-    hass = HomeAssistant(str(tmp_path))
-    hass.config.skip_pip = True
-    loader.async_setup(hass)
-    hass.config_entries = ConfigEntries(hass, {})
-    assert await bootstrap.async_load_base_functionality(hass)
-    await hass.async_start()
-    yield hass
-    await hass.async_stop(force=True)
-    for name in [n for n in sys.modules if n.startswith("custom_components")]:
-        del sys.modules[name]
-
-
-@pytest.fixture
-async def extension(hass: HomeAssistant, code: Path):
-    it = host.Extension(
-        hass,
-        "shaker",
-        code,
-        # So long that only a real standstill gets there, however busy the computer is.
-        silence=60.0,
-        deadline=60.0,
-        remote=("homeassistant.util.ssl",),
-        environment=lambda room: {"PSM_TEST_ROOM": str(room)},
-    )
-    yield it
-    await it.async_stop()
+CODE, DOMAIN = "extension", "shaker"
+REMOTE = ("homeassistant.util.ssl",)
 
 
 async def set_up(hass: HomeAssistant, extension) -> ConfigEntry:

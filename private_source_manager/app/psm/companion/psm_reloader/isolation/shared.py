@@ -5,11 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from .link import Link
+from .radio import is_heard, make_heard, take_heard
 
 #: Packages whose classes are the same on both sides, and so are not references but names.
 PACKAGES = frozenset(
     {"homeassistant", "voluptuous", "probatio", "aiohttp", "asyncio", "collections", "datetime",
-     "concurrent", "http", "json", "ssl", "socket", "yarl", "webrtc_models"}
+     "concurrent", "http", "json", "ssl", "socket", "yarl", "webrtc_models", "bleak",
+     "bleak_retry_connector", "habluetooth", "home_assistant_bluetooth"}
 )  # fmt: skip
 
 _VALIDATORS = ("voluptuous", "probatio")
@@ -122,5 +124,6 @@ def teach(link: Link, hass: Any) -> None:
         _spare(link)
     link.kind("validator", _is_validator, _take_validator, _make_validator)
     link.kind("listing", _is_listing, _take_listing, _make_listing)
+    link.kind("heard", is_heard, take_heard, make_heard)
     for key in (HassKey, HassEntryKey):
         link.record(key, lambda k: (str(k),), key)

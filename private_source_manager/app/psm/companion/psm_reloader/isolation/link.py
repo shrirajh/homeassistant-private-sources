@@ -567,8 +567,6 @@ class Link:
             return str.__str__(value)
         if isinstance(value, enum.Enum) and isinstance(value, (str, int)):
             return value.value  # one the other side does not have, and equal to this
-        if isinstance(value, tuple) and hasattr(kind, "_fields") and self._shared(kind):
-            return [_RECORD, kind.__module__, kind.__qualname__, *map(self._box, value)]
         for name, (fits, take, _make) in self._kinds.items():
             if not fits(kind):
                 continue
@@ -576,6 +574,8 @@ class Link:
             known = next((c for c in kind.__mro__ if fits(c) and self._shared(c)), None)
             if known is not None and (parts := take(value, known)) is not None:
                 return [_KIND, name, known.__module__, known.__qualname__, *self._whole(parts)]
+        if isinstance(value, tuple) and hasattr(kind, "_fields") and self._shared(kind):
+            return [_RECORD, kind.__module__, kind.__qualname__, *map(self._box, value)]
         for fits, name, describe in self._adapters:
             if fits(value):
                 return [_ADAPTED, name, self._export(value), self._copied(describe(value))]
@@ -1233,16 +1233,14 @@ class Link:
         return delattr(owner, name)
 
     def _undoable(self, found: Any, args: list, more: dict) -> Any:
-        """Given a callback, Home Assistant returns what takes it away again.
+        """Given a callback, or a thing to look after, Home Assistant returns what takes it away
+        again.
 
         The guest would call that when it is done. If it dies before, somebody else has to."""
         if (
             not self._host
             or not isinstance(found, (types.FunctionType, types.MethodType, functools.partial))
-            or not any(
-                (is_remote(a) and callable(a)) or hasattr(a, "_psm_original")
-                for a in (*args, *more.values())
-            )
+            or not any(is_remote(a) or hasattr(a, "_psm_original") for a in (*args, *more.values()))
         ):
             return found
         done = False

@@ -32,6 +32,7 @@ from . import confine
 from .files import Files
 from .link import GuestLost, Link, Policy, _find
 from .nursery import Nursery, NurseryError, Worker
+from .radio import Radio
 from .shared import importable, teach
 from .web import Front
 
@@ -192,6 +193,7 @@ class Extension:
                     _logged,
                     self._signals,
                     Files(self.hass, self.domain),
+                    Radio(self.hass),
                     _Data(self.hass),
                     self._mirror,
                 )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import signal
 import socket
 import ssl
@@ -146,3 +147,60 @@ async def guest():
         it.process.wait(5)
     assert not os.environ.get("PSM_NEVER")
     await asyncio.sleep(0)
+
+
+# --- a real Home Assistant core, with the extension that the module of the test says ---------
+
+
+@pytest.fixture
+def code(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    """What a manager would have installed: the extension aside, and a stand-in in its place."""
+    from isolation import host
+
+    domain = request.module.DOMAIN
+    code = tmp_path / "isolated" / "custom_components" / domain
+    shutil.copytree(
+        Path(__file__).parent / request.module.CODE,
+        code,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    host.write_stand_in(code, tmp_path / "custom_components" / domain, helper="")
+    for path in (tmp_path / "custom_components").rglob("*.py"):
+        path.write_text(path.read_text().replace("from .isolation", "from isolation"))
+    return code.parents[1]
+
+
+@pytest.fixture
+async def hass(tmp_path: Path, code: Path):
+    from homeassistant import bootstrap, loader
+    from homeassistant.config_entries import ConfigEntries
+    from homeassistant.core import HomeAssistant
+
+    hass = HomeAssistant(str(tmp_path))
+    hass.config.skip_pip = True
+    loader.async_setup(hass)
+    hass.config_entries = ConfigEntries(hass, {})
+    assert await bootstrap.async_load_base_functionality(hass)
+    await hass.async_start()
+    yield hass
+    await hass.async_stop(force=True)
+    for name in [n for n in sys.modules if n.startswith("custom_components")]:
+        del sys.modules[name]
+
+
+@pytest.fixture
+async def extension(hass, code: Path, request: pytest.FixtureRequest):
+    from isolation import host
+
+    it = host.Extension(
+        hass,
+        request.module.DOMAIN,
+        code,
+        # So long that only a real standstill gets there, however busy the computer is.
+        silence=60.0,
+        deadline=60.0,
+        remote=getattr(request.module, "REMOTE", ()),
+        environment=lambda room: {"PSM_TEST_ROOM": str(room)},
+    )
+    yield it
+    await it.async_stop()
