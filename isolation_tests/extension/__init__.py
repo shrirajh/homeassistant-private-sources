@@ -6,6 +6,7 @@ import json
 import os
 
 import voluptuous as vol
+from aiohttp import web
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -15,9 +16,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.json import json_bytes, json_dumps
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util.ssl import client_context
+from homeassistant.util.yaml import dump
 
 DOMAIN = "shaker"
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH]
@@ -127,6 +130,21 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
     hass.services.async_register(
         DOMAIN, "ordinary", ordinary, supports_response=SupportsResponse.ONLY
+    )
+
+    async def write_down(_call: ServiceCall):
+        """What another integration has answered, and still has, for a file or for the web."""
+        found = await hass.services.async_call(
+            "library", "book", {}, blocking=True, return_response=True
+        )
+        return {
+            "json": json.dumps(found), "home assistant": json_dumps(found), "yaml": dump(found),
+            "web": web.json_response(found).text, "kept": {**found},
+            "saved": json_bytes({"found": [found]}).decode(),
+        }  # fmt: skip
+
+    hass.services.async_register(
+        DOMAIN, "write_down", write_down, supports_response=SupportsResponse.ONLY
     )
 
     async def keep(call: ServiceCall):

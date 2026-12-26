@@ -1,11 +1,15 @@
 """What runs in the other process in these tests. Ordinary code: nothing in it knows about a link."""
 
 import asyncio
+import copy
 import datetime as dt
 import functools
 import json
+import pickle
 import time
 import zoneinfo
+from collections import OrderedDict, defaultdict
+from collections.abc import Mapping, Sequence
 
 link = None  # for the tests that look behind the curtain
 kept = {}
@@ -305,3 +309,102 @@ def streams(items):
 
 async def gone_through(streams):
     return [[item async for item in stream] for stream in streams]
+
+
+def _matched(value):
+    match value:
+        case {"a": first, **rest}:
+            return "mapping", first, rest
+        case [first, *rest]:
+            return "sequence", first, rest
+    return None
+
+
+def _orjson(value):
+    import orjson
+
+    return orjson.dumps(value), orjson.dumps([{"in": value}], default=str), orjson.dumps(value, str)
+
+
+def _yaml(value):
+    import yaml
+
+    return yaml.safe_dump(value), yaml.dump({"in": [value]})
+
+
+#: What programs do with a dict, a list or a set, and expect of each to be one.
+USES = {
+    "json": lambda v: (json.dumps(v), json.dumps({"in": [v]}, indent=1), json.dumps(v, default=str)),
+    "a json encoder": lambda v: (json.JSONEncoder(sort_keys=True).encode(v), OwnEncoder().encode(v)),
+    "orjson": _orjson,
+    "yaml": _yaml,
+    "copy": lambda v: (type(copy.copy(v)).__name__, copy.copy(v)),
+    "deepcopy": lambda v: (type(copy.deepcopy(v)).__name__, copy.deepcopy(v)),
+    "pickle": lambda v: pickle.loads(pickle.dumps(v)),  # noqa: S301
+    "match": _matched,
+    "repr": repr,
+    "str": lambda v: f"{v} {v!r}",
+    "len": lambda v: (len(v), v.__len__(), bool(v)),
+    "in": lambda v: ("a" in v, 3 in v, v.__contains__(3)),
+    "equal": lambda v: (v == copy.deepcopy(v), copy.deepcopy(v) == v, v != v),
+    "sorted": sorted,
+    "reversed": lambda v: list(reversed(v)),
+    "star": lambda v: [*v],
+    "as arguments": lambda v: dict(**v),
+    "of its kind": lambda v: (isinstance(v, dict), isinstance(v, list), isinstance(v, Mapping),
+                              isinstance(v, Sequence), type(v).__name__),
+    "or": lambda v: v | {"z": 1},
+    "or, right": lambda v: {"z": 1} | v,
+    "union": lambda v: {7} | v,
+    "difference": lambda v: v - {3},
+    "added": lambda v: v + [1],
+    "added, right": lambda v: [1] + v,
+    "added, wrong": lambda v: (1,) + v,
+    "added in place": lambda v: [0].__iadd__(v),
+    "slice": lambda v: v[:2],
+    "updated": lambda v: {"b": 0, **v} | dict(v),
+}  # fmt: skip
+
+
+class OwnEncoder(json.JSONEncoder):
+    def default(self, value):
+        return sorted(value) if isinstance(value, (set, frozenset)) else super().default(value)
+
+
+def used(world):
+    """Each of them, as text. Also what goes wrong is to go wrong in the same way."""
+    out = {}
+    for name in ("a_dict", "a_list", "a_set", "an_ordered_dict", "nothing_in_it"):
+        for use, how in USES.items():
+            try:
+                out[f"{name}: {use}"] = repr(how(getattr(world, name)))
+            except Exception as err:
+                out[f"{name}: {use}"] = f"{type(err).__name__}: {err}"
+    return out
+
+
+def used_as_an_extension(world):
+    from isolation.written import know_stand_ins
+
+    know_stand_ins()
+    return used(world)
+
+
+class Named(dict):
+    """A dict with something else to it."""
+
+
+def kept_by(entry):
+    """What it stores there it has a hold of as well, and expects the two to be the same."""
+    mine = {"a": 1}
+    entry.runtime_data = mine
+    mine["later"] = 2
+    entry.runtime_data["last"] = 3
+    named = Named(b=1)
+    named.also = "this"
+    entry.named = named
+    return entry.runtime_data is mine, mine, entry.named is named, entry.named.also
+
+
+def of_its_own_kinds():
+    return [Named(a=1), defaultdict(list, a=[1]), OrderedDict(a={"b": 1})]

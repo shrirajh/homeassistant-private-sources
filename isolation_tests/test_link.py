@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import socket
 import statistics
 import zoneinfo
+from collections import OrderedDict
 from types import SimpleNamespace
 
 import guest_code
@@ -183,6 +185,31 @@ async def test_streams_are_gone_through_from_either_side(guest) -> None:
         assert [item async for item in stream] == items
     assert await opened.__aiter__().__anext__() == 1, "written out, as some do"
     assert await it("gone_through", guest_code.streams(items)) == [items] * 3
+
+
+async def test_the_hosts_containers_do_for_everything_that_real_ones_do(guest) -> None:
+    """What is written in C looks into them, or goes by the exact type."""
+    there = SimpleNamespace(
+        a_dict={"a": 1, "b": {"c": [1, {"d": None}]}}, a_list=[3, 1, 2], a_set={3},
+        an_ordered_dict=OrderedDict(a=1, b=OrderedDict(c=[2])), nothing_in_it={},
+    )  # fmt: skip
+    theirs, ours = await guest()("used_as_an_extension", there), guest_code.used(there)
+    # That one PyYAML does not write at all, for want of knowing it. Here it has become a dict.
+    for one in (theirs, ours):
+        one.pop("an_ordered_dict: yaml")
+    named = {k: v.replace("collections.", "") for k, v in ours.items()}
+    assert theirs == named
+
+
+async def test_what_the_guest_gives_away_is_its_own_when_it_gets_it_back(guest) -> None:
+    entry = SimpleNamespace()
+    it = guest()
+    same, mine, named, also = await it("kept_by", entry)
+    assert same and named and also == "this"
+    assert mine == {"a": 1, "later": 2, "last": 3}
+    found = await it("of_its_own_kinds")
+    assert all(isinstance(one, dict) for one in found)
+    assert json.dumps(found) == '[{"a": 1}, {"a": [1]}, {"a": {"b": 1}}]', "really one"
 
 
 async def test_other_threads_of_the_guest_may_ask_too(guest) -> None:

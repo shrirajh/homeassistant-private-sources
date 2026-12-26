@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
@@ -191,6 +191,26 @@ async def test_it_looks_at_home_assistants_own_tls_context(hass, extension) -> N
         "shaker", "certificates", {}, blocking=True, return_response=True
     )
     assert len(found["subjects"]) > 50 and "Only in here" in found["subjects"][-1]
+
+
+async def test_what_home_assistant_has_can_be_written_down(hass, extension) -> None:
+    class Book(dict):
+        """As Home Assistant has some: a dict that remembers what it was made of."""
+
+        __module__ = "homeassistant.helpers.llm"
+
+    book = Book(title="A", pages=[{"n": 1}, Book(n=2)])
+    hass.services.async_register(
+        "library", "book", lambda _call: book, supports_response=SupportsResponse.ONLY
+    )
+    await set_up(hass, extension)
+    got = await hass.services.async_call(
+        "shaker", "write_down", {}, blocking=True, return_response=True
+    )
+    for how in ("json", "home assistant", "web"):
+        assert json.loads(got[how]) == book, how
+    assert got["kept"] == book and json.loads(got["saved"]) == {"found": [book]}
+    assert got["yaml"] == "title: A\npages:\n- n: 1\n- n: 2\n"
 
 
 async def test_what_it_keeps_is_kept_by_home_assistant(hass, extension, tmp_path) -> None:

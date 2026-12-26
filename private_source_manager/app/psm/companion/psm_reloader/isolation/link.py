@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import datetime as dt
 import decimal
@@ -47,7 +48,7 @@ import uuid
 import weakref
 import zoneinfo
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
 import msgpack
@@ -87,13 +88,14 @@ class RemoteError(Exception):
     _ADAPTED,
     _KIND,
     _COROUTINE,
-) = range(19)
+    _HELD,
+) = range(20)
 
 # Frames: [kind, id, chain, ...]
 _CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG, _NEWS = range(10)
 
 # What is asked of an object.
-_GET, _SET_, _DEL, _INVOKE, _INVOKE_MEMBER, _SPECIAL, _IMPORT, _CONTENTS = range(8)
+_GET, _SET_, _DEL, _INVOKE, _INVOKE_MEMBER, _SPECIAL, _IMPORT, _CONTENTS, _WHOLE = range(9)
 
 #: Entries, beyond which a dict or list is asked for one at a time.
 _LARGE: Final = 500
@@ -276,6 +278,7 @@ _READS: Final[dict[str, Callable]] = {
     "__len__": len,
 }
 _PLAIN: Final = (dict, list)
+_PLAIN_KINDS: Final = (dict, list, set)
 
 
 def _is_plain(value: Any) -> bool:
@@ -289,6 +292,73 @@ _WRITTEN: Final = "annotatedyaml.objects"
 
 def _no(name: str) -> Any:
     raise AttributeError(name)
+
+
+class _Stays:
+    """A dict, list or set that the guest gives an object of the host's to keep. It is to get that
+    very one back, and not one that is the same."""
+
+    def __init__(self, it: Any) -> None:
+        self.it = it
+
+
+class _Whole(_Stays):
+    """An answer that is to be copied with everything in it."""
+
+
+class _HeldDict(dict):
+    """What the host has instead: a real one for it to use, that says whose it is."""
+
+    __slots__ = ("__weakref__", "_psm_original")
+
+
+class _HeldList(list):
+    __slots__ = ("__weakref__", "_psm_original")
+
+
+class _HeldSet(set):
+    __slots__ = ("_psm_original",)
+
+
+_HOLDS: Final[tuple[tuple[type, type], ...]] = (
+    (dict, _HeldDict), (list, _HeldList), (set, _HeldSet),
+)  # fmt: skip
+#: What code that is written in C knows from the inside, and nothing else will do for it.
+_KNOWN_TO_C: Final = (dict, list, set, frozenset, tuple)
+
+
+def plain(value: Any) -> Any:
+    """What is in a dict, list or set of the other side, as a real one, and what is in that as
+    well. None if it is nothing of the kind."""
+    kind = type(value)
+    if not issubclass(kind, _Ref) or kind._psm_plain is None:
+        return None
+    return value._psm_link._ask(_WHOLE, value._psm_id)
+
+
+def _copied_as(value: Any, inside: Any) -> Any:
+    """In the class that it is over there, if there is one and it can be made like that."""
+    cls = type(value)
+    if cls._psm_class in (None, cls._psm_plain):
+        return inside
+    try:
+        return cls._psm_class(inside)
+    except Exception:
+        return inside
+
+
+def _same(value: Any) -> Any:
+    return value
+
+
+#: For stand-ins of dicts and the like, by the name that Python has for it.
+_COPIES: Final[dict[str, Callable]] = {
+    "__copy__": lambda self: _copied_as(
+        self, self._psm_plain(self.items() if self._psm_plain is dict else self)
+    ),
+    "__deepcopy__": lambda self, memo: _copied_as(self, copy.deepcopy(plain(self), memo)),
+    "__reduce_ex__": lambda self, _protocol: (_same, (_copied_as(self, plain(self)),)),
+}
 
 
 class _Ref:
@@ -317,6 +387,8 @@ class _Ref:
         return link._get(ref, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
+        if type(value) in _PLAIN_KINDS:
+            value = _Stays(value)
         self._psm_link._ask(_SET_, self._psm_id, name, value)
 
     def __delattr__(self, name: str) -> None:
@@ -632,6 +704,10 @@ class Link:
             return value
         if kind is int:
             return value if -(1 << 63) <= value < (1 << 64) else [_BIG, str(value)]
+        if kind is _Whole:
+            return self._copied(value.it)
+        if kind is _Stays:
+            return self._box(value.it) if self._host else self._held(value.it)
         if issubclass(kind, _Ref):
             if value._psm_link is self:
                 return [_YOURS, value._psm_id]
@@ -690,9 +766,11 @@ class Link:
             return [_COROUTINE, self._export(awaited)]
         if not self._host and kind is types.GeneratorType:
             return [_LIST, *map(self._box, value)]  # it is gone through once, so why not here
-        if (not self._host or self._copying) and kind in (dict, list, set):
-            # The host is not to come back for the contents: that would be waiting for the guest.
+        # The host is not to come back for the contents: that would be waiting for the guest.
+        if (not self._host or self._copying) and kind in _PLAIN_KINDS:
             return self._copy(value)
+        if not self._host and isinstance(value, _PLAIN_KINDS):
+            return self._held(value)  # of a class of its own, with whatever else it has to it
         if (
             (isinstance(value, type) or kind is types.FunctionType)
             and self._shared(value)
@@ -711,6 +789,10 @@ class Link:
 
     def _copied(self, value: Any) -> Any:
         return self._whole((value,))[0]
+
+    def _held(self, value: Any) -> list:
+        base = next(b for b in _PLAIN_KINDS if isinstance(value, b))
+        return [_HELD, self._export(value), self._copy(base(value))]
 
     def _copy(self, value: Any) -> list:
         if type(value) is dict:
@@ -804,7 +886,17 @@ class Link:
             body["__eq__"] = _equal
             body["__hash__"] = _Ref.__hash__
         body.setdefault("__repr__", lambda self: f"<{name} in another process>")
-        body["_psm_specials"] = frozenset(specials)
+        body["_psm_plain"] = known = next(
+            (b for m, q in bases for b in _KNOWN_TO_C if (m, q) == ("builtins", b.__name__)), None
+        )
+        if known is not None:
+            body.update(_COPIES)
+        if known is list:
+            # Asked when the left one is a real list, which only knows its own kind.
+            body["__radd__"] = lambda self, other: (
+                other + list(self) if isinstance(other, list) else NotImplemented
+            )
+        body["_psm_specials"] = frozenset(specials) | (_COPIES.keys() if known else set())
         # The nearest class both sides have, so that isinstance() says what it would over there.
         body["_psm_class"] = next(
             (
@@ -814,7 +906,14 @@ class Link:
             ),
             None,
         )
-        return type(name, (_Ref,), body)
+        made = type(name, (_Ref,), body)
+        # ``match`` goes by a mark on the class, and this is how one gets that.
+        for pattern, kinds in ((Mapping, dict), (Sequence, (list, tuple))):
+            if (known is not None and issubclass(known, kinds)) or (
+                body["_psm_class"] is not None and issubclass(body["_psm_class"], pattern)
+            ):
+                pattern.register(made)
+        return made
 
     def _import(self, ref: int, kind: int, about: Any, name: str | None, hung: Any = None) -> Any:
         found = self._imports.get(ref)
@@ -885,6 +984,11 @@ class Link:
                 return self.singletons[rest[0]]
             case 18:
                 return self._unbox(rest[0])()
+            case 19:
+                original, inside = map(self._unbox, rest)
+                held = next(k for b, k in _HOLDS if type(inside) is b)(inside)
+                held._psm_original = original
+                return held
             case 17:
                 fits, _take, make = self._kinds[rest[0]]
                 cls = self._named(rest[1], rest[2], object)
@@ -998,7 +1102,7 @@ class Link:
     def _ask(self, *what: Any) -> Any:
         """And stand still until there is an answer."""
         self._alive()
-        if self._seen and what[0] not in (_GET, _CONTENTS):
+        if self._seen and what[0] not in (_GET, _CONTENTS, _WHOLE):
             self._seen.clear()  # whatever this does, it may change what was read
         if threading.get_ident() != self._thread:
             return self._ask_from_afar(what)
@@ -1114,7 +1218,7 @@ class Link:
             ]
         if op == _SPECIAL:
             return [op, rest[0], rest[1], [self._box(a) for a in rest[2]]]
-        if op in (_GET, _CONTENTS):
+        if op in (_GET, _CONTENTS, _WHOLE):
             return [op, *rest]
         return [op, *(self._box(r) for r in rest)]
 
@@ -1303,19 +1407,20 @@ class Link:
             self._policy.module(what[1])
             return importlib.import_module(what[1])
         owner = self._exports[what[1]].value
-        if op in (_CONTENTS, _INVOKE, _SPECIAL):
+        if op in (_CONTENTS, _INVOKE, _SPECIAL, _WHOLE):
             self._policy.touch(owner)
         if op == _INVOKE:
             counted = (type(owner), getattr(owner, "__name__", "?"))
         else:
-            counted = (type(owner), what[2] if op != _CONTENTS else "contents")
+            counted = (type(owner), what[2] if op not in (_CONTENTS, _WHOLE) else "contents")
         self.asked[counted] = count = self.asked.get(counted, 0) + 1
         if count == _OFTEN and op == _GET and self._host:
             self._hot.setdefault(type(owner), set()).add(what[2])
         if op == _CONTENTS:
-            if not _is_plain(owner):
-                raise TypeError(f"{type(owner).__name__} is not a plain container")
-            return owner.copy() if len(owner) <= _LARGE else None
+            # One of a class of its own may do something else when it is asked, so it is asked.
+            return owner.copy() if _is_plain(owner) and len(owner) <= _LARGE else None
+        if op == _WHOLE:
+            return _Whole(next(k for k in _KNOWN_TO_C if isinstance(owner, k))(owner))
         if op == _INVOKE:
             self._heard_along(what, 4)
             args = [self._unbox(a) for a in what[2]]

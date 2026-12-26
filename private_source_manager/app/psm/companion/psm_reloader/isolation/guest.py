@@ -29,6 +29,7 @@ from .notice import Notices
 from .radio import give_a_backend
 from .shared import importable, nameable, remote_rule, teach
 from .shared import public as _public
+from .written import know_stand_ins
 
 #: What this one extension wants from the main process besides.
 _wanted: frozenset[str] = frozenset()
@@ -655,6 +656,7 @@ def prepare(modules: list[str]) -> None:
     """Before there is an extension: load what it will want of Home Assistant's code."""
     sys.meta_path.insert(0, _Finder())
     # Before anything imports what these replace.
+    know_stand_ins()
     _bridge_signals()
     _bridge_files()
     for name in modules:
