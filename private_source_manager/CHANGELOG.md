@@ -1,11 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
+- **Integrations run in processes of their own**, unless you switch that off for one. One that hangs
+  or crashes no longer takes Home Assistant with it, and updates need no restart. Integrations that
+  are installed already stay where they are until you move them, in their details, which takes one
+  restart.
+- **Permissions:** an integration in its own process has no way to credentials, sign-ins, the
+  Supervisor, the system's devices or other processes, unless you allow it.
+- **Network:** for each integration, the internet and your home network can be open, closed, or
+  limited to a list of names (also `*.example.com`) and address ranges. The details show what it
+  was not let to reach.
+- **What a release wants** is read from its code and its Python packages before it is installed,
+  without running any of it. Updates that want more than they were given wait for you.
+- **Taking over from HACS:** what HACS has installed can be managed from here instead, without
+  changing or restarting anything.
+- **Other machines:** an integration can run on another machine, next to the device it is for.
+- The minimum release age now covers the Python packages that an integration requires.
 - **Trusted certificates** (Settings): add the authority that signs the certificates of your own
   servers, and Home Assistant trusts it at once and at every start. After an update of Home
   Assistant this no longer takes a second restart. If one could not be loaded, a repair notice says
-  so. Needs the helper 1.2.0.
+  so.
+- The add-on now runs on Python 3.14. Its permissions and its AppArmor profile are unchanged.
+- To get all of this, update the helper (1.3.0) on the Settings tab and restart Home Assistant once.
 
 ## 0.5.0
 

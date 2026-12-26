@@ -1,7 +1,7 @@
 name: Private Source Manager
-version: "0.5.0"
+version: "0.6.0"
 slug: private_source_manager
-description: Install and update integrations, Lovelace cards, themes and add-ons from private git repositories
+description: Install, confine and update integrations, Lovelace cards, themes and add-ons from git repositories, private ones included
 url: https://github.com/shrirajh/homeassistant-private-sources
 arch:
   - aarch64

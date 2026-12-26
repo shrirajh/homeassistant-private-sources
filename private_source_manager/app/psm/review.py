@@ -244,7 +244,7 @@ def _requirements(manifests: list[dict[str, Any]]) -> list[Package]:
 class Reviewer:
     def __init__(self, cache: Path, index: str = PYPI) -> None:
         self._cache = cache / "packages"
-        self._few = asyncio.Semaphore(4)
+        self._few = asyncio.Semaphore(2)  # it all goes through memory
         self._index = index
         self._session: aiohttp.ClientSession | None = None
 

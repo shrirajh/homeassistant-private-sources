@@ -47,9 +47,22 @@ compares the copy it ships with the one Home Assistant runs.
 
 ### Extensions in processes of their own
 
-`companion/psm_reloader/isolation` runs an extension outside Home Assistant (not used by the add-on
-yet). `link.py` carries Python objects across, `guest.py` is the extension's process, `host.py` and
-`web.py` are Home Assistant's side. Its tests need Linux and Home Assistant with `msgpack`:
+`companion/psm_reloader/isolation` runs an extension outside Home Assistant. The add-on puts its
+code into `psm_isolated/<domain>/`, with what it may do in `isolation.json`, and leaves a stand-in in
+`custom_components/<domain>/` (`app/psm/isolate.py`). `manager.py` starts one `host.py` for each.
+
+| File | |
+|---|---|
+| `link.py` | Carries Python objects, calls and exceptions across a socket |
+| `guest.py`, `host.py` | The extension's process, and Home Assistant's side of it |
+| `nursery.py` | Loads Home Assistant's code once and forks the processes, which share that memory |
+| `access.py`, `confine.py` | What is allowed, and how the system enforces it |
+| `network.py`, `names.py` | Where it may connect to, by BPF programs and a resolver |
+| `web.py`, `files.py`, `radio.py` | Pages, storage and Bluetooth |
+| `agent.py`, `machines.py` | Running on another machine |
+
+Its tests need Linux and Home Assistant with `msgpack`. As root they also cover what the system
+enforces, which is skipped otherwise:
 
 ```bash
 python -m pytest -o asyncio_mode=auto --rootdir=isolation_tests isolation_tests

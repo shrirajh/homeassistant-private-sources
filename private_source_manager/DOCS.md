@@ -1,8 +1,11 @@
 # Private Source Manager
 
-HACS only installs from public GitHub repositories. This add-on covers the gap: it installs
-and updates Home Assistant content from **private** git repositories, using a separate
-credential per repository, kept in an encrypted vault.
+This add-on installs and updates Home Assistant content from git repositories, **private** ones
+included, with a separate credential per repository, kept in an encrypted vault.
+
+It runs integrations in processes of their own, where they cannot hold up Home Assistant and get
+only what you allow them. It reads what a release wants before it is installed, can wait until a
+release has been public for some days, and can take over what HACS has installed.
 
 ## Installation
 
@@ -33,19 +36,137 @@ honoured for `name`, `content_in_root`, `filename`, `hide_default_branch`, `zip_
 `persistent_directory` and a minimum `homeassistant` version, so repositories written for
 HACS work unchanged.
 
-Integrations only load after a Home Assistant restart, offered as a button on the Settings
-tab. Cards and themes take effect immediately.
+Cards and themes take effect immediately. So do integrations with the helper, below; without
+it they load after a Home Assistant restart, offered as a button on the Settings tab.
 
-## Restart-free integration updates
+## The helper
 
-Integrations whose repository supports it can be updated without restarting Home Assistant.
-This needs a small helper integration (`psm_reloader`) inside Home Assistant, because the
-add-on itself can't touch Home Assistant's running code: install it from **Settings →
-Restart-free updates** and restart Home Assistant once. The add-on then creates its entry by
-itself.
+An add-on cannot touch what runs inside Home Assistant. A small integration (`psm_reloader`)
+does that for it: install it from **Settings → Helper** and restart Home Assistant once. The
+add-on then creates its entry by itself. It only answers administrators and the add-on.
 
-After installing an update of such an integration, the add-on asks the helper to unload the
-integration's config entries, forget its old code, and set the entries up again with the new
+## Integrations in processes of their own
+
+Normally every integration runs inside Home Assistant. One that hangs stops everything, one that
+crashes in a compiled library takes everything down, and any of them can read every password there
+is. An integration that is installed here gets a process of its own instead, unless you switch
+that off for it (**Details → Process**). Home Assistant and the integration do not notice: entities,
+devices, setup dialogs, actions and events work as before.
+
+- **It hangs or crashes:** its entities become unavailable after a few seconds, its process is
+  ended and started again. Home Assistant goes on.
+- **It is updated:** its process is started again with the new code. No restart is needed, whatever
+  the integration supports, also for the first install.
+- **What it costs:** about 35 MB of memory for each integration, and once about as much for
+  what they share.
+
+Some integrations cannot work like that, because they reach into Home Assistant's own workings
+from inside. Those that replace parts of Home Assistant while it runs are the usual case. Switch it
+off for them.
+
+Integrations that were installed before version 0.6.0, and those taken over from HACS, stay where
+they are until you choose **Move it to a process of its own** in their details. Moving one, in
+either direction, takes one restart of Home Assistant, for the old code is still running inside it.
+
+### What it may do
+
+Before an integration is installed, its code is read, and you are shown what it wants and why: the
+file and line where that was found. You decide what it gets. All of it can be changed later in the
+details, and what you refused is not asked again.
+
+An integration can always use Home Assistant as integrations do: states, actions, its own entities,
+devices, storage and web pages. These it can only do if you allow it:
+
+| | |
+|---|---|
+| The Supervisor | Add-ons, backups, the system itself |
+| Accounts | Users' sign-ins, and the Home Assistant Cloud account. Who there is, it may always see |
+| Credentials | `secrets.yaml`, `.storage`, private keys, the database. Its own storage it always has |
+| Configuration | Changing `configuration.yaml`, automations and the like |
+| Commands | The actions of `shell_command` and `python_script` |
+| Home Assistant itself | Changing how it works while it runs |
+| D-Bus, Bluetooth adapter, raw network | Past Home Assistant, to the system. Bluetooth through Home Assistant needs no permission |
+| Devices | Serial ports, cameras, graphics, sound, GPIO, USB, each for itself |
+
+These limits are the operating system's, not only Home Assistant's: the process sees no other
+processes, its files are mounted read-only except the configuration folder and its own places, and
+credentials are not there at all. If some of that cannot be had on your system, the details say
+what is **not confined**.
+
+Two things it does not cover. A page or card that an integration shows runs in your browser with
+your rights. And an integration may call Home Assistant's ordinary actions, for that is what
+integrations do: one that can switch your lights can also unlock your door.
+
+### Where it may connect to
+
+For the internet and for your home network, each for itself: everything, nothing, or only what is on
+a list. The list takes names (`api.example.com`), all names below one (`*.example.com`), addresses
+and ranges of them (`192.168.1.0/24`).
+
+The details show what an integration wanted to reach and was not let, with a button to allow it.
+That is also the way to find out what belongs on the list.
+
+- Only the addresses that a permitted name leads to are open, and only after the integration has
+  looked the name up. Two services behind the same address of a large provider cannot be told
+  apart, so whoever may reach one may reach the other.
+- What goes through Home Assistant itself is not limited by this: its shared discovery of devices,
+  MQTT, and actions that send something.
+- An integration that runs on another machine (below) is **not** limited yet.
+
+### What reading the code can and cannot tell
+
+Nothing of what is read is run. The integration's code and the Python packages it brings along are
+searched for what they import, the addresses written in them, the programs they start, and the
+files and devices they open.
+
+That is a good guess and not a proof. A program can put a name together while it runs, and somebody
+who wants to hide something will. Places where the search could not follow are listed. So it is not
+what protects you: the limits above are, and they hold whether or not something was found.
+
+An add-on is the exception. It has to declare its rights and the Supervisor holds it to them, so
+that list is exact. A card is only searched for the obvious: addresses, and code that goes for
+the sign-in of whoever looks at it.
+
+### Updates that want more
+
+An update that wants something the integration was neither given nor refused is not installed by
+itself. The notification says what it wants, and the page asks you. That includes a new address, if
+the internet is limited to a list.
+
+## Other machines
+
+An integration can run on another machine, next to what it is for: a Bluetooth or serial adapter
+at the other end of the house, or simply a machine with more power. In Home Assistant it looks as if
+it ran here.
+
+1. **Settings → Other machines** shows a command. Run it on the other machine, which needs Docker.
+2. `docker logs psm-agent` there shows a code. Enter it, with the machine's address.
+3. Choose the machine under **Runs on** in the details of an integration.
+
+The code lets each side know the other, and from then on they only talk to one another, encrypted.
+It works like a password: whoever has it, and gets there before you, can pair with that machine.
+
+If the machine cannot be reached, the integration's entities are unavailable until it is back. It
+needs the same version of Home Assistant as here: after an update the page tells you to start the
+container again with the new command.
+
+## Taking over from HACS
+
+If HACS is installed, the Repositories tab lists what it has installed. **Take over** makes one
+managed from here. No file is changed and nothing is restarted: the same version stays in place, and
+HACS forgets about it, so that the two do not both update it. Files that were changed by hand are
+named, for the next update will replace them.
+
+From then on updates come from here, with everything on this page: a minimum age, a look at what the
+code wants, and, once you move it there, a process of its own.
+
+HACS itself, templates, and add-ons from the add-on store cannot be taken over.
+
+## Restart-free updates inside Home Assistant
+
+Integrations in processes of their own need none of this. For one that runs inside Home Assistant,
+the helper can still load an update without a restart, if its repository supports that. It unloads
+the integration's config entries, forgets its old code, and sets the entries up again with the new
 code. If anything goes wrong, nothing is half-done: you're told to restart, as before.
 
 A repository opts in with a `psm.json` file in its root:
@@ -60,12 +181,11 @@ should keep restarting. `hacs.json` is left to HACS: an extra key there could fa
 validation. Each repository's **Apply updates without restarting** switch (on by default)
 turns it off for that repository.
 
-The helper only answers administrators (and the add-on), and refuses to reload itself or any
-integration that ships with Home Assistant.
+The helper refuses to reload itself or any integration that ships with Home Assistant.
 
 ## When Home Assistant freezes
 
-All integrations share one thread in Home Assistant, so one that never hands control back
+All integrations inside Home Assistant share one thread, so one that never hands control back
 freezes everything, and Home Assistant's own log just ends. The helper watches for that,
 whether or not an integration was installed with this add-on. After about five seconds without
 a response it logs an error naming the integration that was running and the line it was at, and
@@ -207,6 +327,8 @@ While it is on:
   installed.
 - A `zip_release` archive has to be old enough as well, by the time the host says it was
   uploaded, because an archive can be replaced without changing git.
+- The Python packages that an integration requires have to be old enough too, by the time the
+  package index says they were uploaded. Packages that those bring along in turn are not looked at.
 
 **How age is measured.** Never from the dates inside git: commit, author and tag dates are
 written by whoever makes the commit and can say anything. A commit's clock starts at the
@@ -263,8 +385,8 @@ backups. After restoring to new hardware you will need to re-enter those credent
 
 The add-on requests `hassio_role: manager`, which lowers its rating in the Home Assistant
 UI. It needs that role for exactly two things: restarting Core after installing an
-integration, and reloading the add-on store after cloning a private add-on. Restart-free
-updates need nothing more: the helper is written into the configuration directory like any
+integration, and reloading the add-on store after cloning a private add-on. Everything else
+needs nothing more: the helper is written into the configuration directory like any
 other integration and called over the Core API the add-on already has. It also maps the
 Home Assistant configuration directory and `/addons` read-write, because that is where the
 content it installs has to go.

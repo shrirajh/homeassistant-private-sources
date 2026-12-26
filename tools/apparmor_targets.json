@@ -2,8 +2,8 @@
   "exec": {
     "/bin/bash": "/bin/bash",
     "/bin/sh": "/bin/busybox",
-    "/command/execlineb": "/package/admin/execline-2.9.8.1/command/execline",
-    "/command/with-contenv": "/package/admin/s6-overlay-3.2.2.0/command/with-contenv",
+    "/command/execlineb": "/package/admin/execline-2.9.9.2/command/execline",
+    "/command/with-contenv": "/package/admin/s6-overlay-3.2.3.2/command/with-contenv",
     "/init": "/init",
     "/opt/psm/psm/bin/askpass.sh": "/opt/psm/psm/bin/askpass.sh",
     "/usr/bin/bashio": "/usr/lib/bashio/bashio",
@@ -12,7 +12,7 @@
     "/usr/bin/ssh": "/usr/bin/ssh",
     "/usr/bin/ssh-keyscan": "/usr/bin/ssh-keyscan",
     "/usr/libexec/git-core/git-remote-https": "/usr/libexec/git-core/git-remote-http",
-    "/usr/local/bin/python3": "/usr/local/bin/python3.13"
+    "/usr/local/bin/python3": "/usr/local/bin/python3.14"
   },
   "mmap": [
     "/lib/ld-musl-x86_64.so.1",
@@ -31,15 +31,16 @@
     "/usr/lib/libunistring.so.5",
     "/usr/lib/libz.so.1",
     "/usr/lib/libzstd.so.1",
-    "/usr/local/lib/libpython3.13.so.1.0",
-    "/usr/local/lib/python3.13/lib-dynload/_sqlite3.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/_cffi_backend.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/aiohttp/_http_writer.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/aiohttp/_websocket/reader_c.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/cryptography/hazmat/bindings/_rust.abi3.so",
-    "/usr/local/lib/python3.13/site-packages/frozenlist/_frozenlist.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/multidict/_multidict.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/propcache/_helpers_c.cpython-313-x86_64-linux-musl.so",
-    "/usr/local/lib/python3.13/site-packages/yarl/_quoting_c.cpython-313-x86_64-linux-musl.so"
+    "/usr/local/lib/libpython3.14.so.1.0",
+    "/usr/local/lib/python3.14/lib-dynload/_dbm.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/_cffi_backend.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/aiohttp/_http_parser.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/aiohttp/_websocket/reader_c.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/cryptography/hazmat/bindings/_rust.abi3.so",
+    "/usr/local/lib/python3.14/site-packages/frozenlist/_frozenlist.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/multidict/_multidict.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/propcache/_helpers_c.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/yaml/_yaml.cpython-314-x86_64-linux-musl.so",
+    "/usr/local/lib/python3.14/site-packages/yarl/_quoting_c.cpython-314-x86_64-linux-musl.so"
   ]
 }
