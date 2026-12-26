@@ -10,6 +10,7 @@ from typing import Any
 
 from aiohttp import web
 
+from . import behaviour
 from .access import DEVICES, SENSITIVE, allow, asked, check_access, given, names_to_share
 from .certificates import CertificateError, UnknownCertificate
 from .content import Category, ContentError
@@ -42,8 +43,7 @@ from .permissions import (
 )
 from .report import findings, write
 from .repos import AsksForMore, Repo, RepositoryError, RepositoryStore, TooYoung, UnknownRepository
-from .review import Review
-from .scan_js import FLAGS
+from .review import FLAGS, Review
 from .sources import Place
 from .sshkeys import InvalidKeyMaterial
 from .vault import (
@@ -517,7 +517,10 @@ def _overview(
         "permissions": entries,
         # Nothing allows these, so there is nothing to decide.
         "blocked": [one for one in tried if not one["allowed_by"]],
-        "flags": review.as_dict()["flags"] if review is not None else [],
+        "flags": [
+            *(one for process in processes.values() for one in behaviour.flags(process)),
+            *(review.as_dict()["flags"] if review is not None else []),
+        ],
         "inside": sorted(review.of("inside")) if review is not None else [],
         "read": review is not None,
     }  # fmt: skip
@@ -538,6 +541,12 @@ async def repo_permissions(request: web.Request) -> web.Response:
     store, rid = request.app[REPOS], request.match_info["rid"]
     running = (await request.app[HASS].helper_info() or {}).get("isolated") or {}
     review = await store.reviewed_now(rid)
+    installed = {
+        name: version for domain in store.domains(rid)
+        for name, version in ((running.get(domain) or {}).get("packages") or {}).items()
+    }  # fmt: skip
+    if review is not None and await store.read_installed(rid, installed):
+        review = store.known_review(rid)
     return web.json_response(_overview(store, store.get(rid), running, review))
 
 

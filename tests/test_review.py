@@ -305,3 +305,16 @@ def test_the_list_that_goes_out_is_whole() -> None:
         assert action not in listed.actions[domain] and action in refused["actions"][domain]
     for domain in ("shell_command", "hassio", "downloader"):
         assert domain not in listed.actions
+
+
+def test_somebody_approves_exactly_what_there_is(listed: dict[str, Any]) -> None:
+    whole = json.loads(reviewed.LIST.read_text("utf-8"))
+    assert not review.is_approved(whole), "a yes to something else is none"
+    whole["approved"] = review.digest(whole)
+    assert review.is_approved(whole)
+    more = json.loads(json.dumps(whole))
+    more["functions"]["homeassistant.components.camera"]["async_get_stream_source"] = []
+    assert not review.is_approved(more)
+    [prints] = whole["functions"]["homeassistant.components.camera"].values()
+    prints.append("0123456789ab")
+    assert not review.is_approved(whole), "nor for other code behind the same name"

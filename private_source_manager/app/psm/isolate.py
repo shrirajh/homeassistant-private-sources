@@ -113,16 +113,17 @@ def together(plan: Plan, targets: Targets) -> Plan:
 
 def write_settings(
     targets: Targets, domain: str, access: dict[str, Any], machine: str | None = None,
-    by: str | None = None,
+    by: str | None = None, read: dict[str, str] | None = None,
 ) -> None:  # fmt: skip
     """For the helper to read when it starts the process. ``machine`` is where, if not here, and
-    ``by`` who has said so, for whoever is told that it may do more."""
+    ``by`` who has said so, for whoever is told that it may do more. ``read`` are the versions of
+    its packages that were read, which are the ones to install."""
     path = folder(targets, domain) / SETTINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_suffix(".tmp")
     # All of it is said, and what is not is a no.
     settings = {"domain": domain, "access": check_access(access), "machine": machine,
-                "changed_by": by}  # fmt: skip
+                "changed_by": by, "read": read or {}}  # fmt: skip
     fresh.write_text(json.dumps(settings, indent=2), encoding="utf-8")
     os.replace(fresh, path)
 

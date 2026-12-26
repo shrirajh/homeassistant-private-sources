@@ -1,6 +1,6 @@
 {
 "home_assistant": ["2026.11.0", "2026.12.2"],
-"approved": false,
+"approved": "86449282b3a52ba889eae87c4f97985589d0063e246c0fcc2520e15ce34713d7",
 "functions": {
   "homeassistant.components.assist_pipeline": {"async_pipeline_from_audio_stream": ["350a1ce9d2a7", "440485a55588"]},
   "homeassistant.components.assist_pipeline.pipeline": {"async_get_pipeline": ["915a9e90493b"], "async_get_pipelines": ["d8a1d0dadbbe"]},

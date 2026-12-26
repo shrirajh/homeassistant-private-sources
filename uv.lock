@@ -430,6 +430,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "cryptography" },
+    { name = "packaging" },
     { name = "pyyaml" },
 ]
 
@@ -445,6 +446,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14,<4" },
     { name = "cryptography", specifier = ">=46" },
+    { name = "packaging", specifier = ">=26.3" },
     { name = "pyyaml", specifier = ">=6.0.3" },
 ]
 

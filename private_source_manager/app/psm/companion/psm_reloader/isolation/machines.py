@@ -85,6 +85,8 @@ class RemoteWorker:
         self.machine, self.tunnel = machine, tunnel
         self.missing: list[str] = answer["missing"]
         self._name, self._pid = answer["name"], answer["pid"]
+        #: Its packages, by name and version.
+        self.installed: dict[str, str] = answer.get("installed") or {}
         #: What it said last, once it has ended.
         self.words = ""
 
@@ -223,7 +225,7 @@ class Machines:
 async def async_worker(
     machine: Machine, run: Callable[..., Any], *, domain: str, config: str, code: Path,
     access: dict[str, Any], wanted: list[str], room: str, authorities: list[str],
-    time_zone: str, known: dict[str, Any],
+    time_zone: str, known: dict[str, Any], read: dict[str, str],
 ) -> tuple[ssl.SSLSocket, RemoteWorker, str]:  # fmt: skip
     """A process over there: the connection to it, and where its web server is to be found."""
 
@@ -239,7 +241,7 @@ async def async_worker(
             {"do": "worker", "domain": domain, "config": config, "access": access,
              "wanted": wanted, "requirements": manifest.get("requirements") or [],
              "home_assistant": __version__, "authorities": authorities,
-             "time_zone": time_zone, "known": known},
+             "time_zone": time_zone, "known": known, "read": read},
             agent.pack(folder), patience=_START,
         )  # fmt: skip
 

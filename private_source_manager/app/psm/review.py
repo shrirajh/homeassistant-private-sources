@@ -7,9 +7,12 @@ of that comes what to allow, and, on an update, whether it asks for more than it
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import hashlib
 import json
 import logging
+import platform
 import re
 import sys
 import tarfile
@@ -17,17 +20,19 @@ import tempfile
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 import aiohttp
+from packaging import tags
+from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 
+from . import scan_js, suspicions
 from .access import DEVICES, PERMISSIONS
 from .age import parse
 from .content import Category
-from .scan_js import FLAGS
+from .depends import Package, Tree
 from .sources import Place, Sources
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,31 +41,22 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 4  # of what is found; reviews by an older one are made again
+_VERSION: Final = 5  # of what is found; reviews by an older one are made again
 
-_REQUIREMENT = re.compile(r"^([A-Za-z0-9][\w.-]*)(\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?\s*(.*)$")
-
-
-@dataclass
-class Package:
-    """One of an integration's requirements."""
-
-    name: str
-    version: str | None
-    uploaded: datetime | None = None
-    #: Whether it is said which version it has to be.
-    pinned: bool = True
-    #: Why it was not read.
-    problem: str | None = None
-    #: Whether it is asked for with parts that are not installed otherwise.
-    extras: bool = False
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name, "version": self.version, "pinned": self.pinned,
-            "problem": self.problem,
-            "uploaded": self.uploaded.isoformat() if self.uploaded else None,
-        }  # fmt: skip
+#: All that can stand out, with the worst first.
+FLAGS: Final = {
+    name: {**suspicions.FLAGS, **scan_js.FLAGS}[name]
+    for name in (
+        "sign-in", "psm", "hidden-text", "talks-to-ai", "obfuscated", "starts-with-python",
+        "past-its-permissions", "changes-code", "runs-text", "loads-code", "runs-on-install",
+        "opens-doors", "listens-in", "tells-others", "steers-by-mqtt", "native-code",
+        "loads-objects", "reaches-around", "searches-network", "sends-out", "admin", "own-page",
+        "chosen-while-running", "only-sometimes", "minified",
+    )
+}  # fmt: skip
+#: What is said of a package that comes along. The rest is about Home Assistant, or no ground for a
+#: question: a library may well import with care.
+_OF_PACKAGES: Final = ("files", "flags", "hosts", "devices", "permissions", "programs")
 
 
 @dataclass
@@ -74,6 +70,11 @@ class Review:
 
     def of(self, kind: str) -> dict[str, list[str]]:
         return self.found.get(kind, {})
+
+    def versions(self) -> dict[str, str]:
+        """Of the packages that were read."""
+        return {canonicalize_name(p.name): p.version for p in self.packages
+                if p.version is not None and p.problem is None}  # fmt: skip
 
     def as_dict(self) -> dict[str, Any]:
         def listed(kind: str) -> list[dict[str, Any]]:
@@ -113,10 +114,7 @@ class Review:
         kept = json.loads(text)
         if kept.get("v") != _VERSION:
             return None
-        packages = [
-            Package(p["name"], p["version"], parse(p["uploaded"]), p["pinned"], p["problem"])
-            for p in kept["packages"]
-        ]
+        packages = [Package.load(p) for p in kept["packages"]]
         return cls(kept["found"], packages, kept["iot_class"], kept["exact"])
 
 
@@ -158,25 +156,6 @@ def suggest(review: Review) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _requirements(manifests: list[dict[str, Any]]) -> list[Package]:
-    found: dict[str, Package] = {}
-    for text in (str(r).strip() for m in manifests for r in m.get("requirements") or ()):
-        if "://" in text or " @ " in text:
-            found[text] = Package(
-                text, None, pinned=False, problem="It does not come from the package index"
-            )
-            continue
-        match = _REQUIREMENT.match(text.partition(";")[0].strip())
-        if match is None:
-            found[text] = Package(text, None, pinned=False, problem="It could not be understood")
-            continue
-        name, extras, version, rest = match.groups()
-        found[name.lower()] = Package(
-            name, version, pinned=version is not None and not rest, extras=extras is not None
-        )
-    return list(found.values())
-
-
 class Reviewer:
     def __init__(self, cache: Path, index: str = PYPI) -> None:
         self._cache = cache / "packages"
@@ -198,27 +177,55 @@ class Reviewer:
             return await asyncio.to_thread(_addon, folders)
         review = Review()
         for folder in folders:
-            _merge(review.found, await _scan(folder, category))
+            _merge(review.found, await _scan(folder, category.value))
         if category is Category.INTEGRATION:
             manifests = [_manifest(folder) for folder in folders]
             review.iot_class = next((m["iot_class"] for m in manifests if m.get("iot_class")), None)
-            review.packages = _requirements(manifests)
-            found = await asyncio.gather(*(self._read_package(p) for p in review.packages))
+            named = [str(r) for m in manifests for r in m.get("requirements") or ()]
+            review.packages, abouts = await Tree(self._about).grow(named)
+            found = await asyncio.gather(
+                *(self._read_package(p, abouts.get(canonicalize_name(p.name)))
+                  for p in review.packages)
+            )  # fmt: skip
             _drop_own(review)
             for package, one in zip(review.packages, found, strict=True):
                 _merge(review.found, one, label=f"{package.name} {package.version}")
         return review
 
+    async def read_installed(self, review: Review, installed: dict[str, str]) -> list[str]:
+        """An installer may have come to other versions than we have. What there is now is what is
+        read then. Answers with the names of those, and changes the review."""
+        read = review.versions()
+        others = {n: v for n, v in installed.items() if read.get(n) != v}
+        by = {canonicalize_name(p.name): p for p in review.packages}
+        for name, version in others.items():
+            was = by.get(name)
+            package = Package(name, version, by=was.by if was else [], pinned=False)
+            try:
+                about = await self._about(name, version)
+                found = await self._read_package(package, about)
+            except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
+                package.problem = f"It could not be read ({type(err).__name__})"
+                found = {}
+            if was is not None:
+                review.packages.remove(was)
+                _forget(review.found, f"{was.name} {was.version}: ")
+            review.packages.append(package)
+            _merge(review.found, found, label=f"{name} {version}")
+        return sorted(others)
+
     # --- packages --------------------------------------------------------------------------
 
-    async def _read_package(self, package: Package) -> dict[str, dict[str, list[str]]]:
-        if not re.fullmatch(r"[\w.-]+", package.name):
-            return {}  # it comes from somewhere else
+    async def _about(self, name: str, version: str | None) -> dict[str, Any]:
+        which = f"/{version}" if version else ""
+        return await self._get_json(f"{self._index}/{name}{which}/json")
+
+    async def _read_package(
+        self, package: Package, about: dict[str, Any] | None
+    ) -> dict[str, dict[str, list[str]]]:
+        if about is None:
+            return {}  # it comes from somewhere else, or there is none
         try:
-            # Of one that is not pinned, today's.
-            which = f"/{package.version}" if package.version else ""
-            about = await self._get_json(f"{self._index}/{package.name}{which}/json")
-            package.version = package.version or about["info"]["version"]
             files = [f for f in about.get("urls") or () if not f.get("yanked")]
             if not files:
                 package.problem = "The package index has no files for it, or they were withdrawn"
@@ -227,7 +234,8 @@ class Reviewer:
                                                  for f in files)), default=None)  # fmt: skip
             async with self._few:
                 label = f"{package.name} {package.version}"
-                found = await self._scan_file(_best(files), label)
+                found = await self._scan_file(file := _best(files), label)
+            found = _built(found, file)
             if not package.extras:
                 found = _without_extras(found, about["info"].get("requires_dist") or ())
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError, KeyError) as err:
@@ -236,7 +244,7 @@ class Reviewer:
             return {}
         # What compiled code or a cautious import in a library says is no ground for a question,
         # and what it reaches and touches is.
-        return {k: v for k, v in found.items() if k in ("files", "hosts", "devices", "permissions")}
+        return {k: v for k, v in found.items() if k in _OF_PACKAGES}
 
     async def _get_json(self, url: str) -> dict[str, Any]:
         async with self._ensure_session().get(url) as answer:
@@ -266,7 +274,9 @@ class Reviewer:
             raise ValueError("not the file the index describes")
         with tempfile.TemporaryDirectory(prefix="psm-package-") as folder:
             await asyncio.to_thread(_unpack, data, file["filename"], Path(folder))
-            found = await _scan(Path(folder), Category.INTEGRATION)
+            # One that is there as a source only is built where it is installed, by its own code.
+            how = "package" if file["filename"].endswith(".whl") else "source"
+            found = await _scan(Path(folder), how)
             await asyncio.to_thread(self.sources.keep_package, label, Path(folder), found)
         self._cache.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(found), encoding="utf-8")
@@ -312,13 +322,47 @@ def _without_extras(
     }  # fmt: skip
 
 
+def _built(
+    found: dict[str, dict[str, list[str]]], file: dict[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """What the name of the file says that is in none of those inside."""
+    name = file["filename"]
+    if name.endswith("-none-any.whl"):
+        return found
+    which, why = (
+        ("native-code", "made for one kind of machine") if name.endswith(".whl")
+        else ("runs-on-install", "is built where it is installed")
+    )  # fmt: skip
+    flags = found.get("flags", {})
+    return {**found, "flags": {**flags, which: [f"{name} ({why})", *flags.get(which, ())]}}
+
+
+@functools.cache
+def _tags() -> dict[Any, int]:
+    """What fits where Home Assistant runs, the best first: its containers are made with musl."""
+    python, machine = sys.version_info[:2], platform.machine().replace("AMD64", "x86_64")
+    platforms = [f"musllinux_1_{n}_{machine}" for n in range(9, -1, -1)] + [f"linux_{machine}"]
+    interpreter = f"cp{python[0]}{python[1]}"
+    fits = [*tags.cpython_tags(python, platforms=platforms),
+            *tags.compatible_tags(python, interpreter, platforms)]  # fmt: skip
+    return {tag: at for at, tag in reversed([*enumerate(fits)])}
+
+
 def _best(files: list[dict[str, Any]]) -> dict[str, Any]:
-    """The one that shows the most: sources that can be read are in all of them, but a wheel has
-    them as they will be."""
-    wheels = [f for f in files if f["filename"].endswith(".whl")]
-    pure = [f for f in wheels if f["filename"].endswith("-none-any.whl")]
+    """The one that would be installed. Another may say something else: whoever has taken over a
+    package need not put what he has to hide in the source that everybody reads."""
+
+    def rank(file: dict[str, Any]) -> int | None:
+        with contextlib.suppress(InvalidWheelFilename):
+            its = parse_wheel_filename(file["filename"])[3]
+            return min((_tags()[t] for t in its if t in _tags()), default=None)
+        return None
+
+    fitting = [(r, n) for n, f in enumerate(files) if (r := rank(f)) is not None]
+    if fitting:
+        return files[min(fitting)[1]]
     sources = [f for f in files if f["filename"].endswith((".tar.gz", ".zip"))]
-    return (pure or sources or wheels or files)[0]
+    return (sources or files)[0]
 
 
 def _unpack(data: bytes, name: str, folder: Path) -> None:
@@ -329,14 +373,17 @@ def _unpack(data: bytes, name: str, folder: Path) -> None:
     def write(inside: str, size: int, read: Any) -> None:
         nonlocal total
         path = PurePosixPath(inside)
-        if path.suffix != ".py" or ".." in path.parts or path.is_absolute():
+        if ".." in path.parts or path.is_absolute() or not path.name:
             return
-        total += size
+        only_name = inside.endswith(suspicions.COMPILED)
+        if not only_name and path.suffix not in (".py", ".pth"):
+            return
+        total += 0 if only_name else size
         if total > _UNPACKED:
             raise ValueError("too large when unpacked")
         target = folder.joinpath(*path.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(read())
+        target.write_bytes(b"" if only_name else read())
 
     if name.endswith((".whl", ".zip")):
         with zipfile.ZipFile(BytesIO(data)) as archive:
@@ -350,10 +397,10 @@ def _unpack(data: bytes, name: str, folder: Path) -> None:
                     write(member.name, member.size, lambda m=member: archive.extractfile(m).read())
 
 
-async def _scan(folder: Path, category: Category) -> dict[str, dict[str, list[str]]]:
+async def _scan(folder: Path, category: str) -> dict[str, dict[str, list[str]]]:
     """In a process of its own, which may fail without any harm."""
     process = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", str(Path(__file__).with_name("scan.py")), str(folder), category.value,
+        sys.executable, "-I", str(Path(__file__).with_name("scan.py")), str(folder), category,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env={},
     )  # fmt: skip
@@ -376,6 +423,12 @@ def _merge(into: dict[str, dict[str, list[str]]], found: dict[str, dict[str, lis
         for name, places in things.items():
             there = into.setdefault(kind, {}).setdefault(name, [])
             there += [f"{label}: {p}" if label else p for p in places[: 3 if label else None]]
+
+
+def _forget(found: dict[str, dict[str, list[str]]], label: str) -> None:
+    for kind, things in [*found.items()]:
+        kept = {n: [p for p in places if not p.startswith(label)] for n, places in things.items()}
+        found[kind] = {n: places for n, places in kept.items() if places}
 
 
 def _manifest(folder: Path) -> dict[str, Any]:

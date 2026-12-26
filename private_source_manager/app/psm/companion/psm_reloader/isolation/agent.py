@@ -394,7 +394,7 @@ class Agent:
         self, visitor: ssl.SSLSocket, tell: int, code: bytes, *, domain: str, config: str,
         access: dict[str, Any], wanted: list[str], requirements: list[str], home_assistant: str,
         authorities: list[str] | None = None, time_zone: str = "UTC",
-        known: dict[str, Any] | None = None,
+        known: dict[str, Any] | None = None, read: dict[str, str] | None = None,
     ) -> None:  # fmt: skip
         """Become the process of an extension. Does not return."""
         from homeassistant.const import __version__
@@ -418,7 +418,7 @@ class Agent:
         unpack(code, own / "config" / inside / "custom_components" / domain)
         self._kept(name).mkdir(parents=True)
         limited, watched_by = access.get("network") or {}, None
-        packages = Packages(domain, requirements, self._data / "packages")
+        packages = Packages(domain, requirements, self._data / "packages", read)
         if (trouble := self._install(packages, name, room, network.rules(limited))) is not None:
             send(visitor, {"error": trouble})
             return
@@ -464,7 +464,8 @@ class Agent:
         missing = confine.confine(str(room), limits, apart=True)
         os.environ.update(environment, TZ=time_zone)
         time.tzset()
-        send(visitor, {"name": name, "pid": pid, "missing": missing, "web": str(room / "web")})
+        send(visitor, {"name": name, "pid": pid, "missing": missing, "web": str(room / "web"),
+                       "installed": packages.installed()})  # fmt: skip
         visitor.settimeout(None)
         sys.path.insert(0, str(packages.folder))
         nursery.settle_in(domain)

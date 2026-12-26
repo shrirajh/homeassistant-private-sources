@@ -617,15 +617,27 @@ class RepositoryStore:
             self._reviewer.sources.keep, repo.id, sha, folders, repo.installed_ref
         )
         if not any(p.problem for p in review.packages):  # or it is worth another try
-            with self._db.transaction() as conn:
-                # What is installed stays, for the next version to be compared with.
-                conn.execute("DELETE FROM reviews WHERE repo_id = ? AND sha IS NOT ?",
-                             (repo.id, repo.installed_ref))  # fmt: skip
-                conn.execute(
-                    "INSERT OR REPLACE INTO reviews (repo_id, sha, found) VALUES (?, ?, ?)",
-                    (repo.id, sha, review.dump()),
-                )
+            self._keep_review(repo, sha, review)
         return review
+
+    def _keep_review(self, repo: Repo, sha: str, review: Review) -> None:
+        with self._db.transaction() as conn:
+            # What is installed stays, for the next version to be compared with.
+            conn.execute("DELETE FROM reviews WHERE repo_id = ? AND sha IS NOT ?",
+                         (repo.id, repo.installed_ref))  # fmt: skip
+            conn.execute(
+                "INSERT OR REPLACE INTO reviews (repo_id, sha, found) VALUES (?, ?, ?)",
+                (repo.id, sha, review.dump()),
+            )
+
+    async def read_installed(self, repo_id: str, installed: dict[str, str]) -> list[str]:
+        """The packages that there are really, if they are not the ones that were read before."""
+        repo, review = self.get(repo_id), self.known_review(repo_id)
+        if review is None or self._reviewer is None or repo.installed_ref is None:
+            return []
+        if others := await self._reviewer.read_installed(review, installed):
+            self._keep_review(repo, repo.installed_ref, review)
+        return others
 
     async def reviewed_now(self, repo_id: str) -> Review | None:
         """Of what is installed. None if nothing is, or if it cannot be read any more."""
@@ -689,7 +701,7 @@ class RepositoryStore:
             else:
                 await self._git.export(repo_id, sha, staging)
             layout = plan(category, staging, repo.name, manifest, self._targets)
-            apart, why_not = False, None
+            apart, why_not, review = False, None, None
             if category is Category.INTEGRATION:
                 apart, why_not = self._runs_apart(repo)
                 review = await self._review(repo, sha, layout, staging)
@@ -700,7 +712,7 @@ class RepositoryStore:
                 else:
                     layout = isolate.together(layout, self._targets)
             result = self._installer.apply(repo_id, layout)
-            self._settle(repo, layout, apart)
+            self._settle(repo, layout, apart, review)
 
         await self._after_install(layout.resource_url, layout.addon_slug, version)
         if category is Category.INTEGRATION:
@@ -918,10 +930,12 @@ class RepositoryStore:
         repo = self.get(repo_id)
         if not repo.isolation_active:
             return None
+        review = self.known_review(repo_id)
         for domain in self.domains(repo_id):
             isolate.write_settings(
-                self._targets, domain, repo.access or {}, repo.machine, WHO.get()
-            )
+                self._targets, domain, repo.access or {}, repo.machine, WHO.get(),
+                review.versions() if review is not None else None,
+            )  # fmt: skip
             try:
                 await self._hass.reload_integration(domain)
             except HomeAssistantError as err:
@@ -999,12 +1013,13 @@ class RepositoryStore:
             return False, "it needs the current helper: install or update it on the Settings tab"
         return True, None
 
-    def _settle(self, repo: Repo, layout: Plan, apart: bool) -> None:
+    def _settle(self, repo: Repo, layout: Plan, apart: bool, review: Review | None) -> None:
         for domain in layout.domains:
             if apart:
                 isolate.write_settings(
-                    self._targets, domain, repo.access or {}, repo.machine, WHO.get()
-                )
+                    self._targets, domain, repo.access or {}, repo.machine, WHO.get(),
+                    review.versions() if review is not None else None,
+                )  # fmt: skip
             else:
                 isolate.clear(self._targets, domain, moved=True)
 

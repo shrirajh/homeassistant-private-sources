@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import ipaddress
 import json
 import re
@@ -275,6 +276,14 @@ class _Reader(ast.NodeVisitor):
         #: What a name stands for here: a module, or something out of one.
         self._means: dict[str, str] = {}
         self._for_people = 0
+
+    @property
+    def own(self) -> str:
+        return self._own
+
+    def dotted(self, node: ast.AST) -> str | None:
+        """What a name stands for, once all of it has been read."""
+        return self._dotted(node)
 
     def _at(self, node: ast.AST) -> str:
         return f"{self._file}:{getattr(node, 'lineno', 0)}"
@@ -575,15 +584,16 @@ class _Reader(ast.NodeVisitor):
 
 
 _NOT_RUN: Final = frozenset({"tests", "test", "testing", "docs", "doc", "examples", ".git"})
-_A_TEST = re.compile(r"tests?\.py|test_\w+\.py|\w+_test\.py|conftest\.py|setup\.py")
+_A_TEST = re.compile(r"tests?\.py|test_\w+\.py|\w+_test\.py|conftest\.py|noxfile\.py|setup\.py")
 
 
-def _files(folder: Path) -> Iterator[Path]:
+def _files(folder: Path, *, builds: bool = False) -> Iterator[Path]:
+    """``builds``: what makes a package out of its source runs as well."""
     for path in sorted(folder.rglob("*")):
         inside = path.relative_to(folder).parts
         if path.is_symlink() or not path.is_file() or _NOT_RUN & set(inside[:-1]):
             continue
-        if not _A_TEST.fullmatch(path.name):
+        if not _A_TEST.fullmatch(path.name) or (builds and path.name == "setup.py"):
             yield path
 
 
@@ -595,10 +605,23 @@ def _about(folder: Path) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def read_python(folder: Path, findings: Findings) -> None:
+#: What people read, and so what somebody may have written for others than people.
+_TEXTS: Final = frozenset(
+    {".htm", ".html", ".js", ".json", ".md", ".mjs", ".py", ".txt", ".yaml", ".yml"}
+)
+
+
+def _read_text(path: Path, name: str, findings: Findings) -> None:
+    if path.suffix in _TEXTS and path.stat().st_size <= _BIGGEST:
+        _part("suspicions").read_text(path.read_text("utf-8", "replace"), name, findings.add)
+
+
+def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> None:
     about, pages = _about(folder), []
-    for path in _files(folder):
+    for path in _files(folder, builds=builds):
         name = path.relative_to(folder).as_posix()
+        _part("suspicions").read_name(name, findings.add)
+        _read_text(path, name, findings)
         if path.suffix in (".js", ".mjs", ".html", ".htm"):
             pages.append(path)
         if path.suffix in (".so", ".pyd", ".pyc", ".dll", ".dylib"):
@@ -610,31 +633,39 @@ def read_python(folder: Path, findings: Findings) -> None:
                 continue
             try:
                 tree = ast.parse(path.read_bytes())
-                _Reader(findings, name, about).visit(tree)
+                reader = _Reader(findings, name, about)
+                reader.visit(tree)
+                more = _part("suspicions").Python(name, reader.own, reader.dotted, findings.add)
+                more.visit(tree)
+                more.finish()
             except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
                 findings.add("unclear", f"could not be read ({type(err).__name__})", name)
     if pages:
         for where in findings.shows:
             findings.note("pages", where, "gives out pages or scripts")
     for path in pages:
-        _scan_js().read(path.read_text("utf-8", "replace"), path.relative_to(folder).as_posix(),
-                    findings.add, is_page=path.suffix.startswith(".htm"))  # fmt: skip
+        _part("scan_js").read(
+            path.read_text("utf-8", "replace"), path.relative_to(folder).as_posix(), findings.add,
+            is_page=path.suffix.startswith(".htm"),
+        )  # fmt: skip
 
 
-def _scan_js() -> Any:
-    """The part next to this one, by its place: nothing else is to be had from there."""
+@functools.cache
+def _part(name: str) -> Any:
+    """One of the parts next to this one, by its place: nothing else is to be had from there."""
     import importlib.util
 
-    path = Path(__file__).with_name("scan_js.py")
-    spec = importlib.util.spec_from_file_location("scan_js", path)
+    path = Path(__file__).with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def read_javascript(folder: Path, findings: Findings) -> None:
-    script = _scan_js()
+    script = _part("scan_js")
     for path in _files(folder):
+        _read_text(path, path.relative_to(folder).as_posix(), findings)
         if path.suffix not in (".js", ".mjs", ".html", ".htm"):
             continue
         name = path.relative_to(folder).as_posix()
@@ -657,7 +688,10 @@ def main() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
         resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
     findings = Findings()
-    {"plugin": read_javascript}.get(category, read_python)(folder, findings)
+    if category == "plugin":
+        read_javascript(folder, findings)
+    else:
+        read_python(folder, findings, builds=category == "source")
     result: dict[str, Any] = findings.found
     json.dump(result, sys.stdout)
 

@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any, Final
 
 _TEXT: Final = frozenset(
-    {".cfg", ".css", ".htm", ".html", ".ini", ".js", ".json", ".md", ".mjs", ".py", ".pyi", ".svg",
-     ".toml", ".ts", ".txt", ".yaml", ".yml"}
+    {".cfg", ".css", ".htm", ".html", ".ini", ".js", ".json", ".md", ".mjs", ".pth", ".py", ".pyi",
+     ".svg", ".toml", ".ts", ".txt", ".yaml", ".yml"}
 )  # fmt: skip
 _LARGEST: Final = 4 << 20
 _MOST: Final = 60 << 20  # of one version

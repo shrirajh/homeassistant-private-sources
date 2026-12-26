@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "aiohttp>=3.14,<4",
     "cryptography>=46",
+    "packaging>=26.3",
     "pyyaml>=6.0.3",
 ]
 
@@ -41,6 +42,6 @@ known-first-party = ["psm"]
 known-local-folder = ["conftest"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S104", "S105", "S106", "F811"]
+"tests/*" = ["S101", "S104", "S105", "S106", "F811", "E501"]
 "companion_tests/*" = ["S101"]
 "isolation_tests/*" = ["F811", "S101", "S105", "S106", "S108", "E501", "SIM115", "B905", "SIM102"]

@@ -146,3 +146,45 @@ async def test_what_cannot_be_installed_is_told(hass, tmp_path, base) -> None:  
     assert entry.state is not ConfigEntryState.LOADED
     [extension] = hass.data["psm_reloader"]["manager"].extensions.values()
     assert extension.process is None and not (base / "tryout.json").exists()
+
+
+def shelved(shelf: Path, name: str, version: str, needs: str = "") -> None:
+    about = f"{name}-{version}.dist-info"
+    with zipfile.ZipFile(shelf / f"{name}-{version}-py3-none-any.whl", "w") as file:
+        file.writestr(f"{name}.py", f"WHAT = {version!r}\n")
+        file.writestr(f"{about}/METADATA", f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+                                           + (f"Requires-Dist: {needs}\n" if needs else ""))  # fmt: skip
+        file.writestr(
+            f"{about}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        )
+        file.writestr(f"{about}/RECORD", "")
+
+
+@pytest.mark.parametrize(
+    ("read", "there"),
+    [
+        ({"onlyhere": "1.0", "alongside": "1.0"}, {"onlyhere": "1.0", "alongside": "1.0"}),
+        ({"onlyhere": "1.0"}, {"onlyhere": "1.0", "alongside": "2.0"}),
+        ({"onlyhere": "3.0"}, {"onlyhere": "2.0", "alongside": "2.0"}),
+        ({}, {"onlyhere": "2.0", "alongside": "2.0"}),
+    ],
+)
+def test_what_was_read_is_what_is_installed(shelf, monkeypatch, tmp_path, read, there) -> None:
+    """With all that comes along, and if that cannot be had, it says what there is instead."""
+    from isolation.packages import INSTALLED, Packages, install
+
+    for version in ("1.0", "2.0"):
+        shelved(shelf, "alongside", version)
+        shelved(shelf, "onlyhere", version, "alongside")
+    monkeypatch.setenv("UV_FIND_LINKS", str(shelf))
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    (tmp_path / "constraints.txt").write_text("other==1\n# alongside==9\n")
+    packages = Packages("tryout", ["onlyhere"], tmp_path / "packages", read)
+    packages.begin()
+    assert install(packages.missing, str(packages.folder), str(tmp_path / "constraints.txt"),
+                   packages.read) == 0  # fmt: skip
+    packages.done()
+    assert packages.installed() == there and packages.ready()
+    assert sorted(p.name for p in packages.folder.glob("*.txt")) == []
+    assert (packages.folder / INSTALLED).is_file()
+    assert not Packages("tryout", ["onlyhere"], tmp_path / "packages", {"onlyhere": "0"}).ready()

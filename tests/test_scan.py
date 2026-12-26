@@ -351,7 +351,7 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
         digest = hashlib.sha256(good).hexdigest() if name != "forged" else "0" * 64
         return web.json_response(
             {"info": {"version": "2.0", "requires_dist": [
-                "pyserial>=3", "hidapi; extra == 'other'"]}, "urls": [
+                "hidapi; extra == 'other'"]}, "urls": [
                 {"filename": f"{name}-1.0-py3-none-any.whl", "digests": {"sha256": digest},
                  "url": str(request.url.with_path(f"/file/{name}")), "size": len(good),
                  "upload_time_iso_8601": "2026-01-02T03:04:05Z", "yanked": False}]}

@@ -133,7 +133,7 @@ async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
     settings = json.loads((targets.ha_config_dir / "psm_isolated/demo/isolation.json").read_text())
     # Nobody has said anything, and that is a no to all of it.
     assert settings == {"domain": "demo", "access": check_access({}), "machine": None,
-                        "changed_by": None}  # fmt: skip
+                        "changed_by": None, "read": {}}  # fmt: skip
 
     assert hass.reloads == ["demo"] and result.reloaded, "without the repository's permission"
     repo = store.get(repo.id)

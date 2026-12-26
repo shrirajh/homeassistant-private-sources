@@ -4,6 +4,7 @@
     python tools/review.py show ROOT ITEM...
     python tools/review.py accept ROOT (--changed | --added | ITEM...) [--also ROOT]
     python tools/review.py refuse ROOT (--rest | ITEM...)
+    python tools/review.py approve
     python tools/review.py approved
 
 ROOT is the folder that has the package ``homeassistant`` in it. An ITEM is a place, as in
@@ -15,13 +16,15 @@ made for, and with it the report says what changed and which new risks that brin
 
 Nothing here decides that something is fine. ``accept`` writes down that you do. ``--also`` is for
 another version that the list was made for, so that what you say is written down for both.
-``approved`` fails as long as nobody has said so of the list as a whole."""
+``approve`` is for a person, who has read the list and stands by it as it is. It goes for exactly
+that: ``approved`` fails if an entry has come, gone or been accepted anew since."""
 
 from __future__ import annotations
 
 import argparse
 import ast
 import difflib
+import hashlib
 import json
 import re
 import sys
@@ -282,6 +285,16 @@ def compare(root: Path, before: Path | None) -> tuple[bool, str]:
     return not new and not changed, "\n".join(lines) + "\n"
 
 
+def digest(whole: dict[str, Any]) -> str:
+    """Of all that somebody approves: each entry, and the code behind it that was looked at."""
+    said = {part: about for part, about in whole.items() if part != "approved"}
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
+
+
+def is_approved(whole: dict[str, Any]) -> bool:
+    return whole["approved"] == digest(whole)
+
+
 def write(path: Path, whole: dict[str, Any]) -> None:
     """One line for each module, class and integration, so that a change to it can be read."""
     lines = []
@@ -381,7 +394,9 @@ def show(root: Path, items: list[str]) -> None:
 def main() -> int:
     sys.setrecursionlimit(20_000)  # some expressions are nested deeply
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("what", choices=("compare", "show", "accept", "refuse", "approved"))
+    parser.add_argument(
+        "what", choices=("compare", "show", "accept", "refuse", "approve", "approved")
+    )
     parser.add_argument("root", type=Path, nargs="?")
     parser.add_argument("items", nargs="*")
     parser.add_argument("--before", type=Path)
@@ -392,9 +407,15 @@ def main() -> int:
     parser.add_argument("--rest", action="store_true")
     said = parser.parse_args()
     if said.what == "approved":
-        if not json.loads(reviewed.LIST.read_text("utf-8"))["approved"]:
-            print("Nobody has approved the list yet of what extensions may use (reviewed.json)")
+        if not is_approved(json.loads(reviewed.LIST.read_text("utf-8"))):
+            print("Nobody has approved the list as it is now of what extensions may use "
+                  "(reviewed.json)")  # fmt: skip
             return 1
+        return 0
+    if said.what == "approve":
+        whole = json.loads(reviewed.LIST.read_text("utf-8"))
+        whole["approved"] = digest(whole)
+        write(reviewed.LIST, whole)
         return 0
     if said.what == "compare":
         fine, report = compare(said.root, said.before)

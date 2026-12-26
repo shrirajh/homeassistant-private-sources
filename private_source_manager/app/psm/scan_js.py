@@ -21,6 +21,7 @@ FLAGS: Final[dict[str, str]] = {
     "obfuscated": "Was made unreadable on purpose, as far as can be told",
     "runs-text": "Runs code that it has put together",
     "loads-code": "Loads more code while it runs",
+    "listens-in": "Follows what is typed, copied, said or shown, also outside of its own part",
     "sends-out": "Sends something to, or fetches something from, another server",
     "admin": "Uses commands for administrators",
     "own-page": "Reaches into Home Assistant's own page",
@@ -68,6 +69,10 @@ _OUTSIDE = re.compile(r"^(?:https?:|wss?:)?//([^/\s\"'`?#]+)", re.IGNORECASE)
 #: Only names of something. Nothing is fetched from there.
 _NO_SERVER = re.compile(r"(?:^|\.)(?:w3\.org|example\.(?:com|org|net)|home-assistant\.io)$")
 _SENDS: Final = frozenset({"fetch", "WebSocket", "EventSource", "sendBeacon", "XMLHttpRequest"})
+#: What opens the house. A button for it on a card is no more than that, and worth a look.
+_OPENS: Final = frozenset({"unlock", "open", "alarm_disarm", "open_cover", "open_valve"})
+_GUARDS: Final = frozenset({"lock", "alarm_control_panel", "cover", "valve"})
+_TYPED: Final = frozenset({"keydown", "keyup", "keypress", "input", "paste", "beforeinput"})
 _SCRAMBLED = re.compile(r"_0x[\da-f]{4,}")
 
 Tell = Callable[[str, str, str], None]
@@ -180,6 +185,8 @@ def _read_script(text: str, name: str, tell: Tell, first_line: int) -> None:
     def text_at(at: int) -> str | None:
         return found[at][1] if at < size and found[at][0] == "text" else None
 
+    reads: dict[str, int] = {}
+    told: list[bool] = []
     _how_readable(text, found, flag)
     for at, (kind, what, where) in enumerate(found):
         if kind == "text":
@@ -226,9 +233,24 @@ def _read_script(text: str, name: str, tell: Tell, first_line: int) -> None:
             elif what in ("parent", "top") and before == "." and found[at - 2][1] == "window":
                 flag("own-page", where, f"window.{what}")
             elif what in _SENDS and is_sign(at + 1, "("):
-                _of_sending(what, at, found, flag)
+                told.append(_of_sending(what, at, found, flag))
             elif what == "callService" and text_at(at + 2) in _ADMIN_ACTIONS:
                 flag("admin", where, f"actions of {text_at(at + 2)}")
+            elif what == "callService" and text_at(at + 2) in _GUARDS and text_at(at + 4) in _OPENS:
+                flag("opens-doors", where, f"{text_at(at + 2)}.{text_at(at + 4)}")
+            elif what == "addEventListener" and before == "." and text_at(at + 2) in _TYPED and (
+                found[at - 2][1] in ("window", "document", "body", "documentElement")
+            ):  # fmt: skip
+                flag("listens-in", where, f"{text_at(at + 2)} anywhere on the page")
+            elif what in ("getUserMedia", "getDisplayMedia", "readText") and is_sign(at + 1, "("):
+                flag("listens-in", where, what)
+            elif (
+                what in ("states", "user") and before in (".", "?.") and "hass" in found[at - 2][1]
+            ):
+                reads.setdefault(f"hass.{what}", where)
+    if any(told):
+        for what, where in reads.items():
+            flag("tells-others", where, f"reads {what} and sends in the same file")
 
 
 def _of_text(what: str, where: int, flag: Callable[[str, int, str], None]) -> None:
@@ -246,7 +268,8 @@ def _of_text(what: str, where: int, flag: Callable[[str, int, str], None]) -> No
         flag("runs-text", where, "a link that is a script")
 
 
-def _of_sending(what: str, at: int, found: list, flag: Callable[[str, int, str], None]) -> None:
+def _of_sending(what: str, at: int, found: list, flag: Callable[[str, int, str], None]) -> bool:
+    """Whether it goes to somebody else's server, as far as that is written there."""
     where = found[at][2]
     if what == "XMLHttpRequest":
         # Where to is said later on, and may be anywhere.
@@ -260,6 +283,8 @@ def _of_sending(what: str, at: int, found: list, flag: Callable[[str, int, str],
         flag("sends-out", where, f"{what} to an address that it puts together")
     elif server := _OUTSIDE.match(aim):
         flag("sends-out", where, f"{what} to {server[1]}".replace("\0", "*"))
+        return not _NO_SERVER.search(server[1].lower())
+    return False
 
 
 def _how_readable(text: str, found: list, flag: Callable[[str, int, str], None]) -> None:

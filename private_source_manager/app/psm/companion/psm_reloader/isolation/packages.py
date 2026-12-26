@@ -14,6 +14,7 @@ import contextlib
 import importlib.metadata
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,8 @@ from .compared import version
 PATIENCE: Final = 900.0
 #: Until the next version of Home Assistant, which comes with another file system.
 _ALWAYS: Final = Path("/var/cache/psm")
+#: In the folder with the packages.
+INSTALLED: Final = "psm_installed.json"
 
 
 def _base() -> Path:
@@ -40,12 +43,17 @@ def _base() -> Path:
 class Packages:
     """Those of one extension, in one folder."""
 
-    def __init__(self, domain: str, requirements: list[str], base: Path | None = None) -> None:
+    def __init__(
+        self, domain: str, requirements: list[str], base: Path | None = None,
+        read: dict[str, str] | None = None,
+    ) -> None:  # fmt: skip
+        """``read``: the versions that somebody could look at before, and so those to take."""
         self.folder = (base or _base()) / domain
         self._listed = self.folder.with_name(f"{domain}.json")
         self.missing = [r for r in requirements if not _is_there(r)]
+        self.read = [f"{n}=={v}" for n, v in sorted((read or {}).items())]
         self._which = {"python": sys.version, "home_assistant": version(),
-                       "requirements": sorted(self.missing)}  # fmt: skip
+                       "requirements": sorted(self.missing), "read": self.read}  # fmt: skip
 
     def ready(self) -> bool:
         """Whether there is nothing to be done."""
@@ -55,6 +63,13 @@ class Packages:
             return json.loads(self._listed.read_text("utf-8")) == self._which
         except (OSError, ValueError):
             return False
+
+    def installed(self) -> dict[str, str]:
+        """What came of it, by name and version: with all that came along."""
+        try:
+            return json.loads((self.folder / INSTALLED).read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
 
     def begin(self) -> None:
         shutil.rmtree(self.folder, ignore_errors=True)
@@ -91,17 +106,47 @@ def limits(folder: Path) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def install(requirements: list[str], folder: str, constraints: str) -> int:
+def install(
+    requirements: list[str], folder: str, constraints: str, read: list[str] | None = None
+) -> int:
     """In that process, from which nothing else is to be done."""
     os.environ.pop("PYTHONPATH", None)
-    code = subprocess.run(
-        [sys.executable, "-m", "uv", "pip", "install", "--quiet", "--no-cache", "--target", folder,
-         "--index-strategy", "unsafe-first-match", "--constraint", constraints, *requirements],
-        check=False, stdin=subprocess.DEVNULL, stdout=2,
-    ).returncode  # fmt: skip
+    there = Path(folder)
+    wanted = there / "psm_read.txt"
+    # Home Assistant's own come first: there it is one version for all.
+    fixed = _names_in(Path(constraints).read_text("utf-8"))
+    wanted.write_text("\n".join(r for r in read or () if _name_of(r) not in fixed), "utf-8")
+    code = 1
+    # Rather in other versions than not at all. Then somebody is told that nobody has read them.
+    for more in (["--constraint", str(wanted)], []):
+        code = subprocess.run(
+            [sys.executable, "-m", "uv", "pip", "install", "--quiet", "--no-cache", "--target",
+             folder, "--index-strategy", "unsafe-first-match", "--constraint", constraints, *more,
+             *requirements],
+            check=False, stdin=subprocess.DEVNULL, stdout=2,
+        ).returncode  # fmt: skip
+        if code == 0:
+            break
+    wanted.unlink()
     if code == 0:
-        _drop_what_is_there(Path(folder))
+        found = {}
+        for about in there.glob("*.dist-info"):
+            one = importlib.metadata.PathDistribution(about)
+            with contextlib.suppress(KeyError, TypeError):
+                found[_name_of(one.metadata["Name"])] = one.version
+        (there / INSTALLED).write_text(json.dumps(found, sort_keys=True), "utf-8")
+        _drop_what_is_there(there)
     return code
+
+
+def _name_of(requirement: str) -> str:
+    found = re.match(r"[\w.-]+", requirement.strip())
+    return re.sub(r"[-_.]+", "-", found[0]).lower() if found else ""
+
+
+def _names_in(constraints: str) -> set[str]:
+    lines = (line.partition("#")[0].strip() for line in constraints.splitlines())
+    return {_name_of(line) for line in lines if "==" in line}
 
 
 def _drop_what_is_there(folder: Path) -> None:
@@ -144,7 +189,7 @@ def install_apart(
             allowed = limits(packages.folder)
             allowed["hidden"] += hidden
             confine.confine(str(room), allowed, apart=apart)  # as far as the extension itself is
-            code = install(packages.missing, str(packages.folder), listed)
+            code = install(packages.missing, str(packages.folder), listed, packages.read)
         except BaseException as err:
             sys.stderr.write(f"{type(err).__name__}: {err}\n")
         finally:

@@ -114,6 +114,10 @@ class Extension:
         self.access = access or {}
         #: Modules whose functions are to run in Home Assistant, besides those it has access for.
         self._remote = remote
+        #: The versions of its packages that somebody could look at before this was installed.
+        self.read: dict[str, str] = {}
+        #: Those that there are now, by the name.
+        self.installed: dict[str, str] = {}
         #: What the process finds in its environment besides ours. May leave files in the
         #: directory it is given.
         self._environment = environment
@@ -355,11 +359,12 @@ class Extension:
         for this looks at the system's tables, or asks another machine."""
         process, refused = self.process, self.refusals.all()
         if isinstance(process, RemoteWorker):
-            return {**process.state(), "refused": refused}
+            return {**process.state(), "refused": refused, "packages": process.installed}
         table = process.table if process is not None else None
         return {
             "memory": memory(process.pid) if process is not None else None,
             "refused": refused,
+            "packages": self.installed,
             "turned_away": {
                 "names": dict(self.names.turned_away) if self.names is not None else {},
                 "addresses": sorted(set(table.turned_away())) if table is not None else [],
@@ -371,10 +376,12 @@ class Extension:
         run = self.hass.async_add_executor_job
 
         def find() -> Packages:
-            return Packages(self.domain, requirements(code_of(self.code, self.domain)))
+            wanted = requirements(code_of(self.code, self.domain))
+            return Packages(self.domain, wanted, read=self.read)
 
         packages = await run(find)
         if await run(packages.ready):
+            self.installed = await run(packages.installed)
             return str(packages.folder)
         _LOGGER.info("Installing for %s: %s", self.domain, ", ".join(packages.missing))
         await run(packages.begin)
@@ -391,7 +398,7 @@ class Extension:
                     limits=limits_to_install(packages.folder), reach=reach, environment={},
                     wanted=[], packages=str(packages.folder),
                     install={"requirements": packages.missing, "folder": str(packages.folder),
-                             "constraints": str(constraints())},
+                             "constraints": str(constraints()), "read": packages.read},
                 )  # fmt: skip
                 if not await run(worker.ended, PATIENCE):
                     worker.send_signal(signal.SIGKILL)
@@ -406,6 +413,7 @@ class Extension:
             if names is not None:
                 names.close()
         await run(packages.done)
+        self.installed = await run(packages.installed)
         return str(packages.folder)
 
     async def _async_here(self) -> tuple[socket.socket, Worker]:
@@ -456,6 +464,7 @@ class Extension:
                 wanted=[*self._remote, *allowed.remote(self.access)], room=room,
                 authorities=authorities,
                 time_zone=os.environ.get("TZ") or self.hass.config.time_zone, known=known,
+                read=self.read,
             )  # fmt: skip
         except MachineError as err:
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
