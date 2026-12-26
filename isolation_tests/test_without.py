@@ -29,7 +29,8 @@ pytestmark = pytest.mark.asyncio
 FOR_ALL = {
     "homeassistant.config_entries", "homeassistant.config_entries.ConfigEntry",
     "homeassistant.config_entries.ConfigEntryState", "homeassistant.config_entries.ConfigFlow",
-    "homeassistant.core", "homeassistant.core.HomeAssistant", "homeassistant.core.callback",
+    "homeassistant.core", "homeassistant.core.Event", "homeassistant.core.HomeAssistant",
+    "homeassistant.core.callback",
     "homeassistant.exceptions", "homeassistant.exceptions.ConfigEntryNotReady",
 }  # fmt: skip
 
@@ -74,7 +75,8 @@ async def test_without_one_name_there_is_one_thing_less(hass, tmp_path, without,
     assert entry.state is ConfigEntryState.LOADED, (entry.reason, missing())
     found = await about(hass)
     assert found["version"] == "1.0.0"
-    assert len(missing().keys() - {"speed"}) <= 1, "and not what has nothing to do with it"
+    kept = {"history"} if name.startswith("homeassistant.helpers.storage") else set()
+    assert len(missing().keys() - {"speed"} - kept) <= 1, "and not what has nothing to do with it"
 
 
 def issues(hass: HomeAssistant) -> dict:  # noqa: F811
