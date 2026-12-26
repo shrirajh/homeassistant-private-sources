@@ -26,6 +26,39 @@ export const placeOf = (d: Diagnostic): Place => ({
   package: d.data.package,
 });
 
+/** The permission that would hold what it is about, by its kind. */
+const HOLDS: Record<string, string[]> = {
+  "sends-out": ["internet"],
+  network: ["lan"],
+  controls: ["control"],
+  credentials: ["files", "secrets"],
+  "runs-code": ["commands"],
+};
+
+/** What an AI says about the reason for which something is asked for: next to the decision, and never
+ * instead of it. */
+export function renderAiAbout(
+  all: Diagnostic[], id: string, places: Place[], show: (place: Place) => void,
+) {
+  const near = (d: Diagnostic) =>
+    places.some((p) => {
+      const at = placeOf(d);
+      return p.file === at.file && (p.package ?? null) === at.package && p.line !== null &&
+        p.line >= at.line! - 1 && p.line <= Math.max(d.range.end.line, at.line!) + 1;
+    });
+  const some = all.filter((d) => d.severity < 3 && (HOLDS[d.code]?.includes(id) || near(d))).slice(0, 3);
+  if (!some.length) return nothing;
+  return html`<div class="want">
+    <span class="mark guessed">An AI's guess</span>
+    ${some.map(
+      (d) => html`<div style="margin-top:4px" title=${d.data.details ?? ""}>
+        ${d.message}
+        <button class="link mono" @click=${() => show(placeOf(d))}>${placeText(placeOf(d))}</button>
+      </div>`,
+    )}
+  </div>`;
+}
+
 /** What a language model says about some code: beside what was found without one, and never for it. */
 @customElement("psm-ai")
 export class AiSection extends LitElement {
@@ -75,6 +108,7 @@ export class AiSection extends LitElement {
       this.settings ??= await api.ai.settings();
       if (!this.settings.url) return;
       this.about = await api.repos.ai(this.rid, this.ref);
+      this.tell("ai-said", this.about.findings);
       const fresh = !this.about.progress && this.about.looked_at < this.about.units;
       if (first && this.settings.always && fresh && this.settings.can) return void this.begin();
       this.error = "";
@@ -204,6 +238,9 @@ export class AiSection extends LitElement {
       <div>
         <h3>${d.message}</h3>
         <p>${d.data.details} ${d.data.sure ? SURE[d.data.sure] : nothing}</p>
+        ${d.data.about_means
+          ? html`<p class="hint">About what was found without it: ${d.data.about_means}</p>`
+          : nothing}
         <button class="link mono" @click=${() => this.tell("show-code", placeOf(d))}>
           ${placeText(placeOf(d))}
         </button>

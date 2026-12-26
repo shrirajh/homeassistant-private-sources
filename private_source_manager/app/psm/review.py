@@ -20,6 +20,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -30,9 +31,8 @@ from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel
 
 from . import scan_js, suspicions
 from .access import DEVICES, PERMISSIONS
-from .age import parse
 from .content import Category
-from .depends import Package, Tree
+from .depends import Package, Tree, uploaded
 from .sources import Place, Sources
 
 _LOGGER = logging.getLogger(__name__)
@@ -169,8 +169,11 @@ class Reviewer:
             await self._session.close()
             self._session = None
 
-    async def review(self, category: Category, folders: list[Path]) -> Review:
-        """``folders`` hold what would be installed, each a whole integration, card or add-on."""
+    async def review(
+        self, category: Category, folders: list[Path], before: datetime | None = None
+    ) -> Review:
+        """``folders`` hold what would be installed, each a whole integration, card or add-on.
+        ``before`` is for the packages that come along: how long they are to have been public."""
         if category is Category.THEME:
             return Review()
         if category is Category.ADDON:
@@ -182,7 +185,7 @@ class Reviewer:
             manifests = [_manifest(folder) for folder in folders]
             review.iot_class = next((m["iot_class"] for m in manifests if m.get("iot_class")), None)
             named = [str(r) for m in manifests for r in m.get("requirements") or ()]
-            review.packages, abouts = await Tree(self._about).grow(named)
+            review.packages, abouts = await Tree(self._about, before).grow(named)
             found = await asyncio.gather(
                 *(self._read_package(p, abouts.get(canonicalize_name(p.name)))
                   for p in review.packages)
@@ -230,8 +233,7 @@ class Reviewer:
             if not files:
                 package.problem = "The package index has no files for it, or they were withdrawn"
                 return {}
-            package.uploaded = max(filter(None, (parse(f.get("upload_time_iso_8601"))
-                                                 for f in files)), default=None)  # fmt: skip
+            package.uploaded = uploaded(files)
             async with self._few:
                 label = f"{package.name} {package.version}"
                 found = await self._scan_file(file := _best(files), label)

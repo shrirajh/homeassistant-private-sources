@@ -5,6 +5,7 @@ import {
   api,
   type AccessOptions,
   type Ask,
+  type Diagnostic,
   type Credential,
   type Entry,
   type HelperStatus,
@@ -31,7 +32,7 @@ import {
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
 import { Acting, installed } from "./acting";
-import "./ai-view";
+import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
 import "./source-view";
@@ -42,6 +43,7 @@ const ORDER = { asking: 0, allowed: 1, denied: 2, never: 3 };
 @customElement("psm-extension-view")
 export class ExtensionView extends Acting {
   @property() rid = "";
+  @state() private ai: Diagnostic[] = [];
   @property() tab: "permissions" | "source" = "permissions";
   @property() said = "";
   @property({ attribute: false }) credentials: Credential[] = [];
@@ -207,7 +209,11 @@ export class ExtensionView extends Acting {
             <psm-flags .flags=${one.flags}></psm-flags>
           </section>`
         : nothing}
-      <psm-ai .rid=${this.rid} .ref=${repo.installed_ref ?? ""}></psm-ai>
+      <psm-ai
+        .rid=${this.rid}
+        .ref=${repo.installed_ref ?? ""}
+        @ai-said=${(e: CustomEvent<Diagnostic[]>) => (this.ai = e.detail)}
+      ></psm-ai>
       ${this.renderBlocked(one)}
       ${one.how === "enforced" && rest.length
         ? html`<details class="card">
@@ -293,6 +299,7 @@ export class ExtensionView extends Acting {
             </p>`
           : nothing}
         ${entry.asking.length ? this.renderAsking(one, entry) : nothing}
+        ${renderAiAbout(this.ai, entry.id, entry.asking.flatMap((a) => a.places ?? []), (p) => void this.show(p))}
       </div>
       <div class="act">
         ${mark(entry.how)} ${scopeChip(entry)}

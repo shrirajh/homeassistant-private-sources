@@ -461,7 +461,8 @@ def as_diagnostic(finding: dict[str, Any], doubts: list[str], model: str) -> dic
         "data": {
             "file": file, "package": package, "quote": finding["quote"], "sure": finding["sure"],
             "details": finding["message"], "means": CATEGORIES.get(finding["category"], ""),
-            "about": finding.get("about"), "doubts": doubts, "model": model,
+            "about": finding.get("about"),
+            "about_means": FLAGS.get(finding.get("about") or ""), "doubts": doubts, "model": model,
         },
     }  # fmt: skip
 

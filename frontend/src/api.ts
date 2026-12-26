@@ -191,6 +191,7 @@ export interface Diagnostic {
     quote?: string;
     sure?: "yes" | "partly" | "no";
     about?: string | null;
+    about_means?: string | null;
     doubts?: string[];
   };
 }

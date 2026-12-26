@@ -10496,11 +10496,12 @@ lines(name).map(squeeze),parts=Math.max(1,quote.trim().split(`
 5;off++)for(let at of off?[line-1-off,line-1+off]:[line-1])if(at>=0&&at<lines2.length&&isAt(at))return at+1;let others=lines2.
 flatMap((_,at)=>isAt(at)?[at+1]:[]);return others.length===1?others[0]:void 0}};function cut(line,from=0,size=WIDEST){let piece=line.
 slice(from,from+size),left=line.length-from-piece.length;return`${from?"\u2026":""}${piece}${left>0?`\u2026 (${left} mor\
-e characters)`:""}`}function squeeze(text2){return text2.replace(/\s+/g,"").replace(/…$/,"")}var MOST_LINES=400,MOST_HITS=40;function tools(job,unit,shelf,notes){let said=text2=>({output:[{type:"text",text:text2}],
-...notes.over?{control:{terminate:!0}}:{}}),file={type:"string",description:"Exactly as list_files has it"},known=name=>{
-if(!shelf.has(name))throw new Error(`There is no file ${JSON.stringify(name)}. Use list_files.`)},look=answer2=>{let left=job.
-limits.looks-++notes.looks;if(left<0)return said("There is no time for more. Report what you have found, and call finish\
-.");let words=left?`${left} more ${left===1?"look":"looks"}`:"no more looks";return said(left>3?answer2():`${answer2()}
+e characters)`:""}`}function squeeze(text2){return text2.replace(/\s+/g,"").replace(/…$/,"")}var MOST_LINES=400,MOST_HITS=40,clean=text2=>text2.replace(/\s*<\/?(?:parameter|function|tool_call|arg_value)\b[^>]*>?\s*$/,
+"").trim();function tools(job,unit,shelf,notes){let said=text2=>({output:[{type:"text",text:text2}],...notes.over?{control:{
+terminate:!0}}:{}}),file={type:"string",description:"Exactly as list_files has it"},known=name=>{if(!shelf.has(name))throw new Error(
+`There is no file ${JSON.stringify(name)}. Use list_files.`)},look=answer2=>{let left=job.limits.looks-++notes.looks;if(left<
+0)return said("There is no time for more. Report what you have found, and call finish.");let words=left?`${left} more ${left===
+1?"look":"looks"}`:"no more looks";return said(left>3?answer2():`${answer2()}
 
 (You have ${words}. Then report what you have, and call finish.)`)},list={name:"list_files",description:"The files that \
 there are, with the number of their lines.",parameters:{type:"object",properties:{},additionalProperties:!1},replay:"saf\
@@ -10532,13 +10533,14 @@ file,given.quote,given.line);if(line===void 0){if(tell({event:"rejected",unit:un
 ++notes.rejected>3)return said("Leave this one out, and go on.");throw new Error("These words are not at that line, and \
 not at one other place in the file. Read the lines again, and quote them as they are.")}if(notes.findings>=job.limits.findings)
 return said("That is as many as there is room for. Finish now.");notes.findings+=1;let long=Math.max(0,(given.end_line??
-given.line)-given.line),finding={...given,line,end_line:Math.min(line+long,shelf.lines(given.file).length)};return tell(
-{event:"finding",unit:unit.id,call:api.callId,finding}),{...said("Noted."),details:{finding}}}},finish={name:"finish",description:"\
-Say that you are done. Only after you have reported all that there is.",parameters:{type:"object",properties:{summary:{type:"\
-string",minLength:10,maxLength:1e3,description:job.summary??"What the code is for, in a few plain sentences"},unsure:{type:"\
-string",maxLength:400,description:"What you could not tell, and what you would need for that. Empty if nothing."}},required:[
-"summary","unsure"],additionalProperties:!1},replay:"safe",execute:async args=>(notes.end??=args,notes.over=!0,said("Don\
-e."))};return[list,read2,search,report2,finish]}var context=BACKGROUND_CONTEXT,Stopped=class extends Error{};async function review(job,unit,shelf,stop2){tell({event:"un\
+given.line)-given.line),finding={...given,title:clean(given.title),message:clean(given.message),line,end_line:Math.min(line+
+long,shelf.lines(given.file).length)};return tell({event:"finding",unit:unit.id,call:api.callId,finding}),{...said("Note\
+d."),details:{finding}}}},finish={name:"finish",description:"Say that you are done. Only after you have reported all tha\
+t there is.",parameters:{type:"object",properties:{summary:{type:"string",minLength:10,maxLength:1e3,description:job.summary??
+"What the code is for, in a few plain sentences"},unsure:{type:"string",maxLength:400,description:"What you could not te\
+ll, and what you would need for that. Empty if nothing."}},required:["summary","unsure"],additionalProperties:!1},replay:"\
+safe",execute:async args=>{let{summary,unsure}=args;return notes.end??={summary:clean(summary),unsure:clean(unsure)},notes.
+over=!0,said("Done.")}};return[list,read2,search,report2,finish]}var context=BACKGROUND_CONTEXT,Stopped=class extends Error{};async function review(job,unit,shelf,stop2){tell({event:"un\
 it",unit:unit.id,state:"running"});let notes={over:!1,probe:!1,findings:0,looks:0,rejected:0},registry=createRegistry();
 registry.install({name:"review",tools:tools(job,unit,shelf,notes)});let storage=await openNodeSqliteStorage(join2(job.state,
 `${unit.id}.sqlite`)),harness=await Harness.open(storage,{models:models(job.server),registry,identity:{attribution:null,

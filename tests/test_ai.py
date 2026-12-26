@@ -41,7 +41,7 @@ Answer = Callable[["Model", str, list[dict[str, Any]]], list[tuple[str, dict[str
 
 
 def finish(summary: str = "It keeps the shaker up to date.") -> tuple[str, dict[str, Any]]:
-    return "finish", {"summary": summary, "unsure": ""}
+    return "finish", {"summary": f"{summary}</parameter", "unsure": ""}
 
 
 def finding(file: str, line: int, quote: str, **more: Any) -> tuple[str, dict[str, Any]]:
@@ -186,6 +186,7 @@ async def test_what_it_says_is_put_next_to_what_was_found(
     [one] = found["findings"]
     assert one["range"]["start"]["line"] == 6 and one["severity"] == 1 and one["source"] == "ai"
     assert one["data"]["file"] == "__init__.py" and one["data"]["about"] == "tells-others"
+    assert one["data"]["about_means"].startswith("Reads something about your home")
     assert found["lines"] == found["seen"] > 5 and found["doubts"] == []
     assert found["files"][0]["summary"] == "It keeps the shaker up to date."
 

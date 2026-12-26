@@ -6,6 +6,7 @@ import {
   type Access,
   type AccessOptions,
   type Ask,
+  type Diagnostic,
   type HelperStatus,
   type Place,
   type Repo,
@@ -15,7 +16,7 @@ import { type Draft, ONE, draftOf, infoOf, itemText, mark, withThese } from "../
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
 import { Acting, installed, said } from "./acting";
-import "./ai-view";
+import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
 
@@ -30,6 +31,7 @@ interface Group {
 export class ReviewView extends Acting {
   @property() rid = "";
   @property() ref?: string;
+  @state() private ai: Diagnostic[] = [];
   /** To run it inside Home Assistant, where nothing would hold it to any of this. */
   @property({ type: Boolean }) inside = false;
 
@@ -138,7 +140,11 @@ export class ReviewView extends Acting {
           </section>`
         : nothing}
       ${this.renderFlags(review)}
-      ${this.needsTrust(repo) ? html`<psm-ai .rid=${this.rid} .ref=${this.ref}></psm-ai>` : nothing}
+      ${this.needsTrust(repo) ? html`<psm-ai
+            .rid=${this.rid}
+            .ref=${this.ref}
+            @ai-said=${(e: CustomEvent<Diagnostic[]>) => (this.ai = e.detail)}
+          ></psm-ai>` : nothing}
       ${this.renderWhatElse(review)} ${this.renderRights(review)}
       <div class="card">
         <div class="row">
@@ -224,6 +230,7 @@ export class ReviewView extends Acting {
           </div>`,
         )}
         ${info.warns ? html`<div class="note">${info.warns}</div>` : nothing}
+        ${renderAiAbout(this.ai, group.id, group.asks.flatMap((a) => a.places ?? []), (p) => void this.show(p))}
         ${chosen === "chosen" || chosen === "allow"
           ? html`<p style="margin-top:6px"><span class="pill ${wide && chosen === "allow" ? "wild" : "list"}">${some}</span></p>`
           : nothing}

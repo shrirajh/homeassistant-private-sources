@@ -162,11 +162,30 @@ Without this permission an integration cannot show, add or replace any page, car
 an address of its own, not at one that belongs to Home Assistant or to somebody else, and not by
 putting it into `www`. Pictures, sound and data are no pages, and need none.
 
-The code of pages and cards is searched for what stands out: going for your sign-in, for this add-on
-or for commands of administrators, reaching into Home Assistant's own page, loading or putting
-together code while it runs, sending something to other servers. That is a guess from reading the
-text. It also says so if a file was made small or unreadable, for then little can be told. What is
-new in an update is shown when you review that.
+### What stands out in the code
+
+Some things no permission can hold: what an integration does with what you have allowed, what it does
+over connections of its own, and what a page does. So its code is searched for what often goes along
+with foul play:
+
+- code that is run from text (`eval`, `exec` and their kin), or put together, decoded or fetched while
+  it runs, and objects that are loaded from data in a way that can run code
+- modules that were compiled, for nobody can read those, and code that runs when a package is
+  installed or whenever Python starts
+- reaching around the limits: into the insides of Python or Home Assistant, or for something that
+  it was not given
+- reading who is where and sending something to a server, searching your network, steering devices
+  over MQTT, or opening a door for connections from outside
+- doing something only on certain days or in certain places, changing its own code, and text that
+  cannot be seen or that speaks to an AI
+- in pages and cards: going for your sign-in, for this add-on or for commands of administrators,
+  listening to what others type, loading code while it runs, sending something to other servers
+
+What it has tried while running is searched as well: going for many entities that it may not see, for
+example, or for something that nothing allows. **Look at this** and **Worth knowing** say how rarely
+there is a good reason for it. All of it is a guess from reading, and most extensions with a
+finding are harmless. It also says so if a file was made small or unreadable, for then little can be
+told. What is new in an update is shown when you review that.
 
 ### Looking into it yourself, or having somebody look
 
@@ -176,6 +195,35 @@ limits it and what it may do. Paste it into any assistant outside of Home Assist
 person. The report has lines of the code in it, so think twice if that is a private repository of
 somebody else.
 
+### An AI that reads the code
+
+The add-on can also have a language model read the code of an extension before you install or update
+it. Name a server for that on the **Settings** tab: any that speaks as OpenAI's does
+(`https://ai.example.com/v1`), also one of your own. Without one, nothing of this happens and nothing
+is sent anywhere. **The code goes to that server**, also the code of your private repositories.
+
+It starts when you press the button on the page of an extension or in the review before an
+installation, or by itself, if you want that for everything you are about to install and for updates
+that are found. You can pause it, and it goes on where it was, also after a restart. What it has read
+once is not read again until the file changes. It goes through every file of the extension, and in
+the Python packages through the places where something stands out.
+
+Its notes appear in three places: in a list of their own, at the permission that they are about, and
+at the line in the source. What they are worth:
+
+- **It can only read and report.** It cannot run, write or fetch anything, and it does not see your
+  Home Assistant, only the code. It runs in a process that has nothing else.
+- **It decides nothing.** It approves nothing, installs nothing, and cannot take back or hide
+  anything that was found without it. If it has nothing to report, that is no proof of anything.
+- **Code can be written to mislead it.** Text in the code that speaks to an AI is searched for without
+  it, and it is told to report that. Each time, it is also given a file in which something is plainly
+  wrong, without being told. If it overlooks that, or if there is such a text, the page says not to
+  rely on what it says about that file. A clever trick may still get past all of this, and that is
+  why the limits do not depend on it.
+- **It makes mistakes.** Each note has to quote the line that it is about, and one that does not fit
+  the code is dropped. What it concludes from that line can be wrong all the same.
+- The page says how many lines it has read, and names what it could not read or has said nothing about.
+
 ### What the marks mean
 
 | | |
@@ -183,6 +231,7 @@ somebody else.
 | Enforced | The sandbox holds it to this, whatever its code says |
 | Tried while running | It did this, and was refused |
 | Guessed from the code | Read without running it. It may be wrong, and something may be missing |
+| An AI's guess | A language model says so. Nobody has checked it |
 | Declared by the add-on | The Supervisor holds an add-on to what it declares |
 | Not enforced | It runs inside Home Assistant or is a card, and nothing holds it to anything |
 
@@ -284,6 +333,11 @@ That is also the way to find out what belongs on the list.
 Nothing of what is read is run. The integration's code and the Python packages it brings along are
 searched for what they import, the addresses written in them, the programs they start, and the
 files and devices they open.
+
+That goes for **all** packages: those that an integration names, those that they need in turn, and so
+on to the last one. The review lists them, with who needs each. The versions that were read are the
+ones that get installed for an integration in a process of its own. If one of them does not fit
+there, another version is taken, read afterwards, and shown.
 
 That is a good guess and not a proof. A program can put a name together while it runs, and somebody
 who wants to hide something will. Places where the search could not follow are listed. So it is not
@@ -500,7 +554,9 @@ While it is on:
 - A `zip_release` archive has to be old enough as well, by the time the host says it was
   uploaded, because an archive can be replaced without changing git.
 - The Python packages that an integration requires have to be old enough too, by the time the
-  package index says they were uploaded. Packages that those bring along in turn are not looked at.
+  package index says they were uploaded, and so do all that those need in turn. Where there is a
+  choice, the newest version is taken that is old enough. If an integration names one version that is
+  too new, it waits.
 
 **How age is measured.** Never from the dates inside git: commit, author and tag dates are
 written by whoever makes the commit and can say anything. A commit's clock starts at the
@@ -579,6 +635,10 @@ content it installs has to go.
 An AppArmor profile ships with the add-on. It reads broadly but writes only to `/data`, the
 Home Assistant configuration directory, `/addons`, `/tmp` and `/run`, and denies writes to
 the container's own account and ssh configuration.
+
+What asks a language model runs under a profile of its own: it sees its program and the folder with
+the code that is being read, and can use the network, but it cannot start anything, and sees neither
+your configuration nor the credentials.
 
 Because AppArmor matches the resolved path rather than the symlink, every entry point the
 add-on executes is checked against the profile in CI, resolved through its symlinks. If the

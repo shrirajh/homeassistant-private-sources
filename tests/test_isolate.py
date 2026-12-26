@@ -293,8 +293,11 @@ class Reads(Reviewer):
         super().__init__(cache)
         self.found, self.uploaded, self.times = found, uploaded, 0
 
-    async def review(self, category: Category, folders: list[Path]) -> Review:
+    async def review(
+        self, category: Category, folders: list[Path], before: datetime | None = None
+    ) -> Review:
         self.times += 1
+        self.before = before
         assert [f.name for f in folders] == ["demo"], "the integration, and not the repository"
         problem = None if self.uploaded else "It could not be read"
         return Review(self.found, [Package("lib", "1", self.uploaded, problem=problem)])
@@ -384,6 +387,14 @@ async def test_the_minimum_age_is_for_its_packages_too(
         TooYoung, match=r"lib 1, which v1\.0\.0 needs, has been public for 24 hours"
     ):
         await store.install(repo.id)
+    # Where there is a choice, the reader takes one that is old enough. That is another one for
+    # another age, so it reads again.
+    reader, week = store._reviewer, timedelta(days=7)
+    assert abs(store._clock() - reader.before - week) < timedelta(minutes=5)
+    store.update_settings(repo.id, min_age_days=2)
+    await store.review(repo.id)
+    assert reader.times == 2 and reader.before > store._clock() - timedelta(days=3)
+    store.update_settings(repo.id, min_age_days=7)
     store._db.execute("DELETE FROM reviews")
     store._reviewer = Reads(source.parent / "cache", {}, None)
     with pytest.raises(RepositoryError, match="how long that has been public is unknown"):

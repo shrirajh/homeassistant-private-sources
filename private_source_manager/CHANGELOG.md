@@ -19,6 +19,14 @@
 - **New pages:** one for each extension, one that shows who has which permission, and a review before
   anything is installed or an update wants more, with only what needs a decision. Each finding leads
   to its line in the source, and can be copied for an AI to look into.
+- **What stands out in the code:** code that is run from text, compiled modules, text that nobody can
+  see or that speaks to an AI, reaching around the limits, sending out who is at home, and more. That
+  goes for integrations, cards and all Python packages, and for what one has tried while running.
+- **All Python packages are read,** also those that are only needed by others, and the versions that
+  were read are the ones that get installed.
+- **An AI can read the code** before you install or update something, if you name a server for that
+  (Settings), which can be one of your own. It can only read and report. Its notes are shown next to
+  the permission and the line that they are about. It decides nothing and takes nothing back.
 - **You are told** by Home Assistant itself when an extension may do more than before, and by whom.
   The history is kept.
 - **A folder of its own** for each integration, in place of the one with everybody's configuration.
@@ -45,7 +53,8 @@
   What Python has compiled of its files goes along with them.
 - **Other machines:** an integration can run on another machine, next to the device it is for, held
   to the same limits.
-- The minimum release age now covers the Python packages that an integration requires.
+- The minimum release age now covers all Python packages that come along with an integration. Where
+  there is a choice, the newest version that is old enough is taken.
 - **Trusted certificates** (Settings): add the authority that signs the certificates of your own
   servers, and Home Assistant trusts it at once and at every start. After an update of Home
   Assistant this no longer takes a second restart. If one could not be loaded, a repair notice says
@@ -54,7 +63,8 @@
   yet. If integrations cannot run in processes of their own after one, a repair notice says so, and
   lets you run single ones inside Home Assistant for the time being. If the helper does not answer
   at all, the add-on notifies you.
-- The add-on now runs on Python 3.14. Its permissions and its AppArmor profile are unchanged.
+- The add-on now runs on Python 3.14, and brings Node.js along for the reviews by an AI, which run
+  under an AppArmor profile of their own. The permissions of the add-on are unchanged.
 - To get all of this, update the helper (1.3.0) on the Settings tab and restart Home Assistant once.
 
 ## 0.5.0

@@ -11,7 +11,7 @@ import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -612,7 +612,11 @@ class RepositoryStore:
             source.parent for source, dest in layout.files if dest.parent in layout.swap_roots
         }
         folders = sorted(folders) or [staging]
-        review = await self._reviewer.review(Category(repo.category), folders)
+        # What is read is what gets installed. So where a package can be had in several versions,
+        # this is where one is taken that has been public for long enough.
+        days = repo.min_age_days
+        before = self._clock() - timedelta(days=days) if days else None
+        review = await self._reviewer.review(Category(repo.category), folders, before)
         await asyncio.to_thread(
             self._reviewer.sources.keep, repo.id, sha, folders, repo.installed_ref
         )
@@ -899,6 +903,10 @@ class RepositoryStore:
                 repo_id,
             ),
         )
+        if new_min_age != repo.min_age_days:
+            # Other versions of its packages may be the ones to take now.
+            self._db.execute("DELETE FROM reviews WHERE repo_id = ? AND sha IS NOT ?",
+                             (repo_id, repo.installed_ref))  # fmt: skip
         return self.get(repo_id)
 
     def refuse(self, repo_id: str, name: str, refused: bool) -> Repo:

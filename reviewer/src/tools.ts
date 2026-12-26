@@ -22,6 +22,9 @@ export interface Notes {
   rejected: number;
 }
 
+/** Some models leave the end of their own markup in what they say. */
+const clean = (text: string) => text.replace(/\s*<\/?(?:parameter|function|tool_call|arg_value)\b[^>]*>?\s*$/, "").trim();
+
 export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolRegistration[] {
   // One that has said that it is done is not asked again, whatever it does next.
   const said = (text: string) => ({
@@ -161,6 +164,8 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
       const long = Math.max(0, (given.end_line ?? given.line) - given.line);
       const finding: Finding = {
         ...given,
+        title: clean(given.title),
+        message: clean(given.message),
         line,
         end_line: Math.min(line + long, shelf.lines(given.file).length),
       };
@@ -183,7 +188,8 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
     },
     replay: "safe",
     execute: async (args) => {
-      notes.end ??= args as { summary: string; unsure: string };
+      const { summary, unsure } = args as { summary: string; unsure: string };
+      notes.end ??= { summary: clean(summary), unsure: clean(unsure) };
       notes.over = true;
       return said("Done.");
     },

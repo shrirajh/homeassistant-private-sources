@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from psm.depends import MOST, Package, Tree
@@ -26,14 +27,22 @@ async def about(name: str, version: str | None) -> dict[str, Any]:
     version = version or list(there)[-1]
     return {
         "info": {"version": version, "requires_dist": there[version]},
-        "releases": {v: [{"yanked": name == "gone-back" and v == "2"}] for v in there},
+        "releases": {
+            v: [
+                {
+                    "yanked": name == "gone-back" and v == "2",
+                    "upload_time_iso_8601": f"2026-0{n}-01T00:00:00Z",
+                }
+            ]
+            for n, v in enumerate(there, 1)
+        },
         "urls": [{"filename": f"{name}-{version}-py3-none-any.whl"}],
     }
 
 
-async def grown(*named: str) -> dict[str, Package]:
+async def grown(*named: str, before: datetime | None = None) -> dict[str, Package]:
     asked.clear()
-    packages, abouts = await Tree(about).grow(list(named))
+    packages, abouts = await Tree(about, before).grow(list(named))
     assert set(abouts) == {p.name for p in packages if p.problem is None}
     return {p.name: p for p in packages}
 
@@ -54,6 +63,19 @@ async def test_what_one_of_them_does_not_want_the_others_do_without() -> None:
     assert (found["shake"].version, found["mixer"].version) == ("2.5", "1.0")
     assert found["shake"].by == ["holds-back", "vendorlib"]
     assert found["deep"].by == ["mixer"], "and what goes in circles ends"
+
+
+async def test_one_that_has_been_public_for_long_is_taken_if_there_is_one() -> None:
+    # Of the fourth, third, second and first month. The one that is asked for by its version is
+    # taken all the same, and it is said how old it is.
+    found = await grown("vendorlib==2.0", before=datetime(2026, 1, 15, tzinfo=UTC))
+    assert found["vendorlib"].version == "2.0"
+    assert found["shake"].version == "3.0", "no older one will do"
+    assert found["mixer"].version == "2.0"
+    found = await grown("shake", "speaker", before=datetime(2026, 2, 15, tzinfo=UTC))
+    assert (found["shake"].version, found["speaker"].version) == ("2.0", "2")
+    found = await grown("shake", "speaker", before=datetime(2026, 1, 15, tzinfo=UTC))
+    assert (found["shake"].version, found["speaker"].version) == ("1.9", "1")
 
 
 async def test_what_cannot_be_had_is_said() -> None:

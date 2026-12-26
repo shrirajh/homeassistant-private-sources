@@ -149,6 +149,60 @@ names, and changes behind a sixth to a third of the entries, in 250 to 800 funct
 are behind actions of single integrations. The new risks, 25 to 50 of them, come first in the
 report.
 
+**In which order to look at it** is what `tools/triage.py` is for. It takes the same comparison, so all
+of it is in there, and has a language model read each function that is new or has changed, with the
+difference:
+
+```bash
+export PSM_AI_URL=https://ai.example.com/v1     # PSM_AI_MODEL and PSM_AI_KEY if the server needs them
+uv run python tools/triage.py /path/to/new --before /path/to/reviewed --report it.md --json it.json
+```
+
+New risks that the comparison has found come first, whatever the model says. Then come those that it
+has noticed something in, and then the rest. Its notes are leads for a person, or for a more capable
+model that goes on from the report. It accepts nothing. An interrupted run goes on where it was, and
+without `PSM_AI_URL` there is the list without notes. Keep the reports out of the repository: they
+have what a model has said about Home Assistant's code, and nobody has checked it.
+
+### What stands out in the code of extensions
+
+`scan.py`, `scan_js.py` and `suspicions.py` read code, `depends.py` finds all packages that come along
+as an installer would, and `behaviour.py` goes by what was tried while running. Each kind of finding
+has a name and a sentence in `FLAGS`. A new one needs a test with something that has to be found, and
+one with ordinary code that must not be. Try it with some large packages too: a finding that every
+library has helps nobody.
+
+### Reviews by a language model
+
+`reviewer/` is a small TypeScript program on top of
+[pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), which keeps each
+conversation in an SQLite file, so that it can be paused and goes on later. `harness.py` starts it, and
+`ai.py` decides what is read and keeps what was said.
+
+```bash
+cd reviewer
+npm ci --ignore-scripts
+npm run check
+npm run build      # writes one file into the add-on, commit the result
+```
+
+The rules that it is built on, which a change must keep:
+
+- **It gets five tools:** list, read, search, report, finish. None writes, runs or fetches. The code is
+  read into memory at the start, and a tool looks a name up in that, so there is no path to go astray.
+- **It is held from outside as well:** by Node's permission model (nothing but its program and two
+  folders, no child processes, no addons), by an empty environment, and by an AppArmor profile.
+- **Everything that it says is checked** before it counts: the file has to be the one that it was given,
+  and the quoted words have to be there.
+- **Nothing that it says removes anything.** What was found without it is shown as it was. There is no
+  way for it to say that something is fine.
+- **It is tested each time,** with a file that has something plainly wrong in it (`PROBE`), after it has
+  read the code. If it has nothing to say about that either, its silence is worth nothing.
+
+A change to what it is asked needs a higher `VERSION` in `harness.py`, or old answers are kept. The
+tests bring a server of their own that says what the test wants (`tests/test_ai.py`). They need
+Node.js 22.19 or newer, and are skipped without it.
+
 ## Changing dependencies
 
 `pyproject.toml` and `uv.lock` are the source of truth. After any dependency change,

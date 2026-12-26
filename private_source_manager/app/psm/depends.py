@@ -81,8 +81,9 @@ class _Wanted:
 class Tree:
     """``about`` asks the package index: of one version, or of the latest with a list of all."""
 
-    def __init__(self, about: About) -> None:
-        self._ask, self._known = about, {}
+    def __init__(self, about: About, before: datetime | None = None) -> None:
+        """``before``: where there is a choice, one that has been public since then."""
+        self._ask, self._known, self._before = about, {}, before
         self._where = {**default_environment(), **_WHERE, "platform_machine": platform.machine()}
 
     async def _about(self, name: str, version: str | None = None) -> dict[str, Any]:
@@ -181,7 +182,7 @@ class Tree:
             try:
                 version = exact.pop() if len(exact) == 1 else None
                 if version is None:
-                    version = _best_of(await self._about(entry.name), entry)
+                    version = _best_of(await self._about(entry.name), entry, self._before)
                 abouts[name] = await self._about(entry.name, version)
                 package.version = version or abouts[name]["info"]["version"]
             except Exception as err:
@@ -196,8 +197,14 @@ def _unread(text: str, why: str) -> Package:
     return Package(text, None, pinned=False, problem=why)
 
 
-def _best_of(about: dict[str, Any], entry: _Wanted) -> str | None:
-    """The newest that everybody can live with. None if the index names none but the latest."""
+def uploaded(files: list[dict[str, Any]]) -> datetime | None:
+    """When the last one of them came."""
+    return max(filter(None, (parse(f.get("upload_time_iso_8601")) for f in files)), default=None)
+
+
+def _best_of(about: dict[str, Any], entry: _Wanted, before: datetime | None = None) -> str | None:
+    """The newest that everybody can live with, if there is one from before that time. None if the
+    index names none but the latest."""
     found = []
     for text, files in (about.get("releases") or {}).items():
         try:
@@ -205,7 +212,9 @@ def _best_of(about: dict[str, Any], entry: _Wanted) -> str | None:
         except InvalidVersion:
             continue
         if files and not all(f.get("yanked") for f in files) and entry.allows(text):
-            found.append((not version.is_prerelease, version, text))
+            since = uploaded(files) if before else None
+            old = before is None or (since is not None and since <= before)
+            found.append((old, not version.is_prerelease, version, text))
     if not found and about.get("releases"):
         raise LookupError("no version of it fits")
-    return max(found)[2] if found else None
+    return max(found)[3] if found else None
