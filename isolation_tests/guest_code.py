@@ -8,7 +8,7 @@ import json
 import pickle
 import time
 import zoneinfo
-from collections import OrderedDict, defaultdict
+from collections import OrderedDict, UserDict, defaultdict
 from collections.abc import Mapping, Sequence
 
 link = None  # for the tests that look behind the curtain
@@ -430,3 +430,14 @@ def about_an_enumeration(member, mixed, plain):
     found["real"] = (Real.DELETE_EVENT in member, Real.CREATE_EVENT in member,
                      Real(member) is Real.DELETE_EVENT, member == Real.DELETE_EVENT)  # fmt: skip
     return found, member, mixed
+
+
+class Chained(UserDict):
+    """Goes through what is in another one, as Home Assistant's variables for scripts do."""
+
+    def __iter__(self):
+        return iter(self.data)
+
+
+def iterators():
+    return [Chained({"a": 1}), iter({"b": 2}), iter([])]

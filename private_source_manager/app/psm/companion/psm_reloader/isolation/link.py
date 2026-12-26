@@ -396,6 +396,19 @@ def _same(value: Any) -> Any:
     return value
 
 
+def _make_error(cls: type[BaseException], args: tuple) -> BaseException | None:
+    """One like theirs, without whatever its own class would do about it. But Python's part of it
+    has to be whole: it reads some of what is in one without looking whether it is there."""
+    pythons = next(c for c in cls.__mro__ if c.__module__ == "builtins")
+    for given in (args, ()):
+        with contextlib.suppress(Exception):
+            made = pythons.__new__(cls, *given)
+            pythons.__init__(made, *given)
+            made.args = args
+            return made
+    return None
+
+
 #: For stand-ins of dicts and the like, by the name that Python has for it.
 _COPIES: Final[dict[str, Callable]] = {
     "__copy__": lambda self: _copied_as(
@@ -1154,8 +1167,7 @@ class Link:
         if cls is None:
             made: BaseException = RemoteError(f"{name}: {said}")
         else:
-            made = cls.__new__(cls)
-            made.args = self._unbox(args)
+            made = _make_error(cls, self._unbox(args)) or RemoteError(f"{name}: {said}")
             for key, value in self._unbox(more).items():
                 with contextlib.suppress(AttributeError):
                     setattr(made, key, value)

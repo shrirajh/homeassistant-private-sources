@@ -439,10 +439,11 @@
 `)}>
                 ${u(c)} <span class="hint">${c.places[0]??""}</span>
               </div>`)}
-          </dd>`:l,i={web:"talks to web servers",other:"opens connections of its own",lan:"looks around in the home network",given:"an address that you enter",listens:"waits for connections from others"},a=!(t.changes.length+t.files.length+t.integrations.length+t.hosts.length+t.network.length+t.programs.length+t.unclear.length+t.uses.length+t.rights.length+t.packages.length+t.permissions.length+t.devices.length);return r`
+          </dd>`:l,i={web:"talks to web servers",other:"opens connections of its own",lan:"looks around in the home network",given:"an address that you enter",listens:"waits for connections from others"},a=!(t.changes.length+t.files.length+t.integrations.length+t.hosts.length+t.inside.length+t.network.length+t.programs.length+t.unclear.length+t.uses.length+t.rights.length+t.packages.length+t.permissions.length+t.devices.length);return r`
     <dl>
       ${s(t.exact?"May":"Rights",t.rights)}
       ${e?s("Opens",[...t.permissions,...t.devices],n=>n.opens??n.name):l}
+      ${s("Works only inside Home Assistant",t.inside)}
       ${s("Changes",t.changes)} ${s("Opens files",t.files)}
       ${s("Goes for what is of",t.integrations)} ${s("Contacts",t.hosts)}
       ${s("Network",t.network,n=>i[n.name]??n.name)}

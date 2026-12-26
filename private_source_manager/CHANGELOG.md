@@ -17,12 +17,15 @@
   commands or install updates.
 - **Python packages** that an integration needs are installed within the same limits, and only for
   it. Home Assistant no longer installs them next to its own.
+- **It cannot take the place of others:** neither change the state of an entity that belongs to
+  another integration, nor replace its actions, voice commands or pages.
 - **What it was refused** is shown, with a button that allows exactly that.
 - **Network:** for each integration, the internet and your home network can be open, closed, or
   limited to a list of names (also `*.example.com`) and address ranges. The details show what it
   was not let to reach.
 - **What a release wants** is read from its code and its Python packages before it is installed,
-  without running any of it. Updates that want more than they were given wait for you.
+  without running any of it. Updates that want more than they were given wait for you. It also says
+  so if something in it only works inside Home Assistant, such as signing in through the browser.
 - **Taking over from HACS:** what HACS has installed can be managed from here instead, without
   changing or restarting anything.
 - **Uninstalling** an integration that is set up asks whether its settings, keys and passwords are to

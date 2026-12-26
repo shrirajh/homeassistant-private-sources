@@ -34,7 +34,7 @@ from .objects import Reach, Refusals, integration_in, kinds
 from .packages import PATIENCE, Packages, constraints
 from .packages import limits as limits_to_install
 from .radio import Radio
-from .shared import PROVIDERS, importable, teach
+from .shared import STORED, importable, kept_by, read_again, teach, together
 from .stand_in import code_of, requirements
 from .web import Front
 
@@ -700,16 +700,20 @@ class Extension:
 
     def _provider(self, original: Any, about: dict[str, Any]) -> Any:
         """Home Assistant's own object, that asks the extension's when it is asked."""
-        if ".".join(about["base"]) not in PROVIDERS:
+        if ".".join(about["base"]) not in self.reach.reviewed.provided:
             raise PermissionError(f"nothing is provided by a {about['base'][1]}")
         base = _find(*about["base"])
         body: dict[str, Any] = {n: _provided(n, kind) for n, kind in about["methods"].items()
                                 if _is_a_name(n)}  # fmt: skip
         body["__init__"] = lambda _self: None
+        values = {n: self.hass if n == "hass" else v for n, v in about["values"].items()
+                  if _is_a_name(n)}  # fmt: skip
+        # What Home Assistant's class works out, and this one just says.
+        worked_out = {n for n in values if hasattr(getattr(base, n, None), "__set__")}
+        body.update({n: _fixed(values.pop(n)) for n in worked_out})
         made = type(base)(about["name"], (base,), body)()
-        for name, value in about["values"].items():
-            if _is_a_name(name):
-                setattr(made, name, self.hass if name == "hass" else value)
+        for name, value in values.items():
+            setattr(made, name, value)
         made._psm_original, made._psm_extension = original, self
         return made
 
@@ -718,20 +722,21 @@ class Extension:
     def _entity(self, original: Any, about: dict[str, Any]) -> Any:
         """Home Assistant's own entity for one of the extension's."""
         # Its process has chosen this, and Home Assistant makes one of it.
-        if ".".join(about["base"]) not in self.reach.reviewed.entities:
-            raise PermissionError(f"{about['base'][1]} is no kind of entity to have one of")
-        base = _find(*about["base"])
+        for module, name in about["bases"]:
+            if f"{module}.{name}" not in self.reach.reviewed.entities:
+                raise PermissionError(f"{name} is no kind of entity to have one of")
+        base = together(tuple(_find(*one) for one in about["bases"]))
         key = (about["name"], base, tuple(about["values"]), tuple(about["methods"].items()))
         if (cls := self._classes.get(key)) is None:
             body: dict[str, Any] = {
-                "_psm_values": frozenset(filter(_is_a_name, about["values"])),
+                "_psm_values": frozenset(filter(_is_a_name, about["values"])) - _GIVEN,
                 "_psm_methods": frozenset(about["methods"]),
-                "_psm_kept": tuple(f"_{c.__name__.lstrip('_')}__" for c in base.__mro__[:-1]),
+                "_psm_kept": kept_by(base),
             }
             for name in body["_psm_values"]:
                 body[name] = property(functools.partial(_mirrored, name=name))
             for name, kind in about["methods"].items():
-                if name not in _LIFE and name not in _NOT_OVER_THERE and _is_a_name(name):
+                if _is_a_name(name) and name not in (_LIFE | _NOT_OVER_THERE | _GIVEN):
                     body[name] = _forwarded(name, kind)
             for name in _FETCHES:  # its own ones, or Home Assistant would do it for it
                 if hasattr(base, name):
@@ -744,6 +749,9 @@ class Extension:
         # A few of Home Assistant's own want it from the beginning.
         made = cls(self.hass) if "hass" in inspect.signature(base.__init__).parameters else cls()
         made._psm_original, made._psm_extension, made._psm_now = original, self, {}
+        # Only now. Later its name is Home Assistant's to give, and says whose state it is.
+        if (wanted := about["now"].pop("entity_id", None)) is not None:
+            made.entity_id = wanted
         made._psm_take(about["now"])
         return made
 
@@ -805,6 +813,10 @@ def _current_platform() -> Any:
     return current_platform.get()
 
 
+#: Home Assistant says to an entity what these are, and goes by them.
+_GIVEN = frozenset(
+    {"entity_id", "hass", "platform", "platform_data", "registry_entry", "device_entry"}
+)  # fmt: skip
 #: Handed a request of the main process's web server, which is of no use in another. Home
 #: Assistant's own way of doing it asks for one picture after another.
 _NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
@@ -970,6 +982,10 @@ def _forwarded(name: str, kind: str) -> Any:
     return forwarded
 
 
+def _fixed(value: Any) -> property:
+    return property(lambda _self: value)
+
+
 def _provided(name: str, kind: str) -> Any:
     if kind == "c":
 
@@ -984,14 +1000,18 @@ def _provided(name: str, kind: str) -> Any:
     return provided
 
 
-async def _psm_ask(self: Any, name: str, args: tuple, kwargs: dict) -> Any:
+def _running(self: Any) -> Any:
     if (runtime := self._psm_extension.runtime) is None:
         raise GuestLost(f"{self._psm_extension.domain} is not running")
-    return await runtime.async_method(self._psm_original, name, args, kwargs)
+    return runtime
+
+
+async def _psm_ask(self: Any, name: str, args: tuple, kwargs: dict) -> Any:
+    return await _running(self).async_method(self._psm_original, name, args, kwargs)
 
 
 async def _async_update(self: Any) -> None:
-    self._psm_take(await self._psm_extension.runtime.async_updated(self._psm_original))
+    self._psm_take(await _running(self).async_updated(self._psm_original))
 
 
 def _description(module: str, name: str, fields: dict[str, Any]) -> Any:
@@ -1021,12 +1041,10 @@ class _IsolatedEntity:
     def _psm_take(self, changed: dict[str, Any]) -> None:
         for name, value in changed.items():
             if name in self._psm_values:
-                self._psm_now[name] = value
+                self._psm_now[name] = value if name != STORED else read_again(value)
             elif name == "entity_description":
                 self.entity_description = _description(*value)
-            elif (
-                name.startswith("_attr_") or name == "entity_id" or name.startswith(self._psm_kept)
-            ):
+            elif name.startswith(("_attr_", *self._psm_kept)):
                 setattr(self, name, value)
 
     @callback
@@ -1042,7 +1060,7 @@ class _IsolatedEntity:
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        await self._psm_extension.runtime.async_added(
+        await _running(self).async_added(
             self._psm_original,
             self._psm_changed,
             self.entity_id,
@@ -1050,9 +1068,16 @@ class _IsolatedEntity:
             self.registry_entry,
         )
 
+    async def async_internal_will_remove_from_hass(self) -> None:
+        # Here Home Assistant looks at what it is to have again when it comes back.
+        if STORED in self._psm_values and not self._psm_original._psm_link.closed:
+            with contextlib.suppress(GuestLost):
+                self._psm_take(await _running(self).async_now(self._psm_original))
+        await super().async_internal_will_remove_from_hass()
+
     async def async_will_remove_from_hass(self) -> None:
         if not self._psm_original._psm_link.closed:
-            await self._psm_extension.runtime.async_removed(self._psm_original)
+            await _running(self).async_removed(self._psm_original)
         await super().async_will_remove_from_hass()
 
 

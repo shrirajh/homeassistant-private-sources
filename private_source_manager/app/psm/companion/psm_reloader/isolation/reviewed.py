@@ -32,6 +32,10 @@ _REMOTE_HELPERS: Final = frozenset(
 _REMOTE_FUNCTIONS: Final = {
     "homeassistant.loader": lambda n: n.startswith(("async_get_", "async_suggest_")),
     "homeassistant.setup": lambda n: n.startswith("async_"),
+    "homeassistant.helpers.group": lambda n: n in ("expand_entity_ids", "get_entity_ids"),
+    "homeassistant.helpers.intent": lambda n: (
+        n in ("async_handle", "async_register", "async_remove")
+    ),
     "homeassistant.helpers.event": lambda n: (
         n.startswith("async_track_")
         and not n.startswith(("async_track_time", "async_track_point", "async_track_utc"))
@@ -106,6 +110,8 @@ class Reviewed:
         self.behind_actions = frozenset(_whole()["behind_actions"])
         #: Classes that Home Assistant has an entity of for one of the extension's.
         self.entities = frozenset(_whole()["entities"])
+        #: Classes that extensions make one of and hand over, for Home Assistant to call later.
+        self.provided = frozenset(_whole()["provided"])
         #: Names in ``hass.data`` for what is no object with a class to go by.
         self.kept = frozenset(_whole()["kept"])
         looked_at = frozenset(self.members)
@@ -128,6 +134,8 @@ class Reviewed:
                     some[after] = some.get(after, frozenset()) | some[before]
             if before in self.entities:
                 self.entities |= {after}
+            if before in self.provided:
+                self.provided |= {after}
         for ref in tuple(self.behind_actions):
             module, _, inside = ref.partition(":")
             if module == old and inside.partition(".")[0] == name:
@@ -176,7 +184,7 @@ def places(source: Any, whole: dict[str, Any]) -> tuple[dict[str, str], list[str
     wanted = {f"{m}:{n}" for part in ("functions", "here", "by_name")
               for m, some in whole[part].items() for n in some}  # fmt: skip
     wanted |= {f"{c.rpartition('.')[0]}:{c.rpartition('.')[2]}"
-               for c in (*whole["members"], *whole["entities"])}  # fmt: skip
+               for c in (*whole["members"], *whole["entities"], *whole["provided"])}  # fmt: skip
     wanted = {w for w in wanted if w.startswith("homeassistant.")}
     lost = [w for w in sorted(wanted) if source.node(*w.split(":")) is None]
     moved, gone = {}, []

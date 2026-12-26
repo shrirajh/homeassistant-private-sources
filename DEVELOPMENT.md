@@ -86,6 +86,8 @@ for whoever asks? What is fine for some things only has a rule in `rules.py`, by
   know by their name.
 - `members` are attributes and methods by the class that has them, and `changed` those whose dicts and
   lists an extension may change. Those of a library are at the end, and were looked at by hand.
+- `entities` are classes that Home Assistant makes one of for an entity of the extension's, and
+  `provided` those that an extension hands over for Home Assistant to call.
 - `actions` are those of Home Assistant's own integrations. Actions of others are not on it, and are
   not refused. `without` names what may not be given to one.
 - `tools/refused.json` has what there was and is not on the list, so that what is new can be told
@@ -99,10 +101,19 @@ python tools/review.py show /usr/src/homeassistant homeassistant.core:StateMachi
 # What is new or has changed. Fails if there is anything
 python tools/review.py compare /usr/src/homeassistant --before /path/to/reviewed/homeassistant
 # Once somebody has looked at it
-python tools/review.py accept /usr/src/homeassistant homeassistant.core:Some.thing action:light.new
+python tools/review.py accept /usr/src/homeassistant homeassistant.core:Some.thing action:light.new \
+  --also /path/to/the/other/reviewed/homeassistant
 python tools/review.py refuse /usr/src/homeassistant --rest
 python tools/review.py accept /usr/src/homeassistant --changed
 ```
+
+New is also what has always been there and was out of reach: if something on the list returns an object,
+calls back with one, or gives one to a method of the extension's, then the class of that has to be
+looked at as well. Otherwise an extension may ask for a picture and is refused what is in it.
+
+What a rule is asked about comes from the extension. It may be an object that says something else the
+second time, or claims to be of another class. So decide by plain values, look at every argument, and
+hand on what was looked at (`Said` and `_word` in `rules.py`).
 
 Each entry has fingerprints of the code that was looked at: of that function and of all of Home
 Assistant's that it calls, as far as they can be followed, without comments, formatting, docstrings

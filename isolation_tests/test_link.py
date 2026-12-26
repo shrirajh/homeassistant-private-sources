@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import builtins
 import gc
 import json
 import socket
 import statistics
+import traceback
 import zoneinfo
 from collections import OrderedDict
 from types import SimpleNamespace
@@ -476,3 +478,42 @@ async def test_what_it_costs(guest, capsys, sealed: bool) -> None:
         print()
         for name in runs[0]:
             print(f"  {name}: {statistics.median(r[name] for r in runs):.0f} us")
+
+
+def _goes_through(them):
+    yield from them
+
+
+async def test_the_end_of_an_iterator_is_the_end_of_it(guest) -> None:
+    """Python looks at what the error for that has in it, and ends the whole process if there is
+    nothing."""
+    chained, some, none = await guest()("iterators")
+    assert dict(chained) == {"a": 1} and [*_goes_through(chained)] == [*chained.keys()] == ["a"]
+    assert [*_goes_through(some)] == ["b"] and [*_goes_through(none)] == []
+
+
+async def test_an_error_is_a_whole_one_whatever_they_say_is_in_it() -> None:
+    kinds = [k for k in vars(builtins).values() if isinstance(k, type) and issubclass(k, Exception)]
+    assert len(kinds) > 50
+    for kind in (*kinds, type("Own", (StopIteration,), {}), type("Two", (OSError, KeyError), {})):
+        for args in ((), ("x",), (None,) * 5, ("a", b"b", 1, 2, "c"), ("x", [ValueError()])):
+            if (made := link_module._make_error(kind, args)) is None:
+                assert issubclass(kind, (UnicodeError, BaseExceptionGroup, OSError)), kind
+                continue
+            assert type(made) is kind and made.args == args
+            "".join(traceback.format_exception(made))
+            for name in dir(made):
+                getattr(made, name, None)
+            if isinstance(made, StopIteration):
+                assert [*_goes_through(Ends(made))] == []
+
+
+class Ends:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise self.error

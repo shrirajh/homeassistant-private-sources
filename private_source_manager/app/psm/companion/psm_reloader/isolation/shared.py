@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import enum
+import functools
+import json
+import logging
 import re
+import types
 from collections.abc import Callable
 from typing import Any, Final
 
@@ -12,6 +16,8 @@ from .link import Link
 from .parts import part
 from .radio import is_heard, make_heard, take_heard
 from .reviewed import Reviewed, runs_there
+
+_LOGGER = logging.getLogger(__name__)
 
 #: Packages whose classes are the same on both sides, and so are not references but names.
 PACKAGES = frozenset(
@@ -88,16 +94,6 @@ def _make_plain(cls: type, state: dict[str, Any]) -> Any:
 def importable(module: str) -> bool:
     return module.partition(".")[0] in PACKAGES
 
-
-#: What extensions make one of and hand over, for Home Assistant to call later.
-PROVIDERS: Final = frozenset(
-    {"homeassistant.components.media_source.models.MediaSource",
-     "homeassistant.components.camera.webrtc.CameraWebRTCProvider",
-     "homeassistant.components.repairs.models.RepairsFlow",
-     "homeassistant.components.conversation.models.AbstractConversationAgent",
-     "homeassistant.helpers.intent.IntentHandler",
-     "homeassistant.helpers.llm.API"}
-)  # fmt: skip
 
 _reviewed: Reviewed | None = None
 
@@ -189,6 +185,47 @@ def _spare(link: Link, entries: bool) -> None:
 
         link.facts(ActiveConnection, "user")
         link.one_way(ActiveConnection, "send_message", "send_result", "send_error", "send_event")
+
+
+@functools.cache
+def together(bases: tuple[type, ...]) -> type:
+    """What somebody makes a class from: a sensor that also stores something is two things."""
+    if len(bases) == 1:
+        return bases[0]
+    return types.new_class(" and ".join(c.__name__ for c in bases), bases)
+
+
+def kept_by(base: type) -> tuple[str, ...]:
+    """How the names begin of what Home Assistant's classes for entities note down for themselves,
+    as when a scene was last used. Not those that all of them have, which are about where it is."""
+    return tuple(f"_{c.__name__.lstrip('_')}__" for c in base.__mro__
+                 if c.__module__.startswith("homeassistant.components."))  # fmt: skip
+
+
+#: What an entity wants to have again after a restart, besides its state.
+STORED: Final = "extra_restore_state_data"
+
+
+def written_down(entity: Any, stored: Any) -> str | None:
+    """That, in the words in which Home Assistant saves it. It saves those of all entities at once,
+    and none of them if one does not answer, so it is not to have to ask for them."""
+    from homeassistant.helpers.json import JSONEncoder
+
+    try:
+        return json.dumps(stored.as_dict(), cls=JSONEncoder) if stored is not None else None
+    except Exception:
+        _LOGGER.exception("Cannot save what %s wants to have again", entity.entity_id)
+        return None
+
+
+def read_again(stored: Any) -> Any:
+    """As Home Assistant has it when it has read that from its file."""
+    found = json.loads(stored) if type(stored) is str else None
+    if not isinstance(found, dict):
+        return None
+    from homeassistant.helpers.restore_state import RestoredExtraData
+
+    return RestoredExtraData(found)
 
 
 def teach(link: Link, hass: Any, *, entries: bool = False) -> None:

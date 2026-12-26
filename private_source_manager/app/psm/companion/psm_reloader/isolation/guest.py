@@ -25,7 +25,7 @@ import sys
 import threading
 import types
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final
 
 from . import kept
 from .link import Link, _kind_of, find_markers
@@ -33,7 +33,18 @@ from .notice import Notices
 from .parts import missing, part
 from .radio import give_a_backend
 from .reviewed import public as _public
-from .shared import PROVIDERS, belongs_to, importable, nameable, remote_rule, reviewed, teach
+from .shared import (
+    STORED,
+    belongs_to,
+    importable,
+    kept_by,
+    nameable,
+    remote_rule,
+    reviewed,
+    teach,
+    together,
+    written_down,
+)
 from .written import know_stand_ins
 
 #: What this one extension wants from the main process besides.
@@ -45,7 +56,9 @@ def _is_remote(module: str) -> Any:
 
 
 def _is_provider(value: Any) -> bool:
-    return any(f"{c.__module__}.{c.__qualname__}" in PROVIDERS for c in type(value).__mro__)
+    return any(
+        f"{c.__module__}.{c.__qualname__}" in reviewed().provided for c in type(value).__mro__
+    )
 
 
 class _Finder:
@@ -332,14 +345,26 @@ def _make_hass(there: Any, config_dir: str) -> Any:
     return GuestHass(config_dir)
 
 
+#: Helpers of Home Assistant's that work something out and remember what they found.
+_THINKS_HERE: Final = tuple(
+    f"homeassistant.helpers.{n}" for n in ("chat_session", "icon", "script", "template")
+)
+
+
 def _kept_here() -> frozenset[str]:
     """What Home Assistant's own helpers keep in ``hass.data`` that belongs to a process: its
     connections, and what they have found out. By whatever names they keep it under."""
-    names = {"storage_manager", "dispatcher", "passive_update_processor"}
+    names = {"storage_manager", "dispatcher", "passive_update_processor", "template.environment",
+             "template.hass_loader", "helpers.script", "icon_cache"}  # fmt: skip
     for helper in ("aiohttp_client", "dispatcher", "httpx_client", "storage"):
         module = sys.modules.get(f"homeassistant.helpers.{helper}")
         names |= {str(v) for k, v in vars(module or types).items()
                   if k.isupper() and isinstance(v, str)}  # fmt: skip
+    # An extension fills in its own templates and runs its own scripts. These have many more words
+    # in capitals, and those that things are kept under are of a kind of their own.
+    for name, module in list(sys.modules.items()):
+        if name.startswith(_THINKS_HERE):
+            names |= {str(v) for v in vars(module).values() if type(v).__name__ == "HassKey"}
     return frozenset(names)
 
 
@@ -358,16 +383,14 @@ def _written(write: Callable[[Any], None]) -> Callable[[Any], None]:
     return async_write_ha_state
 
 
-def _is_glue(cls: type) -> bool:
-    """Whether a class of Home Assistant's ties an entity to something of the extension's, as those
-    for coordinators do. Such a one cannot be made without that, and belongs on this side."""
-    if not importable(cls.__module__) or "__init__" not in vars(cls):
+def _is_said(name: str, value: Any, base: type) -> bool:
+    """Whether this is something that an entity says about itself: worked out each time, or simply
+    in the place of what Home Assistant's class has."""
+    if isinstance(value, (types.FunctionType, staticmethod, classmethod)):
         return False
-    needed = [
-        p.name for p in list(inspect.signature(cls.__init__).parameters.values())[1:]
-        if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
-    ]  # fmt: skip
-    return bool(needed) and needed != ["hass"]
+    return hasattr(value, "__get__") or (
+        name != "entity_description" and hasattr(base, name) and not callable(value)
+    )
 
 
 def _is_asked_for(name: str, base: type) -> bool:
@@ -560,35 +583,36 @@ class Runtime:
 
         # Of those that Home Assistant has one of for an extension. If it is made from another one,
         # as from that of some integration, then the code of that runs here with its own.
-        bases = reviewed().entities
-        base = next(
-            c
-            for c in kind.__mro__
-            if issubclass(c, Entity) and f"{c.__module__}.{c.__qualname__}" in bases
-        )
+        known = [c for c in kind.__mro__ if issubclass(c, Entity)
+                 and f"{c.__module__}.{c.__qualname__}" in reviewed().entities]  # fmt: skip
+        bases = [c for c in known if not any(c is not d and issubclass(d, c) for d in known)]
+        base = together(tuple(bases))
         own: dict[str, Any] = {}
-        for cls in kind.__mro__[: kind.__mro__.index(base)]:
-            for name, value in vars(cls).items():
-                own.setdefault(name, value)
-        values = [n for n, v in own.items() if not n.startswith("_") and hasattr(v, "__get__")
-                  and not isinstance(v, (types.FunctionType, staticmethod, classmethod))
-                  ]  # fmt: skip
+        theirs: set[str] = set()
+        for cls in kind.__mro__:  # whoever comes first is asked
+            if cls in base.__mro__:
+                theirs.update(vars(cls))
+            else:
+                own.update({n: v for n, v in vars(cls).items() if n not in own.keys() | theirs})
+        values = [n for n, v in own.items() if n[0] != "_" and _is_said(n, v, base)]
         methods = {n: _kind_of(v) for n, v in own.items()
                    if _is_asked_for(n, base) and isinstance(v, types.FunctionType)}  # fmt: skip
         entity._psm_values, entity._psm_sent = values, {}
-        # What Home Assistant's classes note down for themselves, as when a scene was last used.
-        entity._psm_kept = tuple(f"_{c.__name__.lstrip('_')}__" for c in base.__mro__[:-1])
+        entity._psm_kept = kept_by(base)
         # Home Assistant gives it this before it asks for anything, and here is where we ask.
         entity.hass = self.hass
         return {
-            "name": kind.__name__, "base": (base.__module__, base.__qualname__), "values": values,
+            "name": kind.__name__, "values": values,
+            "bases": [(c.__module__, c.__qualname__) for c in bases],
             "methods": methods, "now": self._changes(entity),
         }  # fmt: skip
 
     def _describe_provider(self, provider: Any) -> dict[str, Any]:
         """Something that Home Assistant keeps and calls when it wants what this provides."""
         kind = type(provider)
-        base = next(c for c in kind.__mro__ if f"{c.__module__}.{c.__qualname__}" in PROVIDERS)
+        base = next(
+            c for c in kind.__mro__ if f"{c.__module__}.{c.__qualname__}" in reviewed().provided
+        )
         own = {n: v for c in reversed(kind.__mro__[: kind.__mro__.index(base)])
                for n, v in vars(c).items() if _is_asked_for(n, base)}  # fmt: skip
         kept = dict(getattr(provider, "__dict__", {}))
@@ -615,7 +639,8 @@ class Runtime:
                 with contextlib.suppress(AttributeError):
                     now[name] = getattr(entity, name)
         for name in entity._psm_values:
-            now[name] = getattr(entity, name)
+            found = getattr(entity, name)
+            now[name] = found if name != STORED else written_down(entity, found)
         for name, value in vars(entity).items():
             if name.startswith(entity._psm_kept):
                 now[name] = value
@@ -678,6 +703,10 @@ class Runtime:
             entity._call_on_remove_callbacks()
         entity._psm_there = None
         _say_where(entity, "REMOVED")
+
+    async def async_now(self, entity: Any) -> dict[str, Any]:
+        """What it has not told yet, for nobody writes a state each time that something changes."""
+        return self._changes(entity)
 
     async def async_method(self, entity: Any, name: str, args: tuple, kwargs: dict) -> Any:
         """Something of an entity's, on the loop or off it as Home Assistant would have it."""

@@ -61,8 +61,10 @@ devices, setup dialogs, actions and events work as before.
   then 20 to 100 MB for each, depending on what it brings along.
 
 Some integrations cannot work like that, because they reach into Home Assistant's own workings
-from inside. Those that replace parts of Home Assistant while it runs are the usual case. Switch it
-off for them.
+from inside. Those that replace parts of Home Assistant while it runs are the usual case. Others
+that need it are those that sign in through the browser (OAuth2), that bring a kind of entity of
+their own, or that other integrations bring parts along for. **Read it now** in their details says
+so if it finds any of that. Switch it off for them.
 
 Integrations that were installed before version 0.6.0, and those taken over from HACS, stay where
 they are until you move them, under **Process** in their details. Moving one, in either direction,
@@ -118,6 +120,9 @@ integration that you would also let run inside Home Assistant. Not on the list a
 actions that save files (`camera.snapshot`), run commands (`shell_command`), fetch what they are told
 to (`downloader`), install updates or restart Home Assistant. An action that is on the list is still
 refused if it is given a file that the integration may not see itself.
+
+An integration also cannot take the place of others: change the state of an entity that belongs to
+another integration, answer a voice command that is taken, or replace an action.
 
 **After an update of Home Assistant** the add-on compares the list with it. Functions that have only
 been moved are found again. If the code behind some has changed since somebody looked at it, the

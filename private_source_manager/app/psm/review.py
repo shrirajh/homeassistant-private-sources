@@ -34,7 +34,7 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 2  # of what is found; reviews by an older one are made again
+_VERSION: Final = 3  # of what is found; reviews by an older one are made again
 
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][\w.-]*)(\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?\s*(.*)$")
 
@@ -89,8 +89,8 @@ class Review:
                 for n in DEVICES if n in self.of("devices")
             ],
             **{kind: listed(kind) for kind in
-               ("changes", "files", "hosts", "integrations", "network", "programs", "unclear",
-                "uses", "rights")},
+               ("changes", "files", "hosts", "inside", "integrations", "network", "programs",
+                "unclear", "uses", "rights")},
             "packages": [p.as_dict() for p in self.packages],
             "suggested": suggest(self),
         }  # fmt: skip

@@ -66,6 +66,10 @@ _IMPORTS: Final[dict[str, str]] = {
     **dict.fromkeys(("zeroconf", "async_upnp_client", "ssdpy", "netdisco", "wakeonlan",
                      "homeassistant.components.zeroconf", "homeassistant.components.ssdp",
                      "homeassistant.components.dhcp"), "net:lan"),
+    # what only works next to all the others
+    "homeassistant.helpers.config_entry_oauth2_flow": "inside:signing in through the browser",
+    "homeassistant.helpers.entity_component": "inside:a kind of entity of its own",
+    "homeassistant.helpers.integration_platform": "inside:parts that others bring along for it",
     # where the text says too little
     **dict.fromkeys(("ctypes", "cffi"), "unclear:calls compiled code directly"),
     "marshal": "unclear:loads code that is no text",
@@ -176,7 +180,7 @@ class Findings:
             self.add("uses", what, where)
         elif kind == "net":
             self.add("network", what, f"{where} ({why})")
-        elif kind in ("unclear", "changes"):
+        elif kind in ("unclear", "changes", "inside"):
             self.add(kind, what, where)
         else:
             self.add("permissions", said, f"{where} ({why})")

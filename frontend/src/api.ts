@@ -146,6 +146,8 @@ export interface Review {
   integrations: Finding[];
   network: Finding[];
   programs: Finding[];
+  /** What it does that works in Home Assistant's own process only. */
+  inside: Finding[];
   unclear: Finding[];
   uses: Finding[];
   rights: Finding[];

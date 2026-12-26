@@ -106,6 +106,7 @@ def listed(house: Path, tmp_path: Path, monkeypatch) -> dict[str, Any]:
         "home_assistant": ["2030.1.0"], "approved": True,
         "functions": {"homeassistant.components.camera": {"async_get_image": []}},
         "here": {}, "by_name": {}, "changed": {}, "kept": [], "behind_actions": {},
+        "provided": [],
         "entities": ["homeassistant.components.camera.CameraEntity"],
         "members": {"homeassistant.core.StateMachine": {"get": []},
                     "homeassistant.components.camera.CameraEntity": {"brand": []}},
@@ -167,6 +168,52 @@ def test_what_is_new_is_told_apart(house: Path, listed) -> None:
     review.refuse(house, ["--rest"])
     assert review.compare(house, None)[0], "and that it is refused has been written down"
     assert "dump" not in str(json.loads(reviewed.LIST.read_text("utf-8")))
+
+
+def test_somebody_has_to_be_able_to_look_at_what_is_handed_out(house: Path, listed) -> None:
+    """A function that is fine to call gives something of a class that nobody has thought of."""
+    change(house, "components/camera/__init__.py", "-> bytes:", "-> Picture:")
+    change(house, "components/camera/__init__.py", "class CameraEntity:",
+           "class Picture:\n    def __init__(self):\n        self.content = b''\n\n"
+           "    def keep(self, path):\n        open(path, 'w')\n\n\n"
+           "class CameraEntity:")  # fmt: skip
+    fine, report = review.compare(house, None)
+    assert not fine and "## New: 2" in report
+    picture = "homeassistant.components.camera:Picture"
+    assert f"`{picture}.content`" in report and f"`{picture}.keep`" in report
+    review.accept(house, [f"{picture}.content"], False, False)
+    review.refuse(house, ["--rest"])
+    assert review.compare(house, None)[0]
+    whole = json.loads(reviewed.LIST.read_text("utf-8"))
+    assert whole["members"]["homeassistant.components.camera.Picture"] == {"content": None}
+    # One that goes over as a copy is there with all that it has.
+    change(house, "components/camera/__init__.py", "class Picture:",
+           "class Kind(StrEnum):\n    A = 'a'\n\n\nclass Picture:")  # fmt: skip
+    change(house, "components/camera/__init__.py", "def brand(self) -> str:",
+           "def brand(self) -> Kind:")  # fmt: skip
+    assert review.compare(house, None)[0]
+
+
+def test_more_on_the_list_is_no_change_to_the_rest(house: Path, listed, tmp_path: Path) -> None:
+    """Of what is on the list, each has a fingerprint of its own and is no part of the others."""
+    other = tmp_path / "other"
+    shutil.copytree(house, other)
+    change(other, "components/camera/files.py", "return what", "return [what]")
+    review.accept(other, [], True, False)
+    here, there = (reviewed.look(trace.Source(r), json.loads(reviewed.LIST.read_text("utf-8")))[
+        "prints"] for r in (house, other))  # fmt: skip
+    image = "homeassistant.components.camera:async_get_image"
+    assert here[image] != there[image]
+    review.accept(house, ["homeassistant.components.camera.files:keep"], False, False, [other])
+    whole = json.loads(reviewed.LIST.read_text("utf-8"))
+    known = whole["functions"]["homeassistant.components.camera"]["async_get_image"]
+    assert not {here[image], there[image]} & set(known) and len(known) == 1, "it no longer matters"
+    assert len(whole["functions"]["homeassistant.components.camera.files"]["keep"]) == 2
+    assert review.compare(house, None)[0] and review.compare(other, None)[0]
+    # And what nobody has looked at does not get in that way.
+    change(house, "components/camera/__init__.py", "keep(picture)", "keep([picture])")
+    review.accept(house, ["homeassistant.core:StateMachine.get"], False, False, [other])
+    assert not review.compare(house, None)[0]
 
 
 def test_something_that_moves_is_still_the_same(house: Path, listed) -> None:

@@ -196,7 +196,7 @@ class Reach(Policy):
         self._others = frozenset(shares.get("integrations") or ())
         #: Of what nobody has looked at yet: places, as in ``homeassistant.core:Some.thing``, and
         #: actions.
-        self._calls = frozenset(shares.get("calls") or ())
+        self.calls = frozenset(shares.get("calls") or ())
         self.actions = frozenset(shares.get("actions") or ())
         self._files = [f["path"] for f in shares.get("files") or ()]
         self._everything = self._patch = "core" in self.permissions
@@ -280,7 +280,7 @@ class Reach(Policy):
         if isinstance(owner, ConfigEntry):
             if change:
                 return owner.domain == self.domain and self.reviewed.may_change(kind, name)
-            listed = self.reviewed.has(kind, name) or _place(kind, name) in self._calls
+            listed = self.reviewed.has(kind, name) or _place(kind, name) in self.calls
             return listed and (name in _OF_ANY_ENTRY or self.allowed(owner.domain))
         extension = getattr(owner, "_psm_extension", None)
         whose = extension.domain if extension is not None else integration_of(kind)
@@ -292,7 +292,7 @@ class Reach(Policy):
             return self.reviewed.may_change(kind, name)
         if kind.__module__.startswith("homeassistant.auth") and "accounts" in self.permissions:
             return not name.startswith("_")
-        if self.reviewed.has(kind, name) or _place(kind, name) in self._calls:
+        if self.reviewed.has(kind, name) or _place(kind, name) in self.calls:
             return True
         library = kind.__module__.partition(".")[0]
         if whose is None and library not in ("homeassistant", *_PLAIN_LIBRARIES) and (
@@ -440,7 +440,7 @@ class Reach(Policy):
         listed = (
             name in self.reviewed.functions.get(module, ())
             or name in self.reviewed.by_name.get(module, ())
-            or place in self._calls
+            or place in self.calls
             or (is_pure(module) and not module.startswith("homeassistant"))
             or module in self._remote
             or self._everything
@@ -494,7 +494,10 @@ class Reach(Policy):
     def call(self, owner: Any, name: Any, args: list, more: dict[str, Any]) -> None:
         for said in (*args, *more.values()):
             # One that says that it is an entry, and answers something else each time it is asked.
-            if is_remote(said) and isinstance(said, (ConfigEntry, *self.kinds.values())):
+            # What does not change, such as a text, always comes as itself.
+            if is_remote(said) and isinstance(
+                said, (ConfigEntry, str, bytes, tuple, *self.kinds.values())
+            ):
                 raise self.refuse(f"passing off something of its own as a {_said_to_be(said)}")
         if isinstance(owner, ConfigEntry) and name.startswith("async_on_"):
             args[:] = [_unless_gone(a) for a in args]

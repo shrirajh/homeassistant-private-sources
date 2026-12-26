@@ -2,7 +2,7 @@
 
     python tools/review.py compare ROOT [--before ROOT] [--report FILE]
     python tools/review.py show ROOT ITEM...
-    python tools/review.py accept ROOT (--changed | --added | ITEM...)
+    python tools/review.py accept ROOT (--changed | --added | ITEM...) [--also ROOT]
     python tools/review.py refuse ROOT (--rest | ITEM...)
     python tools/review.py approved
 
@@ -13,8 +13,9 @@ ROOT is the folder that has the package ``homeassistant`` in it. An ITEM is a pl
 changed behind something that is on the list. ``--before`` is a Home Assistant that the list was
 made for, and with it the report says what changed and which new risks that brings.
 
-Nothing here decides that something is fine. ``accept`` writes down that you do. ``approved`` fails
-as long as nobody has said so of the list as a whole."""
+Nothing here decides that something is fine. ``accept`` writes down that you do. ``--also`` is for
+another version that the list was made for, so that what you say is written down for both.
+``approved`` fails as long as nobody has said so of the list as a whole."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import difflib
 import json
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,12 @@ REFUSED = ROOT / "tools/refused.json"
 #: Kinds of risk that are worth a line. The others are counted.
 TELLING = ("files", "commands", "connections", "credentials", "orders", "given")
 KINDS = ("functions", "members", "actions")
+#: What is made of one of these goes to an extension as a copy, or like any dict of Python's.
+_COPIES = frozenset(
+    {"Enum", "StrEnum", "IntEnum", "IntFlag", "Flag", "ReprEnum", "TypedDict", "NamedTuple",
+     "Exception", "HomeAssistantError", "dict", "OrderedDict", "EntityDescription", "Template",
+     "BrowseMedia", "SearchMedia", "DeviceInfo"}
+)  # fmt: skip
 
 
 def version_of(root: Path) -> str:
@@ -61,6 +69,80 @@ def on_the_list(whole: dict[str, Any], kind: str, where: str) -> set[str]:
     return set(whole[kind].get(where, ()))
 
 
+def handed_out(source: trace.Source, whole: dict[str, Any]) -> dict[str, str]:
+    """Classes of Home Assistant that an extension is given one of, as far as the code says so, and
+    where: by a function that is on the list, by one that calls it back, or to a method of its own.
+    Whoever may ask for a picture has to be able to look at it."""
+    moved, _gone = reviewed.places(source, whole)
+    found: dict[str, str] = {}
+
+    def note(meant: trace.Meaning | None, by: str) -> None:
+        if meant and meant[0] == "object":
+            found.setdefault(f"{meant[1]}.{meant[2]}", by)
+        elif meant and meant[0] == "plain":
+            for one in meant[1:]:
+                note(one if isinstance(one, tuple) else None, by)
+
+    def look(ref: str, called: bool) -> None:
+        """At what it returns and what it calls back with, or if it is for Home Assistant to call,
+        at what it is given."""
+        module, _, name = ref.partition(":")
+        node = source.node(module, name)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return
+        reader = trace.Reader(source, module, name.rpartition(".")[0])
+        if node.returns is not None and not called:
+            note(reader.of_annotation(node.returns), ref)
+        for one in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            if one.annotation is not None:
+                if called:
+                    note(reader.of_annotation(one.annotation), ref)
+                for where, inside in source.calls_with(module, one.annotation):
+                    note(trace.Reader(source, where, "").of_annotation(inside), ref)
+
+    for where, names in whole["functions"].items():
+        for name in names:
+            look(reviewed.placed(f"{where}:{name}", moved), called=False)
+    for where, names in whole["members"].items():
+        module, _, cls = where.rpartition(".")
+        module, _, cls = reviewed.placed(f"{module}:{cls}", moved).partition(":")
+        for name in names:
+            meant = source.member(module, cls, name)
+            if meant and meant[0] in ("method", "property"):
+                look(f"{meant[1]}:{meant[2]}", called=False)
+            note(meant, f"{module}:{cls}.{name}")
+    for where in (*whole["entities"], *whole["provided"]):
+        module, _, cls = where.rpartition(".")
+        module, _, cls = reviewed.placed(f"{module}:{cls}", moved).partition(":")
+        for name, code in source.members_of(module, cls).items():
+            if code and name != "__init__":
+                look(f"{module}:{cls}.{name}", called=True)
+    return {c: by for c, by in found.items() if not _is_copied(source, c)}
+
+
+def _is_copied(source: trace.Source, where: str) -> bool:
+    module, _, name = where.rpartition(".")
+    for place, cls in source.lineage(module, name):
+        node = source.node(place, cls)
+        bases = {ast.unparse(getattr(b, "value", b) if isinstance(b, ast.Subscript) else b)
+                 .rpartition(".")[2] for b in node.bases}  # fmt: skip
+        if cls in _COPIES or bases & _COPIES or any(
+            "dataclass" in (how := ast.unparse(d)) and "frozen=True" in how
+            for d in node.decorator_list
+        ):  # fmt: skip
+            return True
+    return False
+
+
+def there_is(source: trace.Source, whole: dict[str, Any]) -> dict[str, dict[str, list[str]]]:
+    found = reviewed.there_is(source, whole)
+    for where in handed_out(source, whole):
+        module, _, cls = where.rpartition(".")
+        if where not in found["members"] and (has := source.members_of(module, cls)):
+            found["members"][where] = list(has)
+    return found
+
+
 def added(source: trace.Source, whole: dict[str, Any], refused: dict[str, Any]) -> list[str]:
     """What nobody has looked at. Something that has only moved is not new."""
     moved, _gone = reviewed.places(source, whole)
@@ -70,7 +152,7 @@ def added(source: trace.Source, whole: dict[str, Any], refused: dict[str, Any]) 
         for where, names in refused[kind].items():
             before_that.setdefault(".".join(where.split(".")[:3]), set()).update(names)
     found = []
-    for kind, some in reviewed.there_is(source, whole).items():
+    for kind, some in there_is(source, whole).items():
         for where, names in some.items():
             looked_at = on_the_list(whole, kind, where) | set(refused[kind].get(where, ()))
             if kind == "members":
@@ -218,21 +300,31 @@ def _some(items: list[str]) -> str:
     return f"{len(items)}: {named}{' and others' if len(items) > 4 else ''}"
 
 
-def accept(root: Path, items: list[str], changed: bool, every: bool) -> None:
+def accept(
+    root: Path, items: list[str], changed: bool, every: bool, also: Iterable[Path] = ()
+) -> None:
+    """``also`` are other versions that the list was made for. What is on the list has fingerprints
+    of its own and is no part of those of others, so with each addition some of these are others
+    without anything having changed. They are carried over, if they were the known ones."""
     whole = json.loads(reviewed.LIST.read_text("utf-8"))
     refused = json.loads(REFUSED.read_text("utf-8"))
-    source = trace.Source(root)
+    sources = [trace.Source(r) for r in (root, *also)]
+    before = [reviewed.look(s, whole)["prints"] for s in sources]
     if every:
-        items = [*items, *added(source, whole, refused)]
+        items = [*items, *added(sources[0], whole, refused)]
     for item in items:
-        put(whole, source, item)
+        put(whole, sources[0], item)
         forget(refused, item)
-    if changed or items:
-        got = reviewed.look(source, whole, None if changed else items)
-        for item, prints in reviewed.items(whole):
-            now = got["prints"].get(item)
-            if now and now not in prints:
-                prints.append(now)
+    after = [reviewed.look(s, whole)["prints"] for s in sources]
+    for item, prints in reviewed.items(whole):
+        known, now = list(prints), []
+        for number, (was, has) in enumerate(zip(before, after, strict=True)):
+            if has[item] and (
+                was.get(item) in known or item in items or (changed and number == 0)
+            ):  # fmt: skip
+                now.append(has[item])
+        over = {was.get(item) for was in before}
+        prints[:] = dict.fromkeys([*(p for p in known if p not in over or p in now), *now])
     if changed and (version := version_of(root)) not in whole["home_assistant"]:
         whole["home_assistant"].append(version)
     write(reviewed.LIST, whole)
@@ -266,7 +358,7 @@ def refuse(root: Path, items: list[str]) -> None:
     if items == ["--rest"]:
         items = added(source, whole, refused)
     wanted = set(items)
-    for kind, some in reviewed.there_is(source, whole).items():
+    for kind, some in there_is(source, whole).items():
         for where, names in some.items():
             more = {n for n in names if item_of(kind, where, n) in wanted}
             if more:
@@ -294,6 +386,7 @@ def main() -> int:
     parser.add_argument("items", nargs="*")
     parser.add_argument("--before", type=Path)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--also", type=Path, action="append", default=[])
     parser.add_argument("--changed", action="store_true")
     parser.add_argument("--added", action="store_true")
     parser.add_argument("--rest", action="store_true")
@@ -308,7 +401,7 @@ def main() -> int:
         (said.report.write_text(report, "utf-8") if said.report else print(report))
         return 0 if fine else 1
     if said.what == "accept":
-        accept(said.root, said.items, said.changed, said.added)
+        accept(said.root, said.items, said.changed, said.added, said.also)
     elif said.what == "refuse":
         refuse(said.root, ["--rest"] if said.rest else said.items)
     else:

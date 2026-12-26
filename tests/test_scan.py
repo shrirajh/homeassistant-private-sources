@@ -246,6 +246,20 @@ async def test_none_of_it_runs_and_none_of_it_can_do_harm(folder: Path, tmp_path
     assert any("odd.py" in places for places in unclear.values()) or "could not be read" in unclear
 
 
+async def test_it_says_what_only_works_inside_home_assistant(folder: Path) -> None:
+    (folder / "__init__.py").write_text(
+        "from homeassistant.helpers import config_entry_oauth2_flow\n"
+        "from homeassistant.helpers.entity_component import EntityComponent\n"
+        "from homeassistant.helpers.entity_platform import AddEntitiesCallback\n"
+    )
+    review = await read(folder)
+    assert review.of("inside") == {
+        "signing in through the browser": ["__init__.py:1"],
+        "a kind of entity of its own": ["__init__.py:2"],
+    }
+    assert [f["name"] for f in review.as_dict()["inside"]] == sorted(review.of("inside"))
+
+
 async def test_what_changes_libraries_that_home_assistant_uses_too_stands_out(folder: Path) -> None:
     """In a process of its own it would change its own copy, and nothing would come of it."""
     write(

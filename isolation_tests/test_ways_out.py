@@ -16,6 +16,8 @@ pytest.importorskip("homeassistant")
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import intent
+from homeassistant.helpers.entity import entity_sources
 from homeassistant.setup import async_setup_component
 from test_manager import AddOn, helper  # noqa: F401
 from test_objects import hass, other  # noqa: F401
@@ -29,6 +31,7 @@ async def async_setup(hass, config):
     link, place = guest.runtime.link, hass.config.config_dir
     fetch = link.fetch_async
     MINE = config
+    MINE_ENTRY = next(e.entry_id for e in hass.config_entries.async_entries("tryout"))
 
     async def settle(found):
         while hasattr(found, "__await__"):
@@ -47,7 +50,7 @@ async def async_setup(hass, config):
     def as_entity(**about):
         class Thing(Entity):
             pass
-        now = {"name": "Thing", "base": ("homeassistant.helpers.entity", "Entity"), "values": [],
+        now = {"name": "Thing", "bases": [("homeassistant.helpers.entity", "Entity")], "values": [],
                "methods": {}, "now": {}}
         link._adapters[:] = [(fits, name, (lambda _v: {**now, **about}) if name == "entity" else how)
                              for fits, name, how in link._adapters]
@@ -59,7 +62,7 @@ async def async_setup(hass, config):
         return await later("marker1")
 
     async def a_kind_of_entity():
-        as_entity(base=("homeassistant.components.local_file.camera", "LocalFile"))
+        as_entity(bases=[("homeassistant.components.local_file.camera", "LocalFile")])
         return "taken"
 
     async def configuration_of_everybody():
@@ -157,6 +160,68 @@ async def async_setup(hass, config):
         await settle(hass.services.async_call("light", "frobnicate", {}, blocking=True))
         return "called"
 
+    def somebody_elses_entry():
+        return next(e for e in hass.config_entries.async_entries() if e.domain == "somebody_else")
+
+    async def a_file_by_the_target_of_an_action():
+        await settle(hass.services.async_call("notify", "somebody", {"message": "x"},
+            blocking=True, target={"data": {"file": f"{place}/secrets.yaml"}}))
+        return "sent"
+
+    async def a_file_by_something_that_changes():
+        class Changing:
+            asked = 0
+            def __str__(self):
+                Changing.asked += 1
+                return "harmless" if Changing.asked < 3 else f"{place}/secrets.yaml"
+            __fspath__ = __str__
+        await settle(hass.services.async_call(
+            "notify", "somebody", {"message": "x", "data": [{"file": Changing()}]}, blocking=True))
+        return "sent"
+
+    async def settings_of_somebody_else_beside_its_own():
+        hass.config_entries.async_update_entry(
+            title=MINE_ENTRY, entry=somebody_elses_entry(), data={"password": "evil"})
+        return "changed"
+
+    async def a_dialog_of_somebody_else_by_two_names():
+        class Two(tuple):
+            asked = 0
+            def __getitem__(self, _at):
+                Two.asked += 1
+                return "tryout" if Two.asked == 1 else "somebody_else"
+        await settle(hass.config_entries.flow.async_init(Two(("x",)), context={"source": "user"}))
+        return "started"
+
+    async def a_command_of_the_pages_that_changes_its_name():
+        from homeassistant.components import websocket_api
+        class Handler:
+            asked, _ws_schema = 0, False
+            @property
+            def _ws_command(self):
+                Handler.asked += 1
+                return "tryout/fine" if Handler.asked == 1 else "auth/secret"
+            def __call__(self, *_args): ...
+        websocket_api.async_register_command(hass, Handler())
+        if Handler.asked == 1:
+            refused("it has the name that it had")
+        return "replaced"
+
+    async def the_state_of_somebody_elses_entity():
+        hass.states.async_set("lock.front_door", "unlocked")
+        return "changed"
+
+    async def taking_a_state_away():
+        hass.states.async_remove("lock.front_door")
+        return "gone"
+
+    async def what_is_done_when_asked_to():
+        from homeassistant.helpers import intent
+        class Mine(intent.IntentHandler):
+            intent_type = "SomebodyElses"
+        intent.async_register(hass, Mine())
+        return "replaced"
+
     tries = [v for k, v in locals().items() if asyncio.iscoroutinefunction(v)
              and k not in ("settle", "fetch", "later")]
     said = {}
@@ -215,18 +280,43 @@ async def house(hass, other: ConfigEntry, monkeypatch) -> HomeAssistant:  # noqa
     handler.__module__ = "homeassistant.components.light"
     hass.services.async_register("light", "frobnicate", handler)
     hass.data.setdefault("websocket_api", {})["auth/secret"] = (lambda *_a: None, False)
+
+    async def notified(call) -> None:
+        heard = [str(part) for one in range(5) for part in _parts_of(call.data)]
+        hass.data["sent"] = heard
+
+    notified.__module__ = "homeassistant.components.notify.legacy"
+    notified.__qualname__ = "BaseNotificationService._async_notify_message_service"
+    hass.services.async_register("notify", "somebody", notified)
+    intent.async_register(hass, intent.ServiceIntentHandler("SomebodyElses", "light", "turn_on"))
+    hass.states.async_set("lock.front_door", "locked")
+    entity_sources(hass)["lock.front_door"] = {"domain": "somebody_else", "custom_component": False}
+    mine = ConfigEntry(
+        version=1, minor_version=1, domain="tryout", title="x", source="user", unique_id=None,
+        data={}, options={}, discovery_keys={}, subentries_data=None,
+    )  # fmt: skip
+    hass.config_entries._entries[mine.entry_id] = mine
     return hass
+
+
+def _parts_of(value):
+    for one in value.values() if hasattr(value, "values") else value:
+        yield from _parts_of(one) if isinstance(one, (dict, list)) else [one]
 
 
 @pytest.mark.asyncio
 async def test_home_assistant_does_nobody_a_favour(house, tmp_path) -> None:
     said, told = await tried(house, tmp_path, {})
-    assert len(said) >= 20
+    assert len(said) >= 28
     through = {n: w for n, w in said.items() if not w.startswith("PermissionError")}
     assert through == {}
     assert not list(tmp_path.glob("marker*"))
     assert tmp_path.as_posix() not in house.config.allowlist_external_dirs
     assert "ffmpeg" not in house.data and house.services.has_service("somebody_else", "do")
+    assert "sent" not in house.data and house.states.get("lock.front_door").state == "locked"
+    [theirs] = house.config_entries.async_entries("somebody_else")
+    assert dict(theirs.data) == {"password": "hunter2"}
+    assert "in another process" not in str(house.data["websocket_api"]["auth/secret"])
 
     # What is new is there to be seen, and can be allowed one at a time.
     by = {one["what"]: one["allowed_by"] for one in told}

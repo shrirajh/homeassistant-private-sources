@@ -3,16 +3,24 @@ somebody else's, to call an action and not one that runs commands. Those have a 
 
 A rule gets what is said by its name, whichever way it was passed, and may put something else in its
 place. If Home Assistant no longer calls it by that name, then the rule does not know what it is
-looking at, and that is refused."""
+looking at, and that is refused.
+
+What is said comes from the extension, and may be an object of its own that answers something else
+the second time, or that claims to be of another class. So a rule decides by things that cannot
+change, looks at every argument that matters, and what Home Assistant gets is what was looked at."""
 
 from __future__ import annotations
 
+import datetime as dt
+import enum
 import functools
 import inspect
 import os
 import re
 import types
+import uuid
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit
@@ -55,13 +63,18 @@ class Said:
         else:
             self._more[name] = value
 
-    def every(self) -> list[Any]:
-        return [*self._args, *self._more.values()]
+    def every(self) -> list[tuple[str, Any]]:
+        names = {at: name for name, at in self._where.items()}
+        return [*((names.get(at, ""), one) for at, one in enumerate(self._args)),
+                *self._more.items()]  # fmt: skip
 
 
 @functools.lru_cache(512)
 def _parameters(function: Any) -> tuple[str, ...]:
-    return tuple(inspect.signature(function).parameters)
+    code = inspect.unwrap(
+        function
+    ).__code__  # its signature may have names in it that are not there
+    return code.co_varnames[: code.co_argcount + code.co_kwonlyargcount]
 
 
 def _word(reach: Any, value: Any) -> str:
@@ -70,6 +83,11 @@ def _word(reach: Any, value: Any) -> str:
         raise reach.refuse(f"a {type(value).__name__} for a name")
     return str.__str__(value) if type(value) is str else str(value.value if hasattr(
         value, "value") else str.__str__(value))  # fmt: skip
+
+
+def _handler(reach: Any, value: Any) -> str:
+    """Whose dialog. For a part of an entry it is said along with what kind of part."""
+    return _word(reach, value[0] if issubclass(type(value), tuple) and value else value)
 
 
 # --- setting something up ----------------------------------------------------------------------
@@ -103,36 +121,37 @@ def _for_itself(argument: str, doing: str) -> Callable[[Any, Said], None]:
     """Something that is said to be for one integration, and has to be for this one."""
 
     def rule(reach: Any, said: Said) -> None:
-        whose = said[argument]
-        whose = whose[0] if isinstance(whose, tuple) and whose else whose
-        if not reach.allowed(_word(reach, whose)):
-            raise reach.refuse(f"{doing} {whose}", integration=str(whose))
+        whose = _handler(reach, said[argument])
+        if not reach.allowed(whose):
+            raise reach.refuse(f"{doing} {whose}", integration=whose)
 
     return rule
 
 
 def _on_its_entry(reach: Any, said: Said) -> None:
-    """Of the entries, only its own are for it to do something to."""
+    """Of the entries, only its own are for it to do something to. All that are named, for only
+    Home Assistant knows which of them it is that something is done to."""
     entries = reach.hass.config_entries if reach.hass is not None else None
-    for one in said.every():
-        entry = one if isinstance(one, ConfigEntry) and not is_remote(one) else None
-        if issubclass(type(one), str) and entries is not None:
-            entry = entries.async_get_entry(one)
-            if entry is None and len(said.every()) == 1:
+    found = []
+    for name, one in said.every():
+        if isinstance(one, ConfigEntry) and not is_remote(one):
+            found.append(one)
+        elif name == "entry_id" and entries is not None:
+            entry = entries.async_get_entry(_word(reach, one))
+            if entry is None:
                 return  # there is none, and Home Assistant will say so
-        if entry is not None:
-            if reach.allowed(entry.domain):
-                return
+            found.append(entry)
+    for entry in found:
+        if not reach.allowed(entry.domain):
             raise reach.refuse(f"changing the settings of {entry.domain}",
                                integration=entry.domain)  # fmt: skip
-    raise reach.refuse("changing settings that are not its own")
+    if not found:
+        raise reach.refuse("changing settings that are not its own")
 
 
 def _of_entry_handler(reach: Any, said: Said) -> None:
     """A dialog for the options of an entry, which goes by the identifier of that."""
-    handler = said["handler"]
-    handler = handler[0] if isinstance(handler, tuple) and handler else handler
-    entry = reach.hass.config_entries.async_get_entry(_word(reach, handler))
+    entry = reach.hass.config_entries.async_get_entry(_handler(reach, said["handler"]))
     if entry is not None and not reach.allowed(entry.domain):
         raise reach.refuse(f"changing the settings of {entry.domain}", integration=entry.domain)
 
@@ -218,16 +237,48 @@ def _call_action(reach: Any, said: Said) -> None:
         listed = frozenset()
     if listed is None:
         raise reach.refuse(f"the action {whole}", action=whole)
-    given = said.get("service_data")
-    if given is None:
-        given = {}
-    elif is_remote(given) or not isinstance(given, Mapping):
-        raise reach.refuse(f"a {type(given).__name__} for what an action is to do")
-    if used := sorted(listed & set(map(str, given))):
+    given = {}
+    # Home Assistant puts both into one.
+    for part in ("service_data", "target"):
+        if said.get(part) is None:
+            continue
+        said[part] = plain = _as_it_is(reach, whole, said[part])
+        if not isinstance(plain, dict):
+            raise reach.refuse(f"a {type(plain).__name__} for what an action is to do")
+        given[part] = plain
+    if used := sorted(listed & _keys_in(given)):
         raise reach.refuse(f"the action {whole} with {', '.join(used)}", action=whole)
     for path in paths_in(given):
         if not reach.may_read(path):
             raise reach.refuse(f"the action {whole} with the file {path}", action=whole)
+
+
+#: What an action can be given besides dicts and lists. None of these ever changes.
+_SIMPLE: Final = (str, bytes, int, float, type(None), dt.date, dt.time, dt.timedelta, dt.tzinfo,
+                  enum.Enum, uuid.UUID, Decimal, Path)  # fmt: skip
+
+
+def _as_it_is(reach: Any, whole: str, value: Any, depth: int = 0) -> Any:
+    """A copy of what an action is given, with nothing in it that could be something else by the
+    time Home Assistant gets to it."""
+    kind = type(value)
+    if not is_remote(value) and depth < 20:
+        if issubclass(kind, _SIMPLE):
+            return value
+        if issubclass(kind, Mapping):
+            return {_as_it_is(reach, whole, k, depth + 1): _as_it_is(reach, whole, v, depth + 1)
+                    for k, v in value.items()}  # fmt: skip
+        for plain in (list, tuple, set, frozenset):
+            if issubclass(kind, plain):
+                return plain(_as_it_is(reach, whole, v, depth + 1) for v in value)
+    raise reach.refuse(f"the action {whole} with an object of its own in what it is given",
+                       action=whole)  # fmt: skip
+
+
+def _keys_in(value: Any) -> set[str]:
+    if isinstance(value, dict):
+        return set(map(str, value)).union(*map(_keys_in, value.values()))
+    return set().union(*map(_keys_in, value)) if isinstance(value, (list, tuple)) else set()
 
 
 def _outermost(function: Any) -> str:
@@ -235,23 +286,18 @@ def _outermost(function: Any) -> str:
     return getattr(function, "__qualname__", "").partition(".<locals>")[0]
 
 
-def paths_in(value: Any, depth: int = 0) -> list[str]:
+def paths_in(value: Any) -> list[str]:
     """Files that there are, among all the texts in what an action is given. It would be Home
     Assistant that opens them."""
-    found: list[str] = []
-    if depth > 12:
-        return found
-    if isinstance(value, Mapping):
-        for one in value.values():
-            found += paths_in(one, depth + 1)
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        for one in value:
-            found += paths_in(one, depth + 1)
-    elif isinstance(value, (str, Path)):
-        text = str(value).removeprefix("file://")
+    if isinstance(value, dict):
+        return [p for pair in value.items() for one in pair for p in paths_in(one)]
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [p for one in value for p in paths_in(one)]
+    if isinstance(value, (str, bytes, Path)):
+        text = os.fsdecode(value).removeprefix("file://")
         if "/" in text and len(text) < 4096 and "\0" not in text and os.path.isfile(text):
-            found.append(os.path.realpath(text))
-    return found
+            return [os.path.realpath(text)]
+    return []
 
 
 def _own_action(argument: str, name: str) -> Callable[[Any, Said], None]:
@@ -275,6 +321,23 @@ def _own_action(argument: str, name: str) -> Callable[[Any, Said], None]:
 
 def is_its_own(reach: Any, function: Any) -> bool:
     return getattr(getattr(function, "_psm_link", None), "whose", None) == reach.domain
+
+
+# --- states ------------------------------------------------------------------------------------
+
+
+def _own_state(reach: Any, said: Said) -> None:
+    """What there is to be seen of an entity, whoever it belongs to: that somebody is at home, or
+    that a door is locked."""
+    from homeassistant.helpers import entity, entity_registry
+
+    said["entity_id"] = name = _word(reach, said["entity_id"]).lower()
+    whose = entity.entity_sources(reach.hass).get(name, {}).get("domain")
+    if whose is None and (known := entity_registry.async_get(reach.hass).async_get(name)):
+        whose = known.platform
+    if whose is not None and not reach.allowed(whose):
+        raise reach.refuse(f"changing the state of {name}, which belongs to {whose}",
+                           integration=whose)  # fmt: skip
 
 
 # --- addresses ---------------------------------------------------------------------------------
@@ -304,10 +367,10 @@ def _is_its_path(reach: Any, path: str) -> bool:
 def _own_command(reach: Any, said: Said) -> None:
     """A command for the pages of Home Assistant: not in the place of one that there is."""
     command = said["command_or_handler"]
-    if said.get("handler") is not None:
-        command = _word(reach, command)
-    else:
-        command = _word(reach, getattr(command, "_ws_command", None))
+    if said.get("handler") is None:  # and then it is the handler, and that says what it is for
+        said["handler"], said["schema"] = command, getattr(command, "_ws_schema", None)
+        command = getattr(command, "_ws_command", None)
+    said["command_or_handler"] = command = _word(reach, command)
     there = (reach.hass.data.get("websocket_api") or {}).get(command)
     if there is not None and not is_its_own(reach, behind_function(there[0])):
         raise reach.refuse(f"replacing the command {command}")
@@ -319,8 +382,24 @@ def behind_function(function: Any) -> Any:
     return function
 
 
+def _own_intent(reach: Any, said: Said) -> None:
+    """What is done when somebody says something: not in the place of what is done already."""
+    place = "homeassistant.helpers.intent:async_register"
+    if "handler" in said:
+        if is_remote(handler := said["handler"]):  # and not one that Home Assistant has for it
+            raise reach.refuse(f"a {type(handler).__name__} for what is done when asked")
+        about = _word(reach, handler.intent_type)
+    else:
+        about = _word(reach, said["intent_type"])
+    there = (reach.hass.data.get("intent") or {}).get(about)
+    if there is None or place in reach.calls:
+        return
+    if getattr(getattr(there, "_psm_extension", None), "domain", None) != reach.domain:
+        raise reach.refuse(f"replacing what is done for {about}", call=place)
+
+
 def _own_webhook(reach: Any, said: Said) -> None:
-    found = (reach.hass.data.get("webhook") or {}).get(said["webhook_id"])
+    found = (reach.hass.data.get("webhook") or {}).get(_word(reach, said["webhook_id"]))
     if found is not None and not reach.allowed(str(found.get("domain"))):
         raise reach.refuse(f"taking away a webhook of {found.get('domain')}")
 
@@ -332,7 +411,7 @@ _STREAMS: Final = ("rtsp", "rtsps", "rtmp", "rtmps", "http", "https")
 def may_stream(reach: Any, source: Any) -> bool:
     """Whether Home Assistant may be given this as the address of a stream. It opens it with its own
     rights, and hands it to programs that take much more than an address."""
-    if not isinstance(source, str) or not source.isprintable() or "#" in source or " " in source:
+    if not issubclass(type(source), str) or not source.isprintable() or {"#", " "} & {*source}:
         return False
     try:
         parts = urlsplit(source)
@@ -374,7 +453,9 @@ def _whose_camera(reach: Any, said: Said) -> None:
 
 def _to_everybody(reach: Any, said: Said) -> None:
     """Questions that devices in the house answer go to all of them, and not to one address."""
-    if said.get("addr") is not None and str(said["addr"]) not in ("224.0.0.251", "ff02::fb"):
+    if said.get("addr") is not None and (
+        _word(reach, said["addr"]) not in ("224.0.0.251", "ff02::fb")
+    ):  # fmt: skip
         raise reach.refuse(f"having Home Assistant send something to {said['addr']}")
 
 
@@ -397,6 +478,8 @@ _FUNCTIONS: Final[dict[tuple[str, str], Callable]] = {
     ("http", "async_sign_path"): _sign,
     ("websocket_api", "async_register_command"): _own_command,
     ("webhook", "async_unregister"): _own_webhook,
+    ("intent", "async_register"): _own_intent,
+    ("intent", "async_remove"): _own_intent,
     ("stream", "create_stream"): _stream("stream_source"),
     ("stream", "async_check_stream_client_error"): _stream("source", "pyav_options"),
     ("camera", "async_get_stream_source"): _whose_camera,
@@ -407,7 +490,8 @@ _FUNCTIONS: Final[dict[tuple[str, str], Callable]] = {
         _own_action("service_domain", "service_name"),
     ("service", "async_set_service_schema"): _own_action("domain", "service"),
 }  # fmt: skip
-#: By the class. The first two are what Home Assistant has for them now, whatever that is called.
+#: By the class. Those in small letters are what Home Assistant has for them now, whatever that is
+#: called.
 _METHODS: Final[dict[tuple[str, str], Callable]] = {
     ("services", "async_call"): _call_action,
     ("services", "call"): _call_action,
@@ -415,6 +499,8 @@ _METHODS: Final[dict[tuple[str, str], Callable]] = {
     ("services", "register"): _own_action("domain", "service"),
     ("services", "async_remove"): _own_action("domain", "service"),
     ("services", "remove"): _own_action("domain", "service"),
+    **{("states", name): _own_state for name in
+       ("set", "async_set", "async_set_internal", "remove", "async_remove", "async_reserve")},
     ("ConfigEntriesFlowManager", "async_init"): _for_itself("handler", "starting a dialog of"),
     ("OptionsFlowManager", "async_init"): _of_entry_handler,
     ("ConfigSubentryFlowManager", "async_init"): _of_entry_handler,
@@ -441,7 +527,7 @@ def _find(reach: Any, owner: Any, name: Any) -> Callable | None:
             return None
         where = parts[2] if parts[1] in ("components", "helpers") and len(parts) > 2 else parts[1]
         return _FUNCTIONS.get((where, getattr(name, "__name__", "")))
-    for kind in ("services", "entries"):
+    for kind in ("services", "states", "entries"):
         if reach.is_a(kind, owner):
             if kind == "entries":
                 return None if name in _LOOKS_ENTRIES_UP else _on_its_entry

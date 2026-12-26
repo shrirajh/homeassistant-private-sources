@@ -76,6 +76,7 @@ export function renderFindings(review: Review, wants = false) {
     review.files.length +
     review.integrations.length +
     review.hosts.length +
+    review.inside.length +
     review.network.length +
     review.programs.length +
     review.unclear.length +
@@ -91,6 +92,7 @@ export function renderFindings(review: Review, wants = false) {
       ${wants
         ? list("Opens", [...review.permissions, ...review.devices], (f) => f.opens ?? f.name)
         : nothing}
+      ${list("Works only inside Home Assistant", review.inside)}
       ${list("Changes", review.changes)} ${list("Opens files", review.files)}
       ${list("Goes for what is of", review.integrations)} ${list("Contacts", review.hosts)}
       ${list("Network", review.network, (f) => network[f.name] ?? f.name)}

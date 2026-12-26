@@ -194,6 +194,8 @@ class Module:
                         self.names[target.id] = ("value", node.value, None)
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 self.names[node.target.id] = ("value", node.value, node.annotation)
+            elif type(node).__name__ == "TypeAlias":  # which older ones do not have
+                self.names[node.name.id] = ("value", node.value, None)
             elif isinstance(node, (ast.If, ast.Try, ast.With)):
                 for part in ("body", "orelse", "handlers", "finalbody"):
                     for one in getattr(node, part, []):
@@ -340,6 +342,24 @@ class Source:
                 return reader.of_annotation(node.annotation)
             return reader.meaning(node.value)
         return None
+
+    def calls_with(
+        self, module: str, annotation: ast.AST, depth: int = 0
+    ) -> Iterator[tuple[str, ast.AST]]:
+        """If this is about a function to be called, what that is given: where this is written, and
+        the annotation. Such types mostly have a name of their own."""
+        for node in ast.walk(annotation):
+            if isinstance(node, ast.Subscript):
+                name = ast.unparse(node.value).rpartition(".")[2]
+                inside = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+                if name in ("Callable", "HassJob") and isinstance(inside[0], ast.List):
+                    yield from ((module, one) for one in inside[0].elts)
+            elif isinstance(node, ast.Name) and depth < 10:
+                found = self.find(module, node.id)
+                if found and found[0] == "value":
+                    there = self.module(found[1]).names[found[2]][1]
+                    if there is not None:
+                        yield from self.calls_with(found[1], there, depth + 1)
 
     def modules(self, below: str) -> list[str]:
         """The names of all that there are."""
