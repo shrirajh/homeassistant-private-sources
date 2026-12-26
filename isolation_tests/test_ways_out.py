@@ -211,6 +211,14 @@ async def async_setup(hass, config):
         hass.states.async_set("lock.front_door", "unlocked")
         return "changed"
 
+    async def saying_that_a_door_is_open():
+        hass.bus.async_fire("state_changed", {"entity_id": "lock.front_door", "new_state": None})
+        return "said"
+
+    async def saying_that_home_assistant_stops():
+        hass.bus.async_fire("homeassistant_final_write")
+        return "said"
+
     async def taking_a_state_away():
         hass.states.async_remove("lock.front_door")
         return "gone"

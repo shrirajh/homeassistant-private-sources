@@ -340,6 +340,22 @@ def _own_state(reach: Any, said: Said) -> None:
                            integration=whose)  # fmt: skip
 
 
+#: Of the events that Home Assistant itself speaks of, those that others are meant to say as well.
+_FOR_ANYBODY: Final = frozenset({"logbook_entry", "lovelace_updated", "panels_updated",
+                                 "shopping_list_updated", "themes_updated"})  # fmt: skip
+
+
+def _own_event(reach: Any, said: Said) -> None:
+    """All others take these for Home Assistant's word: that it stops, or that a door is open."""
+    from homeassistant import const
+
+    place = "homeassistant.core:EventBus.async_fire"
+    said["event_type"] = event = _word(reach, said["event_type"])
+    its = {str(v) for k, v in vars(const).items() if k.startswith("EVENT_")} - _FOR_ANYBODY
+    if (event in its or event.endswith("_registry_updated")) and place not in reach.calls:
+        raise reach.refuse(f"saying {event} in the place of Home Assistant", call=place)
+
+
 # --- addresses ---------------------------------------------------------------------------------
 
 #: What anybody who is signed in may look at, and nothing of what they may do.
@@ -499,6 +515,7 @@ _METHODS: Final[dict[tuple[str, str], Callable]] = {
     ("services", "register"): _own_action("domain", "service"),
     ("services", "async_remove"): _own_action("domain", "service"),
     ("services", "remove"): _own_action("domain", "service"),
+    **{("bus", name): _own_event for name in ("async_fire", "async_fire_internal", "fire")},
     **{("states", name): _own_state for name in
        ("set", "async_set", "async_set_internal", "remove", "async_remove", "async_reserve")},
     ("ConfigEntriesFlowManager", "async_init"): _for_itself("handler", "starting a dialog of"),
@@ -527,7 +544,7 @@ def _find(reach: Any, owner: Any, name: Any) -> Callable | None:
             return None
         where = parts[2] if parts[1] in ("components", "helpers") and len(parts) > 2 else parts[1]
         return _FUNCTIONS.get((where, getattr(name, "__name__", "")))
-    for kind in ("services", "states", "entries"):
+    for kind in ("services", "bus", "states", "entries"):
         if reach.is_a(kind, owner):
             if kind == "entries":
                 return None if name in _LOOKS_ENTRIES_UP else _on_its_entry
