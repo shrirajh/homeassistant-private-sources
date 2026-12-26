@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 
 from aiohttp import web
 
@@ -12,6 +13,9 @@ from .config import SUPERVISOR_PEER, Settings
 _LOGGER = logging.getLogger(__name__)
 
 INGRESS_PATH_HEADER = "X-Ingress-Path"
+
+#: The name of whoever has asked for what is being done now, as Home Assistant has them signed in.
+WHO: ContextVar[str | None] = ContextVar("who", default=None)
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -26,6 +30,8 @@ def peer_guard(settings: Settings):
         if request.remote != SUPERVISOR_PEER:
             _LOGGER.warning("Rejected %s %s from %s", request.method, request.path, request.remote)
             raise web.HTTPForbidden(text="Reachable through Home Assistant ingress only")
+        names = (request.headers.get(f"X-Remote-User-{n}") for n in ("Display-Name", "Name"))
+        WHO.set(next((n.strip()[:80] for n in names if n and n.strip()), None))
         return await handler(request)
 
     return middleware

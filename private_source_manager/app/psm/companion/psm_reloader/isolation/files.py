@@ -43,6 +43,8 @@ class Files:
         path = self._folder / key
         if ".." in path.parts or self._folder not in path.parents:
             raise PermissionError(f"{key} is not a name for something to keep")
+        if key.startswith("psm_"):
+            raise PermissionError("What extensions may do is not for them to know or to change")
         whose = self._whose(key)
         if whose not in (None, self._domain) and key not in self._also:
             self._refusals.add(f"what {whose} has stored as {key}", {"storage": key})

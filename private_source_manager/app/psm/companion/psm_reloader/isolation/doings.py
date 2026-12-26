@@ -81,7 +81,7 @@ def _wants_to_hear(reach: Any, said: Any) -> None:
     """Nothing is wrong with asking. It just does not hear of some, and somebody may see that."""
     kind = str(said["event_type"])
     if kind in ("state_changed", "state_reported", "*"):
-        if reach.sight.see.ha == "none" and not reach.sight.unlimited:
+        if reach.sight.see.empty and not reach.sight.unlimited:
             reach.note("seeing what happens to all entities", see="*")
     elif not (
         kind.startswith("homeassistant_") or kind.endswith("_registry_updated")
@@ -203,7 +203,7 @@ def _aim(reach: Any, whole: str, given: dict[str, Any], entities: bool) -> bool:
     if "all" in said:
         known = reach.hass.states.async_entity_ids(None if domain == "homeassistant" else domain)
         meant, direct = set(known), set()
-        if reach.sight.control.ha == "none" and whole not in _LOOKS:
+        if reach.sight.control.empty and whole not in _LOOKS:
             reach.note(f"{whole} for all", control="*")
     else:
         found = async_extract_referenced_entity_ids(reach.hass, TargetSelection(given))

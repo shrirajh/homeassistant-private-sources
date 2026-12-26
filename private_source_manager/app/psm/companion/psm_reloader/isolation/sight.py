@@ -1,9 +1,10 @@
 """Which entities there are for an extension, and which of them it may do something with.
 
 Its own always. Others as the user has it: ``{"ha": "all", "ext": "list", "sens": ["locks"],
-"rules": [["allow", "area", "kitchen"]]}``. ``ha`` are those of Home Assistant's own integrations,
-``ext`` those of other extensions, and each is ``none``, ``list`` or ``all``. A rule goes by
-``entity``, ``area``, ``label``, ``type`` or ``integration``, and ``deny`` always wins. ``sens`` are
+"rules": [["allow", "area", "kitchen"]]}``. ``ha`` are those of Home Assistant's own
+integrations, ``ext`` those of other extensions, and each is ``none``, ``list`` or ``all``. A rule
+goes by ``entity``, ``area``, ``label``, ``type`` or ``integration``. Those for an ``entity`` or for
+all of an ``integration`` count whatever is said of its side, and ``deny`` always wins. ``sens`` are
 the kinds that ``all`` does not mean unless they are named.
 
 One that it does not see is not there for it. That is not asked at each function that might give one
@@ -48,6 +49,11 @@ class Scope:
         )  # fmt: skip
 
     @property
+    def empty(self) -> bool:
+        """Whether nobody has let it have any."""
+        return "all" not in (self.ha, self.ext) and not any(r[0] == "allow" for r in self.rules)
+
+    @property
     def whole(self) -> bool:
         return self.ha == self.ext == "all" and self.sens >= SENSITIVE.keys() and not any(
             rule[0] == "deny" for rule in self.rules
@@ -86,9 +92,11 @@ class About:
 
     def within(self, scope: Scope) -> bool:
         how = scope.ext if self.custom else scope.ha
-        if how == "none" or any(d == "deny" and self.fits(b, v) for d, b, v in scope.rules):
+        if any(d == "deny" and self.fits(b, v) for d, b, v in scope.rules):
             return False
-        if any(d == "allow" and self.fits(b, v) for d, b, v in scope.rules):
+        allowed = {b for d, b, v in scope.rules if d == "allow" and self.fits(b, v)}
+        # These are meant one by one. An area or a label has entities of both sides.
+        if allowed & {"entity", "integration"} or (allowed and how != "none"):
             return True
         return how == "all" and not any(
             is_one(self.kind, self.of) for name, is_one in SENSITIVE.items()
@@ -274,6 +282,36 @@ def is_custom(hass: Any, integration: str) -> bool:
     """Whether this one was installed, and did not come with Home Assistant."""
     known = hass.data.get("custom_components")
     return isinstance(known, dict) and integration in known
+
+
+def choices(hass: Any) -> dict[str, Any]:
+    """What there is, for somebody to say which of it an extension may see. The entities as this
+    here goes by them, so that what is shown is what counts."""
+    from homeassistant.helpers import area_registry, entity_registry, label_registry
+
+    look = Sight(hass, "", Scope(), Scope(), unlimited=True)
+    entries = entity_registry.async_get(hass).entities
+    found = []
+    for name in sorted({*hass.states.async_entity_ids(), *entries}):
+        if (about := look.about(name)) is None:
+            continue
+        state = hass.states.get(name)
+        kind = next((n for n, is_one in SENSITIVE.items() if is_one(about.kind, about.of)), None)
+        found.append({
+            "id": name, "name": state.name if state is not None else None, "whose": about.whose,
+            "ext": about.custom, "areas": sorted(about.areas), "labels": sorted(about.labels),
+            "type": about.kind, "of": about.of, "sens": kind, "members": list(about.members),
+        })  # fmt: skip
+    custom = hass.data.get("custom_components")
+    custom = custom if isinstance(custom, dict) else {}
+    return {
+        "entities": found,
+        "areas": [{"id": a.id, "name": a.name}
+                  for a in area_registry.async_get(hass).async_list_areas()],
+        "labels": [{"id": one.label_id, "name": one.name}
+                   for one in label_registry.async_get(hass).async_list_labels()],
+        "extensions": [{"id": d, "name": getattr(i, "name", d)} for d, i in sorted(custom.items())],
+    }  # fmt: skip
 
 
 # --- by the class -----------------------------------------------------------------------------

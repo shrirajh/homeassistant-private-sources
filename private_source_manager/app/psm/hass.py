@@ -119,6 +119,14 @@ class HomeAssistant:
                 return None
             raise
 
+    async def choices(self) -> dict[str, Any]:
+        """The entities there are, and by what some of them can be chosen."""
+        return await self._command({"type": "psm_reloader/choices"})
+
+    async def access_history(self) -> list[dict[str, Any]]:
+        """When what an extension may do has changed, and by whom."""
+        return await self._command({"type": "psm_reloader/history"})
+
     async def reload_integration(self, domain: str) -> dict[str, Any]:
         """Ask the helper to load an integration's new code in place (raises when it can't)."""
         return await self._command({"type": "psm_reloader/reload", "domain": domain})

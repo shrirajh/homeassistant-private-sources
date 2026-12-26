@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from . import agent, host
+from .history import History
 from .machines import Machine, MachineError, Machines
 from .parts import part
 
@@ -48,6 +49,7 @@ class Manager:
         self._folder = Path(hass.config.path(FOLDER))
         self.extensions: dict[str, host.Extension] = {}
         self.machines = Machines(Path(hass.config.config_dir))
+        self.history: History | None = None
         host._find_extension = self._find
 
     async def async_load(self) -> None:
@@ -56,9 +58,34 @@ class Manager:
         def there() -> list[str]:
             return [p.parent.name for p in self._folder.glob(f"*/{SETTINGS}")]
 
+        with part("history"):
+            history = History(self._hass)
+            await history.async_load()
+            self.history = history
         for domain in await self._hass.async_add_executor_job(there):
             await self._hass.async_add_executor_job(self._find, domain)
+        with part("history"):
+            await self._async_compare()
         self._hass.bus.async_listen_once("homeassistant_close", self._async_stop)
+
+    async def _async_compare(self) -> None:
+        """With what there was the last time, for the add-on may have been at work in between."""
+        for extension in self.extensions.values():
+            await extension.async_remember()
+        for domain in [d for d in self.history.known if d not in self.extensions]:
+            await self._async_left(domain)
+        self.history.begun()
+
+    async def _async_left(self, domain: str) -> None:
+        """It is no longer one of these: gone, or in Home Assistant, where nothing limits it."""
+        if self.history is None:
+            return
+        code = Path(self._hass.config.path("custom_components", domain))
+        name = await self._hass.async_add_executor_job(host.name_of, code)
+        if name is not None:
+            await self.history.async_inside(domain, name)
+        else:
+            await self.history.async_gone(domain)
 
     def _find(self, domain: str) -> host.Extension | None:
         """In a thread: the one for this domain, as it is on the disk now."""
@@ -74,6 +101,8 @@ class Manager:
                 authorities=self._authorities,
             )  # fmt: skip
         extension.access = settings.get("access") or {}
+        extension.changed_by = settings.get("changed_by")
+        extension.history = self.history
         extension.machine = settings.get("machine")
         return extension
 
@@ -113,14 +142,16 @@ class Manager:
         """It has been removed."""
         if (extension := self.extensions.pop(domain, None)) is not None:
             await extension.async_stop()
+            with part("history"):
+                await self._async_left(domain)
 
     async def _async_stop(self, _event: Any) -> None:
         # They have been told of this as well, and may still be closing what they have open.
         await asyncio.sleep(0)
         await asyncio.gather(*(e.async_settle() for e in self.extensions.values()))
-        for domain in list(self.extensions):
+        while self.extensions:
             with contextlib.suppress(Exception):
-                await self.async_drop(domain)
+                await self.extensions.popitem()[1].async_stop()
 
     # --- other machines ---------------------------------------------------------------------
 
@@ -166,6 +197,7 @@ class Manager:
                     "pid": worker.pid if worker else None,
                     "not_confined": worker.missing if worker else [],
                     "ended": extension.ended,
+                    "uses": dict(extension.uses),
                     **extension.state(),
                 }
             return found

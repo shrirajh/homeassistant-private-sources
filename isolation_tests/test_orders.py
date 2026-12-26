@@ -98,7 +98,7 @@ def everything(folder: Path) -> dict[str, str]:
     """All that there is, bar what PSM has put there."""
     return {
         str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*"))
-        if p.is_file() and not OURS & set(p.parts)
+        if p.is_file() and not OURS & set(p.parts) and not p.name.startswith("psm_")
     }  # fmt: skip
 
 

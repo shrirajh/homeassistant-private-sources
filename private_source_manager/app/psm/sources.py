@@ -1,0 +1,142 @@
+"""The code that was read, kept for somebody to look at what was found in it.
+
+A finding names a file and a line. What it was found in is a commit, an archive of a release or a
+Python package, and all of these are gone again once they have been read. So their text stays here,
+for the version that is installed and the one that was looked at last."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Final
+
+_TEXT: Final = frozenset(
+    {".cfg", ".css", ".htm", ".html", ".ini", ".js", ".json", ".md", ".mjs", ".py", ".pyi", ".svg",
+     ".toml", ".ts", ".txt", ".yaml", ".yml"}
+)  # fmt: skip
+_LARGEST: Final = 4 << 20
+_MOST: Final = 60 << 20  # of one version
+_KEPT: Final = 90 * 86400  # seconds, of a package that nobody has looked at
+_PLACE = re.compile(
+    r"(?:(?P<package>[\w.-]+ [\w.!+-]+): )?(?P<file>[^:]+)(?::(?P<line>\d+))?(?::(?P<column>\d+))?"
+    r"(?: \((?P<why>.*)\))?"
+)
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where something was found: ``card.js:12:5 (eval)``, in a package if one is named."""
+
+    file: str
+    line: int | None = None
+    column: int | None = None
+    why: str | None = None
+    package: str | None = None
+
+    @classmethod
+    def of(cls, text: str) -> Place:
+        found = _PLACE.fullmatch(text)
+        if found is None:
+            return cls(text)
+        line, column = (int(n) if (n := found[k]) else None for k in ("line", "column"))
+        return cls(found["file"], line, column, found["why"], found["package"])
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _name(text: str) -> str:
+    return re.sub(r"[^\w.!+-]", "_", text)
+
+
+class Sources:
+    def __init__(self, cache: Path) -> None:
+        self._folder = cache / "sources"
+
+    def _at(self, repo_id: str, sha: str) -> Path:
+        return self._folder / "repos" / _name(repo_id) / _name(sha)
+
+    def _of_package(self, label: str) -> Path:
+        return self._folder / "packages" / _name(label)
+
+    def keep(self, repo_id: str, sha: str, folders: list[Path], also: str | None) -> None:
+        """``also`` is the version whose code is to stay as well. Runs in a thread."""
+        target = self._at(repo_id, sha)
+        if target.parent.is_dir():
+            for old in target.parent.iterdir():
+                if old.name not in {_name(sha), _name(also or "")}:
+                    shutil.rmtree(old, ignore_errors=True)
+        shutil.rmtree(target, ignore_errors=True)
+        for folder in folders:
+            _copy(folder, target, None)
+        target.mkdir(parents=True, exist_ok=True)
+
+    def keep_package(
+        self, label: str, folder: Path, found: dict[str, dict[str, list[str]]]
+    ) -> None:
+        """Only the files that something was found in."""
+        names = {Place.of(p).file for some in found.values() for ps in some.values() for p in ps}
+        target = self._of_package(label)
+        shutil.rmtree(target, ignore_errors=True)
+        _copy(folder, target, names)
+        target.mkdir(parents=True, exist_ok=True)
+        for old in target.parent.iterdir():
+            if old.stat().st_mtime < time.time() - _KEPT:
+                shutil.rmtree(old, ignore_errors=True)
+
+    def forget(self, repo_id: str) -> None:
+        shutil.rmtree(self._folder / "repos" / _name(repo_id), ignore_errors=True)
+
+    def read(self, repo_id: str, sha: str, place: Place) -> str | None:
+        folder = self._of_package(place.package) if place.package else self._at(repo_id, sha)
+        path = folder / place.file
+        try:
+            if not path.resolve().is_relative_to(folder.resolve()):
+                return None
+            return path.read_text("utf-8", "replace")
+        except (OSError, ValueError):
+            return None
+
+    def files(self, repo_id: str, sha: str) -> list[str]:
+        folder = self._at(repo_id, sha)
+        return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+    def has(self, repo_id: str, sha: str) -> bool:
+        return self._at(repo_id, sha).is_dir()
+
+    def excerpt(self, repo_id: str, sha: str, place: Place, around: int = 8) -> str | None:
+        """The lines around it, each with its number. Of a line that is very long, a part."""
+        text = self.read(repo_id, sha, place)
+        if text is None or place.line is None:
+            return None
+        lines = text.splitlines()
+        first, last = max(place.line - around, 1), min(place.line + around, len(lines))
+        shown = []
+        for number in range(first, last + 1):
+            line = lines[number - 1]
+            if len(line) > 400:
+                middle = (place.column or 1) if number == place.line else 1
+                start = max(middle - 300, 0)
+                line = f"{'…' if start else ''}{line[start : middle + 300]}…"
+                if number != place.line:
+                    line = f"{line[:120]}…"
+            shown.append(f"{'>' if number == place.line else ' '} {number:>5} | {line}")
+        return "\n".join(shown)
+
+
+def _copy(folder: Path, target: Path, only: set[str] | None) -> None:
+    total = 0
+    for path in sorted(folder.rglob("*")):
+        inside = path.relative_to(folder)
+        if path.is_symlink() or not path.is_file() or ".git" in inside.parts or (
+            path.suffix.lower() not in _TEXT
+        ) or (only is not None and inside.as_posix() not in only):  # fmt: skip
+            continue
+        total += (size := path.stat().st_size)
+        if size > _LARGEST or total > _MOST:
+            continue
+        (target / inside).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target / inside)

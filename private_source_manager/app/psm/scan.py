@@ -105,8 +105,49 @@ _PATHS: Final[tuple[tuple[str, str], ...]] = (
     ("/dev/bus/usb", "device:usb"), ("/dev/hidraw", "device:usb"),
     ("/usr/local/share/ca-certificates", "changes:the system's certificates"),
 )  # fmt: skip
-_SERVICES: Final = {"hassio": "supervisor", "backup": "supervisor", "shell_command": "commands",
-                    "python_script": "commands"}  # fmt: skip
+_SERVICES: Final = {
+    "hassio": "supervisor", "backup": "supervisor", "shell_command": "commands",
+    "python_script": "commands", "notify": "notify", "persistent_notification": "notify",
+    "script": "scripts", "automation": "scripts", "scene": "scripts", "ai_task": "assistant",
+    "assist_pipeline": "assistant", "assist_satellite": "assistant", "conversation": "assistant",
+}  # fmt: skip
+_CORE: Final = "homeassistant.components."
+_HELPERS: Final = "homeassistant.helpers."
+#: Functions that tell of entities, with where they are told which ones. None if they do not say.
+_SEE: Final[dict[str, int | None]] = {
+    **dict.fromkeys((f"{_HELPERS}event.async_track_state_change_event",
+                     f"{_HELPERS}event.async_track_state_change",
+                     f"{_HELPERS}event.async_track_state_report_event",
+                     f"{_CORE}camera.async_get_image", f"{_CORE}camera.async_get_stream_source",
+                     f"{_CORE}image.async_get_image"), 1),
+    **dict.fromkeys((f"{_HELPERS}event.async_track_state_added_domain",
+                     f"{_HELPERS}event.async_track_state_removed_domain",
+                     f"{_HELPERS}event.async_track_template_result",
+                     f"{_CORE}recorder.history.get_significant_states",
+                     f"{_CORE}recorder.history.state_changes_during_period",
+                     f"{_CORE}recorder.history.get_last_state_changes",
+                     f"{_CORE}recorder.statistics.statistics_during_period",
+                     f"{_CORE}recorder.statistics.get_last_statistics"), None),
+}  # fmt: skip
+_ASKS_THE_ASSISTANT: Final = frozenset(
+    {f"{_CORE}conversation.async_converse", f"{_CORE}ai_task.async_generate_data",
+     f"{_CORE}ai_task.async_generate_image", f"{_CORE}tts.async_get_media_source_audio",
+     f"{_CORE}assist_pipeline.async_pipeline_from_audio_stream",
+     f"{_HELPERS}intent.async_handle", f"{_HELPERS}llm.async_get_api"}
+)  # fmt: skip
+#: Folders of the configuration that Home Assistant looks into.
+_ORDERS: Final = frozenset(
+    {"blueprints", "custom_sentences", "custom_templates", "packages", "themes"}
+)
+_ENTITY = re.compile(r"[a-z][a-z0-9_]*\.[a-z0-9_]+")
+#: Kinds of entities that have actions of their own.
+_KINDS_WITH_ACTIONS: Final = frozenset(
+    {"alarm_control_panel", "button", "calendar", "camera", "climate", "counter", "cover", "date",
+     "datetime", "device_tracker", "fan", "group", "humidifier", "image", "input_boolean",
+     "input_button", "input_datetime", "input_number", "input_select", "input_text", "lawn_mower",
+     "light", "lock", "media_player", "number", "remote", "schedule", "select", "siren", "switch",
+     "text", "time", "timer", "todo", "update", "vacuum", "valve", "water_heater", "weather"}
+)  # fmt: skip
 #: Everybody sets something in these, and only for how much is said.
 _THEIR_OWN_AFFAIR: Final = frozenset({"logging", "warnings"})
 #: Integrations that others are built upon, whose functions are for everybody. The same as the
@@ -163,6 +204,8 @@ class Findings:
 
     def __init__(self) -> None:
         self.found: dict[str, dict[str, list[str]]] = {}
+        #: Where it has Home Assistant give out files, which are pages if any of them is.
+        self.shows: list[str] = []
 
     def add(self, kind: str, what: str, where: str) -> None:
         places = self.found.setdefault(kind, {}).setdefault(what, [])
@@ -176,8 +219,8 @@ class Findings:
             self.add(f"{kind}s", what, where)
         elif kind == "device":
             self.add("devices", what, f"{where} ({why})")
-        elif kind == "uses":
-            self.add("uses", what, where)
+        elif kind in ("uses", "see", "control", "starts", "topics", "actions"):
+            self.add(kind, what, where)
         elif kind == "net":
             self.add("network", what, f"{where} ({why})")
         elif kind in ("unclear", "changes", "inside"):
@@ -387,12 +430,14 @@ class _Reader(ast.NodeVisitor):
             self._of_another(self._domain(first), node)
         if name.endswith("hass.data.get"):
             self._kept(first, node)
+        if name.endswith((".async_register_static_paths", ".register_static_path")):
+            self._findings.shows.append(where)
         if name.endswith((".create_server", ".create_datagram_endpoint")):
             self._findings.note("net:other", where, name.rpartition(".")[2])
         if name.endswith(("services.async_call", "services.call")) and first is not None:
             domain = first.value if isinstance(first, ast.Constant) else None
-            if domain in _SERVICES:
-                self._findings.note(_SERVICES[domain], where, f"uses actions of {domain}")
+            self._called_action(domain or self._domain(first), node)
+        self._asked_about(name, node)
         if name in ("setattr", "builtins.setattr") and first is not None:
             self._changed(first, "", node)
         if name in ("importlib.import_module", "__import__") and not isinstance(
@@ -400,6 +445,79 @@ class _Reader(ast.NodeVisitor):
         ):
             self._findings.add("unclear", "imports what it has put a name together for", where)
         self.generic_visit(node)
+
+    def _called_action(self, domain: str | None, node: ast.Call) -> None:
+        """An action, by whose it is. Of one of its own there is nothing to say."""
+        where, second = self._at(node), node.args[1] if len(node.args) > 1 else None
+        name = second.value if isinstance(second, ast.Constant) else None
+        if domain is None:
+            self._findings.add("control", "*", where)
+        elif domain in _SERVICES:
+            self._findings.note(_SERVICES[domain], where, f"uses actions of {domain}")
+        elif domain == "mqtt":
+            self._findings.note("mqtt", where, "uses actions of mqtt")
+        elif domain == "homeassistant":
+            if name in ("turn_on", "turn_off", "toggle", None):
+                self._findings.add("control", "*", where)
+        elif domain in _KINDS_WITH_ACTIONS:
+            self._findings.add("control", f"type:{domain}", where)
+        elif domain != self._own and isinstance(name, str):
+            self._findings.add("actions", f"{domain}.{name}", where)
+
+    def _entities(self, node: ast.AST | None) -> list[str]:
+        """Those that are named there, and a star if there may be any others."""
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return [name for one in node.elts for name in self._entities(one)]
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value] if _ENTITY.fullmatch(node.value) else []
+        if isinstance(node, ast.Attribute) and node.attr in ("entity_id", "_attr_entity_id") and (
+            isinstance(node.value, ast.Name) and node.value.id == "self"
+        ):  # fmt: skip
+            return []  # it is its own
+        return ["*"]
+
+    def _asked_about(self, name: str, node: ast.Call) -> None:
+        """What it wants to know of the house, and what it starts."""
+        where, args = self._at(node), node.args
+        first = args[0] if args else None
+        said = first.value if isinstance(first, ast.Constant) else None
+        if name.endswith((".states.get", ".states.is_state")):
+            for one in self._entities(first):
+                self._findings.add("see", one, where)
+        elif name.endswith((".states.async_all", ".states.all", ".states.async_entity_ids")):
+            what = f"type:{said}" if isinstance(said, str) else "*"
+            self._findings.add("see", what, where)
+        elif name in _SEE:
+            at = _SEE[name]
+            for one in self._entities(args[at] if at is not None and len(args) > at else None):
+                self._findings.add("see", one, where)
+        elif name in _ASKS_THE_ASSISTANT:
+            self._findings.note("assistant", where, name.rpartition(".")[2])
+        elif name.startswith(f"{_CORE}persistent_notification."):
+            self._findings.note("notify", where, name.rpartition(".")[2])
+        elif name.startswith(f"{_CORE}mqtt.") and name.endswith(("publish", "subscribe")):
+            topic = args[1] if len(args) > 1 else None
+            if isinstance(topic, ast.Constant) and isinstance(topic.value, str):
+                self._findings.add("topics", topic.value, where)
+            else:
+                self._findings.note("mqtt", where, name.rpartition(".")[2])
+        elif name.endswith((".bus.async_listen", ".bus.async_listen_once")):
+            if said == "state_changed" or (self._dotted(first) if first else "") == (
+                "homeassistant.const.EVENT_STATE_CHANGED"
+            ):  # fmt: skip
+                self._findings.add("see", "*", where)
+        elif name.endswith((".bus.async_fire", ".bus.fire")):
+            if isinstance(said, str) and not said.startswith(self._own or "\0"):
+                self._findings.add("starts", f"event:{said}", where)
+        elif name == f"{_CORE}tag.async_scan_tag":
+            self._findings.note("scripts", where, "scans a tag")
+        elif name in (f"{_HELPERS}script.Script", f"{_HELPERS}service.async_call_from_config"):
+            self._findings.add("control", "*", where)
+        elif name.endswith(".config.path") and isinstance(said, str):
+            if said.partition("/")[0] == "www":
+                self._findings.note("pages", where, "the folder www")
+            elif said.partition("/")[0] in _ORDERS:
+                self._findings.note("configuration", where, said)
 
     @staticmethod
     def _program(first: ast.AST | None) -> str:
@@ -475,9 +593,11 @@ def _about(folder: Path) -> dict[str, Any]:
 
 
 def read_python(folder: Path, findings: Findings) -> None:
-    about = _about(folder)
+    about, pages = _about(folder), []
     for path in _files(folder):
         name = path.relative_to(folder).as_posix()
+        if path.suffix in (".js", ".mjs", ".html", ".htm"):
+            pages.append(path)
         if path.suffix in (".so", ".pyd", ".pyc", ".dll", ".dylib"):
             if "__pycache__" not in name:
                 findings.add("unclear", "comes with compiled code", name)
@@ -490,25 +610,37 @@ def read_python(folder: Path, findings: Findings) -> None:
                 _Reader(findings, name, about).visit(tree)
             except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
                 findings.add("unclear", f"could not be read ({type(err).__name__})", name)
+    if pages:
+        for where in findings.shows:
+            findings.note("pages", where, "gives out pages or scripts")
+    for path in pages:
+        _scan_js().read(path.read_text("utf-8", "replace"), path.relative_to(folder).as_posix(),
+                    findings.add, is_page=path.suffix.startswith(".htm"))  # fmt: skip
 
 
-_JAVASCRIPT: Final[tuple[tuple[str, str], ...]] = (
-    (r"\beval\s*\(|new\s+Function\s*\(", "runs code that it has put together"),
-    (r"hassTokens|refresh_token", "touches the sign-in of whoever looks at the page"),
-    (r"document\.cookie", "reads cookies"),
-    (r"createElement\(\s*[\"']script[\"']\s*\)", "loads more code"),
-)
+def _scan_js() -> Any:
+    """The part next to this one, by its place: nothing else is to be had from there."""
+    import importlib.util
+
+    path = Path(__file__).with_name("scan_js.py")
+    spec = importlib.util.spec_from_file_location("scan_js", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def read_javascript(folder: Path, findings: Findings) -> None:
+    script = _scan_js()
     for path in _files(folder):
-        if path.suffix not in (".js", ".mjs") or path.stat().st_size > _BIGGEST:
+        if path.suffix not in (".js", ".mjs", ".html", ".htm"):
             continue
         name = path.relative_to(folder).as_posix()
-        for number, line in enumerate(path.read_text("utf-8", "replace").splitlines(), 1):
-            for pattern, what in _JAVASCRIPT:
-                if re.search(pattern, line):
-                    findings.add("unclear", what, f"{name}:{number}")
+        if path.stat().st_size > _BIGGEST:
+            findings.add("unclear", "is too large to be read", name)
+            continue
+        text = path.read_text("utf-8", "replace")
+        script.read(text, name, findings.add, is_page=path.suffix.startswith(".htm"))
+        for number, line in enumerate(text.splitlines(), 1):
             for found in _URL.finditer(_FORGE.sub("", line)):
                 if (said := address(found[1])) is not None and said[0] == "host":
                     findings.add("hosts", said[1], f"{name}:{number}")

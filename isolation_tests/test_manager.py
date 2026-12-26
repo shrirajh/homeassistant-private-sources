@@ -22,7 +22,7 @@ from homeassistant.setup import async_setup_component
 from psm.content import Category, Plan, Targets
 from psm.isolate import apart, together, write_settings
 
-from conftest import HELPER, opened, until
+from conftest import HELPER, OPEN, opened, until
 
 pytestmark = pytest.mark.asyncio
 
@@ -193,8 +193,10 @@ class AddOn:
             shutil.copy(path, target)
         if isolated:
             write_settings(
-                self.targets, "tryout", opened(access) if open_ else access or {}, machine
-            )
+                self.targets, "tryout",
+                # Whoever is not root cannot close the network, and then nothing starts.
+                opened(access) if open_ else {"network": OPEN["network"], **(access or {})}, machine,
+            )  # fmt: skip
         else:
             shutil.rmtree(self.config / "psm_isolated" / "tryout", ignore_errors=True)
 
@@ -480,7 +482,12 @@ async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) 
     assert got["a list"] == ["custom_components", "psm_isolated", "tryout.db"] and got["own code"]
     for name in ("letter", "key", "sign in", "secrets", "a link", "everything stored", "another's store"):
         assert got[name] in ("FileNotFoundError", "PermissionError"), (name, got[name])
-    await until(lambda: len(_refusals(hass)) >= 10)
+    wanted = {
+        "letters/one.txt", "writing to letters/one.txt", ".storage/keys/lamp", ".storage",
+        "secrets.yaml", "writing to configuration.yaml", "what energy has stored as energy",
+        "writing to /usr/lib/moved.db",
+    }  # fmt: skip
+    await until(lambda: wanted <= _refusals(hass))
     by = await refused()
     assert by["letters/one.txt"] == {"file": "letters/one.txt"}
     assert by["writing to letters/one.txt"] == {"file": "letters/one.txt", "write": True}

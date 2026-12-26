@@ -27,8 +27,8 @@ _LOGGER = logging.getLogger(__name__)
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_info, ws_reload, ws_stop, ws_certificates, ws_release_from_hacs,
-                    ws_machines, ws_pair, ws_forget_machine):  # fmt: skip
+    for command in (ws_info, ws_choices, ws_history, ws_reload, ws_stop, ws_certificates,
+                    ws_release_from_hacs, ws_machines, ws_pair, ws_forget_machine):  # fmt: skip
         websocket_api.async_register_command(hass, command)
 
 
@@ -95,6 +95,30 @@ async def ws_reload(
             return
     _LOGGER.info("Reloaded %s (%s) without a restart", result["domain"], result["version"])
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/choices"})
+@websocket_api.require_admin
+@callback
+def ws_choices(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The entities there are, and by what somebody can choose some of them."""
+    from .isolation.sight import choices
+
+    connection.send_result(msg["id"], choices(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/history"})
+@websocket_api.require_admin
+@callback
+def ws_history(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """When what an extension may do has changed, and by whom."""
+    manager: Manager | None = hass.data[DOMAIN].get("manager")
+    history = manager.history if manager is not None else None
+    connection.send_result(msg["id"], history.events() if history is not None else [])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "psm_reloader/certificates"})

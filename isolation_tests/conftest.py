@@ -25,7 +25,10 @@ from isolation.link import Link, Policy  # noqa: E402
 #: All that there is to be allowed of entities and the like, for tests that are about other things.
 _ALL = {"ha": "all", "ext": "all", "rules": [],
         "sens": ["locks", "doors", "cameras", "people", "notes"]}  # fmt: skip
-OPEN = {"permissions": ["scripts", "assistant", "notify", "mqtt"], "see": _ALL, "control": _ALL}
+OPEN = {
+    "network": {"internet": "all", "lan": "all"},
+    "permissions": ["scripts", "assistant", "notify", "mqtt"], "see": _ALL, "control": _ALL,
+}  # fmt: skip
 
 
 def opened(access: dict | None = None) -> dict:

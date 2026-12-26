@@ -24,9 +24,11 @@ from typing import Any, Final
 
 import aiohttp
 
-from .access import DEVICES, PERMISSIONS, allows_host, given, opens
+from .access import DEVICES, PERMISSIONS
 from .age import parse
 from .content import Category
+from .scan_js import FLAGS
+from .sources import Place, Sources
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +36,7 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 3  # of what is found; reviews by an older one are made again
+_VERSION: Final = 4  # of what is found; reviews by an older one are made again
 
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][\w.-]*)(\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?\s*(.*)$")
 
@@ -91,6 +93,11 @@ class Review:
             **{kind: listed(kind) for kind in
                ("changes", "files", "hosts", "inside", "integrations", "network", "programs",
                 "unclear", "uses", "rights")},
+            "flags": [
+                {"name": n, "means": FLAGS[n],
+                 "places": [Place.of(p).as_dict() for p in self.of("flags")[n]]}
+                for n in FLAGS if n in self.of("flags")
+            ],
             "packages": [p.as_dict() for p in self.packages],
             "suggested": suggest(self),
         }  # fmt: skip
@@ -142,36 +149,13 @@ def suggest(review: Review) -> dict[str, Any]:
                       if path != "secrets.yaml"],
             "secrets": [], "storage": [], "integrations": sorted(review.of("integrations")),
             # Which of these it needs shows once it runs.
-            "calls": [],
-            "actions": [],
-            "own_folder": False,
+            "calls": [], "actions": [], "hears": [],
+            "starts": sorted(review.of("starts")), "topics": sorted(review.of("topics")),
         },
+        # Which ones, only the user can say.
+        "see": {"ha": "none", "ext": "none", "rules": [], "sens": []},
+        "control": {"ha": "none", "ext": "none", "rules": [], "sens": []},
     }  # fmt: skip
-
-
-def asks_for_more(review: Review, access: dict[str, Any]) -> list[str]:
-    """What a release wants that it was neither given nor refused. For somebody to read."""
-    refused = {*(access.get("refused") or ()), *(access.get("seen") or ())}
-    more = [
-        opens
-        for kind, names in (("permissions", PERMISSIONS), ("devices", DEVICES))
-        for name, opens in names.items()
-        if name in review.of(kind) and name not in access.get(kind, ()) and name not in refused
-    ]
-    has = given(access)
-    more += [
-        str(opens({one: name}))
-        for one, kind in (("file", "files"), ("integration", "integrations"))
-        for name in sorted(review.of(kind)) if not {f"{one}:{name}"} & (has | refused)
-    ]  # fmt: skip
-    more += [f"Changing {name}, which Home Assistant may use as well"
-             for name in review.of("changes") if name not in refused]  # fmt: skip
-    network = access.get("network") or {}
-    if network.get("internet") == "listed":
-        allowed = [*network.get("hosts", ()), *refused]
-        more += [f"{host} on the internet" for host in sorted(review.of("hosts"))
-                 if not allows_host(allowed, host)]  # fmt: skip
-    return more
 
 
 def _requirements(manifests: list[dict[str, Any]]) -> list[Package]:
@@ -196,6 +180,7 @@ def _requirements(manifests: list[dict[str, Any]]) -> list[Package]:
 class Reviewer:
     def __init__(self, cache: Path, index: str = PYPI) -> None:
         self._cache = cache / "packages"
+        self.sources = Sources(cache)
         self._few = asyncio.Semaphore(2)  # it all goes through memory
         self._index = index
         self._session: aiohttp.ClientSession | None = None
@@ -241,7 +226,8 @@ class Reviewer:
             package.uploaded = max(filter(None, (parse(f.get("upload_time_iso_8601"))
                                                  for f in files)), default=None)  # fmt: skip
             async with self._few:
-                found = await self._scan_file(_best(files))
+                label = f"{package.name} {package.version}"
+                found = await self._scan_file(_best(files), label)
             if not package.extras:
                 found = _without_extras(found, about["info"].get("requires_dist") or ())
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError, KeyError) as err:
@@ -262,7 +248,9 @@ class Reviewer:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120))
         return self._session
 
-    async def _scan_file(self, file: dict[str, Any]) -> dict[str, dict[str, list[str]]]:
+    async def _scan_file(
+        self, file: dict[str, Any], label: str
+    ) -> dict[str, dict[str, list[str]]]:
         digest = file["digests"]["sha256"]
         kept = self._cache / f"{digest}-{_VERSION}.json"
         if kept.is_file():
@@ -281,6 +269,7 @@ class Reviewer:
         with tempfile.TemporaryDirectory(prefix="psm-package-") as folder:
             await asyncio.to_thread(_unpack, data, file["filename"], Path(folder))
             found = await _scan(Path(folder), Category.INTEGRATION)
+            await asyncio.to_thread(self.sources.keep_package, label, Path(folder), found)
         self._cache.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(found), encoding="utf-8")
         return found
@@ -401,6 +390,18 @@ def _manifest(folder: Path) -> dict[str, Any]:
 
 # --- add-ons ----------------------------------------------------------------------------------
 
+#: Of what an add-on can ask the Supervisor for: which of the permissions that is.
+_IS_LIKE: Final = {
+    "full_access": "supervisor", "docker_api": "supervisor", "host_pid": "supervisor",
+    "host_network": "lan", "host_dbus": "dbus", "host_ipc": "supervisor", "auth_api": "accounts",
+    "homeassistant_api": "control", "hassio_api": "supervisor", "kernel_modules": "supervisor",
+    "gpio": "devices", "uart": "devices", "usb": "devices", "audio": "devices", "video": "devices",
+}  # fmt: skip
+_FOLDERS_LIKE: Final = {
+    "config": "configuration", "homeassistant_config": "configuration", "ssl": "secrets",
+    "addon_configs": "files", "all_addon_configs": "files", "addons": "supervisor",
+    "backup": "secrets",
+}  # fmt: skip
 #: What an add-on can ask the Supervisor for, and what that means.
 _RIGHTS: Final = {
     "full_access": "Every device and all of the hardware",
@@ -425,6 +426,7 @@ def _addon(folders: list[Path]) -> Review:
 
     review = Review(exact=True)
     rights = review.found.setdefault("rights", {})
+    like = review.found.setdefault("declared", {})
     names = ("config.yaml", "config.yml", "config.json")
     configs = sorted({p for folder in folders for name in names for p in folder.rglob(name)})
     for path in configs:
@@ -441,18 +443,22 @@ def _addon(folders: list[Path]) -> Review:
                 role = f", as {about['hassio_role']}" if (
                     key == "hassio_api" and about.get("hassio_role")) else ""  # fmt: skip
                 rights.setdefault(means + role, []).append(name)
+                if key in _IS_LIKE:
+                    like.setdefault(_IS_LIKE[key], []).append(means + role)
         for one in about.get("privileged") or ():
             rights.setdefault(f"The privilege {one}", []).append(name)
         for one in about.get("devices") or ():
-            rights.setdefault(f"The device {str(one).partition(':')[0]}", []).append(name)
+            said = f"The device {str(one).partition(':')[0]}"
+            rights.setdefault(said, []).append(name)
+            like.setdefault("devices", []).append(said)
         for one in about.get("map") or ():
             where, writes = (
                 (one.get("type"), not one.get("read_only", True)) if isinstance(one, dict)
                 else (str(one).partition(":")[0], str(one).endswith(":rw"))
             )  # fmt: skip
-            rights.setdefault(
-                f"{'Changing' if writes else 'Reading'} the folder {where}", []
-            ).append(name)
+            said = f"{'Changing' if writes else 'Reading'} the folder {where}"
+            rights.setdefault(said, []).append(name)
+            like.setdefault(_FOLDERS_LIKE.get(str(where), "files"), []).append(said)
         for port, on_host in (about.get("ports") or {}).items():
             if on_host:
                 rights.setdefault(f"Being reached at port {on_host} ({port})", []).append(name)

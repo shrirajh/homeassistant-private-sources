@@ -10,7 +10,7 @@ from typing import Any
 
 from aiohttp import web
 
-from .access import DEVICES, PERMISSIONS, allow, asked, check_access, names_to_share
+from .access import DEVICES, SENSITIVE, allow, asked, check_access, given, names_to_share
 from .certificates import CertificateError, UnknownCertificate
 from .content import Category, ContentError
 from .context import (
@@ -29,8 +29,22 @@ from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
 from .hass import HomeAssistantError
 from .hosts import HostError
+from .permissions import (
+    ALL,
+    DECLARED,
+    ENFORCED,
+    GROUPS,
+    NOTHING,
+    asks_for_more,
+    look,
+    open_ones,
+    what_changed,
+)
+from .report import findings, write
 from .repos import AsksForMore, Repo, RepositoryError, RepositoryStore, TooYoung, UnknownRepository
-from .review import asks_for_more
+from .review import Review
+from .scan_js import FLAGS
+from .sources import Place
 from .sshkeys import InvalidKeyMaterial
 from .vault import (
     InvalidPassphrase,
@@ -450,22 +464,147 @@ async def access_options(request: web.Request) -> web.Response:
     """What can be given to an integration that runs in a process of its own."""
     config = request.app[SETTINGS].ha_config_dir
     names = await asyncio.to_thread(names_to_share, config)
-    return web.json_response({"permissions": PERMISSIONS, "devices": DEVICES, "names": names})
+    return web.json_response(
+        {
+            "groups": [{"id": i, "title": t} for i, t in GROUPS],
+            "permissions": [p.as_dict() for p in ALL], "devices": DEVICES, "kinds": SENSITIVE,
+            "flags": FLAGS, "names": names,
+        }
+    )  # fmt: skip
+
+
+async def access_choices(request: web.Request) -> web.Response:
+    """The entities there are, and the areas, labels and extensions to choose them by."""
+    return web.json_response(await request.app[HASS].choices())
+
+
+async def access_history(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[HASS].access_history())
+
+
+def _how(repo: Repo) -> str:
+    """What holds it to its permissions."""
+    if repo.category == Category.ADDON.value:
+        return DECLARED
+    return ENFORCED if repo.isolation_active else NOTHING
+
+
+def _overview(
+    store: RepositoryStore, repo: Repo, running: dict[str, Any], review: Review | None
+) -> dict[str, Any]:
+    """One extension, with all permissions as they are for it."""
+    how, processes = _how(repo), _processes(store, repo, running)
+    tried = [one for process in processes.values() for one in process["asked"]]
+    uses: dict[str, float] = {}
+    for process in processes.values():
+        for name, when in (process.get("uses") or {}).items():
+            uses[name] = max(when, uses.get(name, 0))
+    entries = look(repo.access, asked=tried, review=review, uses=uses, how=how)
+    if how == DECLARED:
+        declared = review.of("declared") if review is not None else {}
+        for one in entries:
+            items = declared.get(one["id"], [])
+            one |= {"state": "allowed" if items else "never", "wide": False, "asking": [],
+                    "items": [{"text": t} for t in dict.fromkeys(items)]}  # fmt: skip
+    elif repo.category == Category.PLUGIN.value:
+        for one in entries:
+            one |= {"state": "allowed" if one["id"] == "pages" else "never",
+                    "wide": one["id"] == "pages", "items": []}  # fmt: skip
+    return {
+        "id": repo.id, "slug": repo.slug, "name": repo.name, "category": repo.category,
+        "version": repo.installed_version, "how": how, "note": repo.isolation_note,
+        "permissions": entries,
+        # Nothing allows these, so there is nothing to decide.
+        "blocked": [one for one in tried if not one["allowed_by"]],
+        "flags": review.as_dict()["flags"] if review is not None else [],
+        "inside": sorted(review.of("inside")) if review is not None else [],
+        "read": review is not None,
+    }  # fmt: skip
+
+
+async def all_permissions(request: web.Request) -> web.Response:
+    """Of everything that is installed."""
+    store = request.app[REPOS]
+    running = (await request.app[HASS].helper_info() or {}).get("isolated") or {}
+    return web.json_response(
+        [_overview(store, r, running, store.known_review(r.id)) for r in store.list()
+         if r.installed]
+    )  # fmt: skip
+
+
+async def repo_permissions(request: web.Request) -> web.Response:
+    """Of one. Its code is read now, if that has not happened yet."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    running = (await request.app[HASS].helper_info() or {}).get("isolated") or {}
+    review = await store.reviewed_now(rid)
+    return web.json_response(_overview(store, store.get(rid), running, review))
 
 
 async def review_repo(request: web.Request) -> web.Response:
     store = request.app[REPOS]
     rid = request.match_info["rid"]
     target, review = await store.review(rid, request.query.get("ref") or None)
-    access = store.get(rid).access
+    repo = store.get(rid)
+    access, before = repo.access, await store.reviewed_now(rid)
+    is_update = before is not None and repo.installed_ref != target.sha
     return web.json_response(
         {
-            "version": target.version,
-            "sha": target.sha,
-            **review.as_dict(),
-            "asks_for_more": asks_for_more(review, access) if access is not None else [],
+            "version": target.version, "sha": target.sha, **review.as_dict(),
+            "installed": repo.installed_version if is_update else None,
+            "asks_for_more": asks_for_more(review, access, before) if access is not None else [],
+            "decisions": [w.as_dict() for w in
+                          open_ones(review, access, before if is_update else None)],
+            "changed": what_changed(before, review) if is_update else None,
+            "changed_files": await store.changed_files(rid, target.sha) if is_update else [],
+            "source_files": _files_of(store, rid, target.sha),
         }
-    )
+    )  # fmt: skip
+
+
+def _files_of(store: RepositoryStore, rid: str, sha: str) -> list[str]:
+    return store.sources.files(rid, sha) if store.sources is not None else []
+
+
+async def repo_source(request: web.Request) -> web.Response:
+    """The text of one file, of the code as it was read."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    target, _review = await store.review(rid, request.query.get("ref") or None)
+    if not (name := request.query.get("file")):
+        return web.json_response({"sha": target.sha, "files": _files_of(store, rid, target.sha)})
+    place = Place(name, package=request.query.get("package") or None)
+    text = None
+    if store.sources is not None:
+        text = await asyncio.to_thread(store.sources.read, rid, target.sha, place)
+    if text is None:
+        raise ApiError(404, f"{name} is not there to be shown")
+    return web.json_response({"sha": target.sha, "file": name, "text": text})
+
+
+async def repo_report(request: web.Request) -> web.Response:
+    """What was found, for somebody else to look into. ``finding`` is the name of a single one."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    target, review = await store.review(rid, request.query.get("ref") or None)
+    repo, sources = store.get(rid), store.sources
+
+    def excerpt(place: Place) -> str | None:
+        return sources.excerpt(rid, target.sha, place) if sources is not None else None
+
+    about = {"slug": repo.slug, "category": repo.category, "version": target.version,
+             "sha": target.sha}  # fmt: skip
+    how = _how(repo) if repo.installed else (
+        DECLARED if repo.category == Category.ADDON.value
+        else ENFORCED if repo.isolated and repo.category == Category.INTEGRATION.value else NOTHING
+    )  # fmt: skip
+    try:
+        text = await asyncio.to_thread(
+            write, about, review, repo.access, how, excerpt, request.query.get("finding") or None
+        )
+    except LookupError:
+        raise ApiError(404, "there is no such finding") from None
+    return web.json_response(
+        {"text": text, "findings": [one["name"] for one in findings(review)],
+         "private": repo.credential_id is not None}
+    )  # fmt: skip
 
 
 async def put_access(request: web.Request) -> web.Response:
@@ -473,20 +612,27 @@ async def put_access(request: web.Request) -> web.Response:
     rid = request.match_info["rid"]
     access = _access({"access": await body(request)})
     before = store.get(rid).access or {}
-    kept = {k: before[k] for k in ("refused", "seen") if k in before}
+    # What it has now is no longer refused.
+    has = given(access or {})
+    kept = {k: [n for n in before[k] if n not in has and not (
+                n.endswith(":*") and any(h.startswith(n[:-1]) for h in has))]
+            for k in ("refused", "seen") if k in before}  # fmt: skip
     note = await store.set_access(rid, {**(access or {}), **kept})
     return web.json_response({"repo": store.get(rid).as_dict(), "note": note})
 
 
 async def allow_one(request: web.Request) -> web.Response:
-    """One thing that it was refused, and nothing else with it."""
+    """One thing that it was refused, or some, and nothing else with it."""
     store = request.app[REPOS]
     rid = request.match_info["rid"]
-    by = (await body(request)).get("allowed_by")
-    if not isinstance(by, dict):
+    said = (await body(request)).get("allowed_by")
+    some = said if isinstance(said, list) else [said]
+    if not some or not all(isinstance(by, dict) for by in some):
         raise ApiError(400, "allowed_by must say what to allow")
     try:
-        access = allow(store.get(rid).access or {}, by)
+        access = store.get(rid).access or {}
+        for by in some:
+            access = allow(access, by)
     except (ValueError, TypeError) as err:
         raise ApiError(400, str(err)) from err
     note = await store.set_access(rid, access)
@@ -495,10 +641,11 @@ async def allow_one(request: web.Request) -> web.Response:
 
 async def refuse_one(request: web.Request) -> web.Response:
     """It does not have it, and this is about whether that is to be shown as a question."""
-    payload = await body(request)
-    refused = bool(payload.get("refused", True))
-    repo = request.app[REPOS].refuse(request.match_info["rid"], field(payload, "name"), refused)
-    return web.json_response(repo.as_dict())
+    payload, store = await body(request), request.app[REPOS]
+    refused, names = bool(payload.get("refused", True)), payload.get("names")
+    for name in names if isinstance(names, list) else [field(payload, "name")]:
+        store.refuse(request.match_info["rid"], str(name), refused)
+    return web.json_response(store.get(request.match_info["rid"]).as_dict())
 
 
 async def install_repo(request: web.Request) -> web.Response:
@@ -744,6 +891,12 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/repos/{rid}/entries", repo_entries)
     app.router.add_get("/api/processes", list_processes)
     app.router.add_get("/api/access", access_options)
+    app.router.add_get("/api/access/choices", access_choices)
+    app.router.add_get("/api/access/history", access_history)
+    app.router.add_get("/api/permissions", all_permissions)
+    app.router.add_get("/api/repos/{rid}/permissions", repo_permissions)
+    app.router.add_get("/api/repos/{rid}/source", repo_source)
+    app.router.add_get("/api/repos/{rid}/report", repo_report)
 
     app.router.add_get("/api/theme", get_theme)
     app.router.add_post("/api/updates/check", check_updates)

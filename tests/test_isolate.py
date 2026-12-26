@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
+from psm.access import check_access
 from psm.content import Category, Targets
 from psm.credentials import CredentialStore
 from psm.db import Database
@@ -130,7 +131,9 @@ async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
     assert json.loads((code / "manifest.json").read_text())["requirements"] == ["x==1"]
     assert "psm_reloader" not in (code / "manifest.json").read_text()
     settings = json.loads((targets.ha_config_dir / "psm_isolated/demo/isolation.json").read_text())
-    assert settings == {"domain": "demo", "access": {}, "machine": None}
+    # Nobody has said anything, and that is a no to all of it.
+    assert settings == {"domain": "demo", "access": check_access({}), "machine": None,
+                        "changed_by": None}  # fmt: skip
 
     assert hass.reloads == ["demo"] and result.reloaded, "without the repository's permission"
     repo = store.get(repo.id)
@@ -209,9 +212,9 @@ async def test_what_it_may_do_is_written_down_and_applies_at_once(
     assert hass.reloads == [], "it is not there yet"
     await store.install(repo.id)
     path = targets.ha_config_dir / "psm_isolated/demo/isolation.json"
-    assert json.loads(path.read_text())["access"] == {"permissions": ["secrets"]}
+    assert json.loads(path.read_text())["access"] == check_access({"permissions": ["secrets"]})
     assert await store.set_access(repo.id, {"devices": []}) is None
-    assert json.loads(path.read_text())["access"] == {"devices": []}
+    assert json.loads(path.read_text())["access"] == check_access({"devices": []})
     assert hass.reloads == ["demo", "demo"]
     hass.refuses = "busy"
     assert "busy" in await store.set_access(repo.id, {})
@@ -313,6 +316,7 @@ async def test_the_first_install_gives_what_harms_nobody_and_keeps_the_rest(
     assert store.get(repo.id).access == {
         "permissions": [], "devices": ["serial"], "refused": [], "seen": ["dbus"], "shares": {},
         "network": {"internet": "listed", "lan": "none", "hosts": ["api.vendor.net"]},
+        **dict.fromkeys(("see", "control"), {"ha": "none", "ext": "none", "rules": [], "sens": []}),
     }  # fmt: skip
     assert review.as_dict()["permissions"][0]["name"] == "dbus", "and says that it wanted this"
 
@@ -324,14 +328,14 @@ async def test_an_update_that_wants_more_waits_for_somebody(
     repo = await store.add(source.as_uri())
     allowed = {"permissions": ["dbus"], "devices": [], "network": {"internet": "all"}}
     await store.install(repo.id, access=allowed)
-    assert store.get(repo.id).access["refused"] == ["api.vendor.net", "serial"]
+    assert store.get(repo.id).access["refused"] == ["serial"]
     release(source, "v1.1.0")
     await store.install(repo.id)
     assert store.get(repo.id).installed_version == "v1.1.0", "what it wanted then, it still wants"
 
     store._reviewer.found = {**WANTS, "files": {"secrets.yaml": ["a.py:4"]}}
     release(source, "v1.1.1")
-    with pytest.raises(AsksForMore, match=r"Reading secrets\.yaml"):
+    with pytest.raises(AsksForMore, match=r"Some of secrets\.yaml"):
         await store.install(repo.id)
     some = {**allowed, "shares": {"secrets": ["gate"]}}
     await store.install(repo.id, access=some)

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import functools
 import inspect
+import json
 import logging
 import os
 import signal
@@ -154,6 +155,9 @@ class Extension:
         #: it was allowed.
         self._made: set[str] = set()
         self.uses: dict[str, float] = {}
+        #: Where it is written down what it may do, and who has changed that.
+        self.history: Any = None
+        self.changed_by: str | None = None
         #: Why the last one ended that was not asked to, and when.
         self.ended: dict[str, Any] | None = None
         self.stopping = False
@@ -186,7 +190,23 @@ class Extension:
     def _started(self, _task: asyncio.Task) -> None:
         self._starting = None
 
+    async def async_remember(self) -> None:
+        """What it may do from now on, for somebody to see if that is more than before."""
+        if self.history is None:
+            return
+        code = self.code / "custom_components" / self.domain
+        name = await self.hass.async_add_executor_job(name_of, code)
+        kept = self.history.uses(self.domain)
+        if self.uses is not kept:
+            kept.update(self.uses)
+            self.uses = kept
+        await self.history.async_look(self.domain, name or self.domain, self.access,
+                                      self.changed_by)  # fmt: skip
+        self.history.save_soon()
+
     async def _start(self) -> Any:
+        with parts.part("history"):
+            await self.async_remember()
         web_at = None
         if self.machine is None:
             ours, process = await self._async_here()
@@ -952,6 +972,15 @@ class _Data:
 
     def pop(self, key: Any, *default: Any) -> Any:
         return self._look(key, change=key in self._data).pop(key, *default)
+
+
+def name_of(code: Path) -> str | None:
+    """What somebody has called the integration that is there. None if there is none."""
+    try:
+        about = json.loads((code / "manifest.json").read_text("utf-8"))
+        return str(about.get("name") or code.name)
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 class _Signals:

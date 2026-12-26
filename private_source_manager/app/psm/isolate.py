@@ -7,6 +7,7 @@ translations and services, Home Assistant reads by itself, and so that is in bot
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
@@ -18,6 +19,7 @@ from typing import Any, Final
 
 import yaml
 
+from .access import check_access
 from .content import Plan, Targets
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,13 +112,17 @@ def together(plan: Plan, targets: Targets) -> Plan:
 
 
 def write_settings(
-    targets: Targets, domain: str, access: dict[str, Any], machine: str | None = None
-) -> None:
-    """For the helper to read when it starts the process. ``machine`` is where, if not here."""
+    targets: Targets, domain: str, access: dict[str, Any], machine: str | None = None,
+    by: str | None = None,
+) -> None:  # fmt: skip
+    """For the helper to read when it starts the process. ``machine`` is where, if not here, and
+    ``by`` who has said so, for whoever is told that it may do more."""
     path = folder(targets, domain) / SETTINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_suffix(".tmp")
-    settings = {"domain": domain, "access": access, "machine": machine}
+    # All of it is said, and what is not is a no.
+    settings = {"domain": domain, "access": check_access(access), "machine": machine,
+                "changed_by": by}  # fmt: skip
     fresh.write_text(json.dumps(settings, indent=2), encoding="utf-8")
     os.replace(fresh, path)
 
@@ -144,6 +150,10 @@ def clear(targets: Targets, domain: str, *, moved: bool = False) -> None:
         _give_back(base / "config", targets.ha_config_dir, domain)
         shutil.rmtree(base / "custom_components", ignore_errors=True)
     (base / SETTINGS).unlink(missing_ok=True)
+    for left in ("places.json", "handed"):
+        shutil.rmtree(base / left, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            (base / left).unlink()
     for cache in list(base.rglob("__pycache__")):
         shutil.rmtree(cache, ignore_errors=True)
     for path in sorted(base.rglob("*"), key=lambda p: len(p.parts), reverse=True):

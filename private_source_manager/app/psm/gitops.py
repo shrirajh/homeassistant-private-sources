@@ -211,6 +211,17 @@ class Git:
             ["git", "--git-dir", str(self.mirror_path(repo_id)), "show", f"{ref}:{path}"]
         )
 
+    async def changed_files(self, repo_id: str, before: str, after: str) -> list[dict[str, str]]:
+        """Which files differ between two commits, and how: added, changed or removed."""
+        said = await self._text(
+            ["--git-dir", str(self.mirror_path(repo_id)), "diff", "--no-renames", "--name-status",
+             "-z", before, after, "--"]
+        )  # fmt: skip
+        parts = said.split("\0")
+        how = {"A": "added", "D": "removed"}
+        return [{"path": path, "how": how.get(kind[:1], "changed")}
+                for kind, path in zip(parts[::2], parts[1::2], strict=False) if kind]  # fmt: skip
+
     async def export(self, repo_id: str, ref: str, dest: Path) -> None:
         """Materialise a ref into dest with no .git directory."""
         dest.mkdir(parents=True, exist_ok=True)

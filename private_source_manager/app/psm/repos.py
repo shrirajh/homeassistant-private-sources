@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import json
@@ -17,7 +18,6 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import isolate
-from .access import given
 from .age import (
     ASSET,
     MAX_DAYS,
@@ -37,8 +37,11 @@ from .db import Database
 from .gitops import Auth, Git, GitError, Ref
 from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
+from .ingress import WHO
 from .installer import Installer, InstallResult, RemovalResult, sha256_file
-from .review import Review, Reviewer, asks_for_more, suggest
+from .permissions import asks_for_more, open_ones, refused_of
+from .review import Review, Reviewer, suggest
+from .sources import Sources
 from .vault import VaultError
 
 if TYPE_CHECKING:
@@ -580,7 +583,8 @@ class RepositoryStore:
         refs = await self._git.local_refs(repo_id)
         book = self._book(repo, refs)
         target = await self._install_target(repo, ref, refs, book)
-        if (known := self._reviewed(repo_id, target.sha)) is not None:
+        there = self._reviewer is None or self._reviewer.sources.has(repo_id, target.sha)
+        if there and (known := self._reviewed(repo_id, target.sha)) is not None:
             return target, known
         manifest = await self._manifest(repo_id, target.sha)
         with tempfile.TemporaryDirectory(prefix="psm-review-") as tmp:
@@ -599,20 +603,59 @@ class RepositoryStore:
         return Review.load(row["found"]) if row else None
 
     async def _review(self, repo: Repo, sha: str, layout: Plan, staging: Path) -> Review:
-        if (known := self._reviewed(repo.id, sha)) is not None:
-            return known
         if self._reviewer is None:
-            return Review()
+            return self._reviewed(repo.id, sha) or Review()
+        if (known := self._reviewed(repo.id, sha)) and self._reviewer.sources.has(repo.id, sha):
+            return known
         folders = {
             source.parent for source, dest in layout.files if dest.parent in layout.swap_roots
         }
-        review = await self._reviewer.review(Category(repo.category), sorted(folders) or [staging])
+        folders = sorted(folders) or [staging]
+        review = await self._reviewer.review(Category(repo.category), folders)
+        await asyncio.to_thread(
+            self._reviewer.sources.keep, repo.id, sha, folders, repo.installed_ref
+        )
         if not any(p.problem for p in review.packages):  # or it is worth another try
             with self._db.transaction() as conn:
-                conn.execute("DELETE FROM reviews WHERE repo_id = ?", (repo.id,))
-                conn.execute("INSERT INTO reviews (repo_id, sha, found) VALUES (?, ?, ?)",
-                             (repo.id, sha, review.dump()))  # fmt: skip
+                # What is installed stays, for the next version to be compared with.
+                conn.execute("DELETE FROM reviews WHERE repo_id = ? AND sha IS NOT ?",
+                             (repo.id, repo.installed_ref))  # fmt: skip
+                conn.execute(
+                    "INSERT OR REPLACE INTO reviews (repo_id, sha, found) VALUES (?, ?, ?)",
+                    (repo.id, sha, review.dump()),
+                )
         return review
+
+    async def reviewed_now(self, repo_id: str) -> Review | None:
+        """Of what is installed. None if nothing is, or if it cannot be read any more."""
+        repo = self.get(repo_id)
+        if repo.installed_ref is None:
+            return None
+        if (known := self._reviewed(repo_id, repo.installed_ref)) is not None:
+            return known
+        try:
+            return (await self.review(repo_id, repo.installed_ref))[1]
+        except (GitError, HostError, RepositoryError, ContentError) as err:
+            _LOGGER.info("Could not read what is installed of %s: %s", repo.slug, err)
+            return None
+
+    def known_review(self, repo_id: str) -> Review | None:
+        """The same, if it has been read already."""
+        repo = self.get(repo_id)
+        return self._reviewed(repo_id, repo.installed_ref) if repo.installed_ref else None
+
+    @property
+    def sources(self) -> Sources | None:
+        return self._reviewer.sources if self._reviewer is not None else None
+
+    async def changed_files(self, repo_id: str, sha: str) -> list[dict[str, str]]:
+        """Between what is installed and another commit."""
+        repo = self.get(repo_id)
+        if repo.installed_ref in (None, sha):
+            return []
+        with contextlib.suppress(GitError):
+            return await self._git.changed_files(repo_id, repo.installed_ref, sha)
+        return []
 
     async def install(
         self, repo_id: str, ref: str | None = None, *, access: dict[str, Any] | None = None
@@ -881,7 +924,9 @@ class RepositoryStore:
         if not repo.isolation_active:
             return None
         for domain in self.domains(repo_id):
-            isolate.write_settings(self._targets, domain, repo.access or {}, repo.machine)
+            isolate.write_settings(
+                    self._targets, domain, repo.access or {}, repo.machine, WHO.get()
+                )
             try:
                 await self._hass.reload_integration(domain)
             except HomeAssistantError as err:
@@ -914,10 +959,8 @@ class RepositoryStore:
         wants = suggest(review)
         if access is not None:
             # What was there to be seen and was not given has been refused, and is not asked again.
-            refused = given(wants) | {f"file:{path}" for path in review.of("files")}
-            refused -= given(access)
-            refused |= set(review.of("changes"))  # which has no effect on Home Assistant from there
-            access = {**access, "refused": sorted(refused)}
+            before = {"refused": (repo.access or {}).get("refused") or ()}
+            access = {**access, "refused": refused_of(review, {**before, **access})}
         elif repo.access is None and review.of("changes"):
             # Where that is to run is not for us to decide: something that guards Home Assistant
             # would do nothing in a process of its own, and inside there is nothing it may not do.
@@ -927,8 +970,8 @@ class RepositoryStore:
             # Nobody is there to be asked. What is ordinary it gets, and the rest shows once it is
             # refused, for somebody to allow it then.
             access = {**wants, "permissions": [], "shares": {}, "refused": []}
-            access["seen"] = sorted(given(wants) - given(access))
-        elif more := asks_for_more(review, repo.access):
+            access["seen"] = [w.name for w in open_ones(review, access)]
+        elif more := asks_for_more(review, repo.access, self.known_review(repo.id)):
             raise AsksForMore(repo.slug, target.version, more)
         else:
             return repo
@@ -953,7 +996,9 @@ class RepositoryStore:
     def _settle(self, repo: Repo, layout: Plan, apart: bool) -> None:
         for domain in layout.domains:
             if apart:
-                isolate.write_settings(self._targets, domain, repo.access or {}, repo.machine)
+                isolate.write_settings(
+                    self._targets, domain, repo.access or {}, repo.machine, WHO.get()
+                )
             else:
                 isolate.clear(self._targets, domain, moved=True)
 

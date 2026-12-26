@@ -487,7 +487,12 @@ def about(entity_id: str, whose: str = "demo", **more) -> About:
          about("light.a", areas=frozenset({"x"})), False),
         ({"ha": "list", "rules": [["allow", "type", "cover:garage"]]},
          about("cover.a", of="garage"), True),
-        ({"ha": "none", "rules": [["allow", "entity", "light.a"]]}, about("light.a"), False),
+        # Those are meant one by one, and an area has some of everybody in it.
+        ({"ha": "none", "rules": [["allow", "entity", "light.a"]]}, about("light.a"), True),
+        ({"ha": "all", "rules": [["allow", "area", "x"]]},
+         about("light.a", custom=True, areas=frozenset({"x"})), False),
+        ({"ha": "all", "rules": [["allow", "integration", "beeper"]]},
+         about("light.a", "beeper", custom=True), True),
         ({"ext": "list", "rules": [["allow", "integration", "beeper"]]},
          about("light.a", "beeper", custom=True), True),
         ({"ext": "list", "rules": [["allow", "integration", "beeper"]]},

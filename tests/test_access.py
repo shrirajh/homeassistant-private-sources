@@ -39,7 +39,7 @@ OPEN = {"permissions": [], "devices": [], "network": {"internet": "all", "lan": 
 def test_one_thing_is_allowed_and_nothing_with_it(by: dict[str, Any], has: set[str]) -> None:
     before = {**OPEN, "devices": ["usb"], "refused": ["dbus", *has], "seen": []}
     after = allow(before, by)
-    assert given(after) == {"usb", *has}
+    assert given(after) == {"usb", "internet", *has}
     assert (
         after["refused"][0] == "dbus"
         and not {next(iter(has))} & set(after["refused"])

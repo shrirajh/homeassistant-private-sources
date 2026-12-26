@@ -24,22 +24,40 @@ _PATTERN = re.compile(
     r"(?:\*\.)?(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 )
 
-#: What each of these opens. In the order in which they are shown.
+#: What each of these opens. The riskiest first, which is the order in which they are shown.
 PERMISSIONS: Final = {
-    "pages": "Pages and cards of its own, which run with the rights of whoever looks at them",
+    "configuration": "Changing Home Assistant's configuration, and with it anything that Home "
+                     "Assistant can do",
+    "commands": "Actions that run commands (shell_command, python_script), and with them anything "
+                "that Home Assistant can do",
     "supervisor": "The Supervisor: add-ons, backups, the system itself",
     "accounts": "Users, their sign-ins, and the Home Assistant Cloud account",
-    "secrets": "Everybody's credentials: secrets.yaml, .storage, private keys, the database",
-    "configuration": "Changing Home Assistant's configuration files",
-    "commands": "Actions that run commands (shell_command, python_script)",
+    "pages": "Pages and cards of its own, which can do all that you can while you look at them",
     "core": "Changing how Home Assistant itself works while it runs",
+    "secrets": "Everybody's credentials: secrets.yaml, .storage, private keys, the database",
+    "scripts": "Starting all scripts, scenes and automations",
+    "assistant": "Using the assistant, voice pipelines and AI",
+    "mqtt": "Sending and reading all MQTT messages",
+    "notify": "Sending notifications",
     "dbus": "D-Bus, and with it services of the system underneath",
     "bluetooth_adapter": "The Bluetooth adapter directly, past Home Assistant",
     "raw_network": "Raw network packets, its own and those of others",
-}
+}  # fmt: skip
 DEVICES: Final = {
     "serial": "Serial ports", "cameras": "Cameras on this machine", "gpu": "The graphics chip",
     "audio": "Sound devices", "pins": "GPIO, I2C and SPI", "usb": "Any USB device",
+}  # fmt: skip
+
+#: Kinds of entities that "all" does not mean unless they are named. The same as the helper has.
+SENSITIVE: Final = {
+    "locks": "Locks and alarms", "doors": "Garage and other doors", "cameras": "Camera pictures",
+    "people": "People and where they are", "notes": "Calendars and to-do lists",
+}  # fmt: skip
+_SIDES: Final = ("ha", "ext")
+_RULES: Final = {
+    "entity": re.compile(r"[a-z0-9_]+\.[a-z0-9_]+"), "area": re.compile(r"[a-z0-9_]+"),
+    "label": re.compile(r"[a-z0-9_]+"), "type": re.compile(r"[a-z0-9_]+(?::[a-z0-9_]+)?"),
+    "integration": re.compile(r"[a-z0-9_]+"),
 }  # fmt: skip
 
 #: Where files are that are the user's. The same as the helper has.
@@ -48,14 +66,32 @@ _INTEGRATION = re.compile(r"[a-z0-9_]+")
 #: The shares that are lists of names, with what a name in there has to look like.
 _NAMES: Final = {
     "secrets": re.compile(r"[^\s:#][^\n:#]*"),
-    "storage": re.compile(r"[\w][\w.@ -]*(?:/[\w][\w.@ -]*)*"),
+    "storage": re.compile(r"(?!psm_)[\w][\w.@ -]*(?:/[\w][\w.@ -]*)*"),
     "integrations": _INTEGRATION,
     "calls": re.compile(r"homeassistant(?:\.[a-z0-9_]+)+:[A-Za-z]\w*(?:\.[A-Za-z]\w*)?"),
     "actions": re.compile(r"[a-z0-9_]+\.[a-z0-9_]+"),
+    "starts": re.compile(r"(?:script|scene|automation)\.[a-z0-9_]+|(?:event|tag):\S[^\n]{0,250}"),
+    "hears": re.compile(r"\S[^\n]{0,250}"),
+    "topics": re.compile(r"[^\s\0][^\n\0]{0,250}"),
 }
 #: What one of them is called where a single one is asked for.
 _ONE: Final = {"secret": "secrets", "storage": "storage", "integration": "integrations",
-               "call": "calls", "action": "actions"}  # fmt: skip
+               "call": "calls", "action": "actions", "start": "starts", "hear": "hears",
+               "topic": "topics"}  # fmt: skip
+#: Endings of files that nobody runs or takes orders from.
+_NO_ORDERS: Final = frozenset(
+    {".bin", ".bmp", ".csv", ".db", ".flac", ".gif", ".gz", ".ico", ".jpeg", ".jpg", ".log", ".mkv",
+     ".mp3", ".mp4", ".ogg", ".pdf", ".pem", ".png", ".sqlite", ".tsv", ".txt", ".wav", ".webp",
+     ".zip"}
+)  # fmt: skip
+
+
+def takes_orders(path: str) -> bool:
+    """Whether Home Assistant or an add-on does what is in there, as far as its name tells. Whoever
+    may change it can do anything that they can."""
+    if path.startswith(("/media", "/share")):
+        return False
+    return posixpath.splitext(path)[1].lower() not in _NO_ORDERS
 
 
 def _path(text: str) -> str:
@@ -90,7 +126,36 @@ def _shares(value: Any) -> dict[str, Any]:
         if wrong := next((n for n in names if not looks.fullmatch(n)), None):
             raise ValueError(f"{wrong} cannot be a name for {kind}")
         found[kind] = names
-    return {**found, "own_folder": bool(value.get("own_folder"))}
+    return found
+
+
+def _scope(value: Any, what: str) -> dict[str, Any]:
+    """Which entities. See companion/psm_reloader/isolation/sight.py for what it means."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{what} must be an object")
+    found: dict[str, Any] = {}
+    for side in _SIDES:
+        found[side] = value.get(side) or "none"
+        if found[side] not in ("all", "list", "none"):
+            raise ValueError(f"{what}: {side} must be all, list or none")
+    rules = value.get("rules") or []
+    if not isinstance(rules, list):
+        raise ValueError(f"{what}: rules must be a list")
+    found["rules"] = []
+    for rule in rules:
+        if not (isinstance(rule, (list, tuple)) and len(rule) == 3
+                and all(isinstance(part, str) for part in rule)):  # fmt: skip
+            raise ValueError(f"{what}: a rule is three texts, as in allow, area, kitchen")
+        how, by, name = rule
+        if how not in ("allow", "deny") or by not in _RULES or not _RULES[by].fullmatch(name):
+            raise ValueError(f"{what}: {' '.join(rule)} is no rule")
+        if [how, by, name] not in found["rules"]:
+            found["rules"].append([how, by, name])
+    kinds = value.get("sens") or []
+    if not isinstance(kinds, list) or not all(k in SENSITIVE for k in kinds):
+        raise ValueError(f"{what}: sens must be some of {', '.join(SENSITIVE)}")
+    found["sens"] = [k for k in SENSITIVE if k in kinds]
+    return found
 
 
 def check_access(value: Any) -> dict[str, Any] | None:
@@ -111,7 +176,7 @@ def check_access(value: Any) -> dict[str, Any] | None:
         raise ValueError("network must be an object")
     reach = {}
     for side in ("internet", "lan"):
-        reach[side] = network.get(side) or "all"
+        reach[side] = network.get(side) or "none"
         if reach[side] not in ("all", "listed", "none"):
             raise ValueError(f"{side} must be all, listed or none")
     hosts = network.get("hosts") or []
@@ -130,6 +195,8 @@ def check_access(value: Any) -> dict[str, Any] | None:
     return {
         "permissions": some("permissions", PERMISSIONS), "devices": some("devices", DEVICES),
         "network": {**reach, "hosts": hosts}, "shares": _shares(value.get("shares") or {}),
+        "see": _scope(value.get("see") or {}, "see"),
+        "control": _scope(value.get("control") or {}, "control"),
     }  # fmt: skip
 
 
@@ -141,13 +208,22 @@ def given(access: dict[str, Any]) -> set[str]:
     """All of what it has, each by the name that ``refused`` would have it under."""
     shares = access.get("shares") or {}
     files = shares.get("files") or ()
-    return {
+    network = access.get("network") or {}
+    found = {
         *(access.get("permissions") or ()), *(access.get("devices") or ()),
-        *((access.get("network") or {}).get("hosts") or ()),
+        *(network.get("hosts") or ()),
+        *(side for side in ("internet", "lan") if network.get(side) == "all"),
         *(f"file:{f['path']}" for f in files),
         *(f"change:{f['path']}" for f in files if f.get("write")),
         *(f"{one}:{name}" for one, kind in _ONE.items() for name in shares.get(kind) or ()),
     }  # fmt: skip
+    for does in ("see", "control"):
+        scope = access.get(does) or {}
+        found |= {f"{does}:{name}" if by == "entity" else f"{does}:{by}:{name}"
+                  for how, by, name in scope.get("rules") or () if how == "allow"}  # fmt: skip
+        if any(scope.get(side) == "all" for side in _SIDES):
+            found.add(f"{does}:*")
+    return found
 
 
 # --- one at a time, as it turns out what it wants ---------------------------------------------
@@ -156,11 +232,11 @@ def given(access: dict[str, Any]) -> set[str]:
 def name_of(by: dict[str, Any], what: str) -> str:
     """How ``refused`` has it. ``by`` is what would allow it, and empty if nothing does."""
     for kind, value in by.items():
-        if kind in ("permission", "device", "host"):
+        if kind in ("permission", "device", "host", "network"):
             return str(value)
         if kind == "file":
             return f"{'change' if by.get('write') else 'file'}:{value}"
-        if kind in _ONE:
+        if kind in _ONE or kind in ("see", "control"):
             return f"{kind}:{value}"
     return what
 
@@ -178,6 +254,23 @@ def opens(by: dict[str, Any]) -> str | None:
         return PERMISSIONS.get(name)
     if name := by.get("device"):
         return DEVICES.get(name)
+    for kind, does in (("see", "Seeing"), ("control", "Controlling")):
+        if name := by.get(kind):
+            group, sign, rest = name.partition(":")
+            if sign:
+                return f"{does} entities of the {group} {rest}"
+            return f"{does} {'all entities' if name == '*' else name}"
+    if name := by.get("network"):
+        return {"internet": "The whole internet", "lan": "Your whole home network"}.get(name)
+    if name := by.get("start"):
+        kind, _, rest = name.partition(":")
+        what = {"event": f"automations that wait for the event {rest}",
+                "tag": f"what the tag {rest} starts"}.get(kind, name)  # fmt: skip
+        return f"Starting {what}"
+    if name := by.get("hear"):
+        return f"Hearing the event {name}"
+    if name := by.get("topic"):
+        return f"Sending and reading MQTT messages at {name}"
     if name := by.get("integration"):
         return f"The settings of {name} and what it keeps, its passwords included"
     if name := by.get("action"):
@@ -192,6 +285,8 @@ def opens(by: dict[str, Any]) -> str | None:
     if by.get("secret"):
         return "Some of secrets.yaml, by name"
     if name := by.get("file"):
+        if by.get("write") and takes_orders(name):
+            return f"Changing {name}, and with it possibly anything that Home Assistant can do"
         return f"{'Changing' if by.get('write') else 'Reading'} {name}"
     if host := by.get("host"):
         return f"Connections to {host}"
@@ -213,8 +308,19 @@ def allow(access: dict[str, Any], by: dict[str, Any]) -> dict[str, Any]:
         network["hosts"] = [*(network.get("hosts") or ()), host]
         # A list only counts for a side that goes by the list.
         side = "lan" if _is_near(host) else "internet"
-        if network.get(side) == "none":
+        if (network.get(side) or "none") == "none":
             network[side] = "listed"
+    elif side := by.get("network"):
+        changed.setdefault("network", {})[side] = "all"
+    elif (does := next((k for k in ("see", "control") if by.get(k)), None)) is not None:
+        scope = changed.setdefault(does, {})
+        if by[does] == "*":
+            scope |= dict.fromkeys(_SIDES, "all")
+        else:
+            group, sign, name = str(by[does]).partition(":")
+            rule = [group, name] if sign else ["entity", by[does]]
+            kept = [r for r in scope.get("rules") or () if list(r)[1:] != rule]
+            scope["rules"] = [*kept, ["allow", *rule]]
     elif path := by.get("file"):
         # One entry for both: allowed to change it includes reading it.
         shares["files"] = [*(shares.get("files") or ()),
@@ -259,7 +365,9 @@ def asked(access: dict[str, Any], process: dict[str, Any]) -> list[dict[str, Any
         name = name_of(by, one["what"])
         entry = found.setdefault(name, {
             "name": name, "allowed_by": by, "opens": opens(by), "wanted": [], "times": 0,
-            "settled": name in refused,
+            # Somebody who has said no to all entities is not asked about each of them.
+            "settled": name in refused or (
+                name.startswith(("see:", "control:")) and f"{name.partition(':')[0]}:*" in refused),
         })  # fmt: skip
         entry["times"] += one["times"]
         if one["what"] not in entry["wanted"]:

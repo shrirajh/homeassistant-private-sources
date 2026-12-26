@@ -1,0 +1,414 @@
+"""The permissions as somebody sees them: what each one is, who has it, and what is still open.
+
+``access`` says what one extension may do, ``scan`` what its code seems to want, and its process
+what it has tried. Here the three are put side by side, for one page about an extension, one about a
+permission, and one before something is installed. Everything has one name, that of ``access``."""
+
+from __future__ import annotations
+
+import ipaddress
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from .access import DEVICES, allows_host, given, name_of, opens, takes_orders
+from .review import Review
+from .sources import Place
+
+GROUPS: Final = (
+    ("all", "As powerful as Home Assistant or you"),
+    ("home", "Your home"),
+    ("out", "What it can reach and send"),
+    ("data", "Files, secrets and other extensions"),
+    ("hw", "Hardware and the system underneath"),
+)
+_ANYTHING: Final = "This lets the extension do anything that Home Assistant can."
+
+
+@dataclass(frozen=True)
+class Permission:
+    ident: str
+    group: str
+    name: str
+    what: str
+    warns: str = ""
+    #: What there is to choose: nothing, or entities, names, hosts, topics, files, devices.
+    kind: str = ""
+    #: The list of ``shares`` that has single ones of it.
+    share: str = ""
+
+    def as_dict(self) -> dict[str, str]:
+        return {"id": self.ident, "group": self.group, "name": self.name, "what": self.what,
+                "warns": self.warns, "kind": self.kind, "share": self.share}  # fmt: skip
+
+
+#: The riskiest first, within each group and by the groups.
+ALL: Final = (
+    Permission(
+        "configuration", "all", "Change Home Assistant's configuration",
+        "Automations, scripts, blueprints, packages and everything that they include",
+        f"{_ANYTHING} Home Assistant runs what is in these files with its own rights, commands "
+        "included. The same goes for changing a single one of them.",
+    ),
+    Permission(
+        "commands", "all", "Run commands", "Actions such as shell_command and python_script",
+        _ANYTHING,
+    ),
+    Permission(
+        "supervisor", "all", "Supervisor", "Add-ons, backups and the system itself",
+        "This lets the extension control the whole machine.",
+    ),
+    Permission(
+        "accounts", "all", "Users and sign-ins",
+        "User accounts, their tokens and the Home Assistant Cloud account",
+        "This lets the extension sign in as you.",
+    ),
+    Permission(
+        "pages", "all", "Pages and cards of its own",
+        "They run in the browser of whoever looks at them",
+        "A page can do and see all that you can while you look at it, and that includes changing "
+        "the permissions here. The lists of entities do not hold there.",
+    ),
+    Permission(
+        "core", "all", "Change how Home Assistant works",
+        "Replacing parts of it while it runs", _ANYTHING,
+    ),
+    Permission(
+        "unreviewed", "all", "What nobody has reviewed",
+        "Single functions and actions of Home Assistant that are not on the reviewed list",
+        "They run with Home Assistant's own rights. Nobody has looked at what they can be used "
+        "for.", "names", "calls",
+    ),
+    Permission(
+        "control", "home", "Control entities", "Switch, set, open, lock, rename",
+        kind="entities",
+    ),
+    Permission(
+        "see", "home", "See entities", "States, history, statistics, events and camera pictures",
+        kind="entities", share="hears",
+    ),
+    Permission(
+        "scripts", "home", "Start scripts and automations",
+        "Also scenes, and events that your automations listen for",
+        "A script does what is in it, also to entities that the extension may not control itself.",
+        "names", "starts",
+    ),
+    Permission(
+        "assistant", "home", "Use the assistant or an AI",
+        "Conversation, voice commands, voice pipelines and AI tasks",
+        "The assistant can switch whatever you have exposed to it.",
+    ),
+    Permission(
+        "internet", "out", "Internet", "Which addresses it may connect to",
+        "Whatever it knows, it can also send there.", "hosts",
+    ),
+    Permission(
+        "lan", "out", "Home network", "Devices in your house, reached directly",
+        "The lists of entities do not hold for a device that it talks to directly.", "hosts",
+    ),
+    Permission(
+        "mqtt", "out", "MQTT", "Sending messages, and listening to those of others",
+        "Many devices are controlled this way, so limit it to the topics that it needs.",
+        "topics", "topics",
+    ),
+    Permission(
+        "notify", "out", "Send notifications", "To your phone and to the bell in Home Assistant",
+        "Whatever it knows, it can also send out this way.",
+    ),
+    Permission(
+        "secrets", "data", "All secrets and what others have stored",
+        "secrets.yaml, .storage, private keys and the database, or single ones of these",
+        "The database has the history of all entities.", "names", "secrets",
+    ),
+    Permission(
+        "others", "data", "Other extensions and integrations",
+        "Their settings and all that they keep, passwords included, one by one", "", "names",
+        "integrations",
+    ),
+    Permission(
+        "files", "data", "Files", "Single files and folders of yours, to read or to change",
+        kind="files", share="files",
+    ),
+    Permission(
+        "devices", "hw", "Devices of the machine", "Serial ports, cameras, USB, graphics",
+        kind="devices",
+    ),
+    Permission(
+        "bluetooth_adapter", "hw", "The Bluetooth adapter",
+        "Directly, and not by way of Home Assistant",
+    ),
+    Permission(
+        "dbus", "hw", "D-Bus", "Services of the system underneath",
+        "Through some of these it can control the machine.",
+    ),
+    Permission(
+        "raw_network", "hw", "Raw network packets", "Its own, and those of others",
+    ),
+)  # fmt: skip
+BY_ID: Final = {p.ident: p for p in ALL}
+_BELONGS: Final = {
+    "see": "see", "hear": "see", "control": "control", "file": "files", "change": "files",
+    "secret": "secrets", "storage": "secrets", "integration": "others", "action": "unreviewed",
+    "call": "unreviewed", "start": "scripts", "topic": "mqtt",
+}  # fmt: skip
+#: Those that a review does not suggest to allow.
+_RATHER_NOT: Final = frozenset({p.ident for p in ALL if p.group == "all"} | {
+    "scripts", "assistant", "secrets", "others", "dbus", "raw_network"})  # fmt: skip
+
+
+def _is_near(host: str) -> bool:
+    try:
+        return not ipaddress.ip_network(host, strict=False).is_global
+    except ValueError:
+        return host.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
+
+
+def belongs_to(name: str) -> str:
+    """Which permission it is that one thing is a part of, by what ``access`` calls it."""
+    if name in BY_ID:
+        return name
+    if name in DEVICES:
+        return "devices"
+    kind, sign, _ = name.partition(":")
+    if sign and kind in _BELONGS:
+        return _BELONGS[kind]
+    return "lan" if _is_near(name) else "internet"
+
+
+# --- what its code seems to want ---------------------------------------------------------------
+
+
+@dataclass
+class Want:
+    """One thing that would have to be allowed."""
+
+    #: What would allow it, as for ``access.allow``.
+    by: dict[str, Any]
+    #: What in its code says so.
+    what: str
+    places: list[str] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        return name_of(self.by, self.what)
+
+    @property
+    def ident(self) -> str:
+        return belongs_to(self.name)
+
+    def as_dict(self) -> dict[str, Any]:
+        ident = self.ident
+        choose = BY_ID[ident].kind == "entities"
+        rather_not = ident in _RATHER_NOT or (
+            "file" in self.by and self.by.get("write") and takes_orders(str(self.by["file"]))
+        )
+        return {
+            "id": ident, "name": self.name, "allowed_by": self.by, "opens": opens(self.by),
+            "what": self.what, "places": [Place.of(p).as_dict() for p in self.places],
+            "suggested": "choose" if choose else "deny" if rather_not else "allow",
+        }  # fmt: skip
+
+
+def wants(review: Review) -> list[Want]:
+    """The riskiest first."""
+    found = [Want({"permission": n}, "", p) for n, p in review.of("permissions").items()]
+    found += [Want({"device": n}, "", p) for n, p in review.of("devices").items()]
+    for path, places in review.of("files").items():
+        by = {"secret": "*"} if path == "secrets.yaml" else {"file": path}
+        found.append(Want(by, path, places))
+    for does in ("see", "control"):
+        found += [Want({does: n}, "", p) for n, p in review.of(does).items()]
+    for kind, one in (("integrations", "integration"), ("actions", "action"),
+                      ("starts", "start"), ("topics", "topic")):  # fmt: skip
+        found += [Want({one: n}, "", p) for n, p in review.of(kind).items()]
+    found += _network(review)
+    order = {p.ident: at for at, p in enumerate(ALL)}
+    return sorted(found, key=lambda w: (order[w.ident], w.name))
+
+
+def _network(review: Review) -> list[Want]:
+    from .review import suggest
+
+    network, says = suggest(review)["network"], review.of("network")
+    places = [place for some in says.values() for place in some][:8]
+    found = [Want({"host": h}, "", p) for h, p in review.of("hosts").items()]
+    if network["internet"] == "all":
+        found.append(Want({"network": "internet"}, "to addresses that are not in its code", places))
+    if network["lan"] == "all":
+        found.append(Want({"network": "lan"}, review.iot_class or "", places))
+    return found
+
+
+def _has(access: dict[str, Any], want: Want) -> bool:
+    """Whether it has this already, by itself or as part of more."""
+    has, name = given(access), want.name
+    if name in has:
+        return True
+    ident, permissions = want.ident, access.get("permissions") or ()
+    if "host" in want.by:
+        network = access.get("network") or {}
+        if network.get("lan" if _is_near(name) else "internet") == "all":
+            return True
+        return allows_host(list(network.get("hosts") or ()), name)
+    if ident in ("see", "control"):
+        # With a list somebody has said which ones, and that was the answer.
+        return any(n.startswith(f"{ident}:") for n in has)
+    if "file" in want.by:
+        path, write = str(want.by["file"]), bool(want.by.get("write"))
+        return "configuration" in permissions and not path.startswith((".", "/")) or any(
+            (path == f["path"] or path.startswith(f"{f['path']}/"))
+            and (f.get("write") or not write)
+            for f in (access.get("shares") or {}).get("files") or ()
+        )  # fmt: skip
+    if ident == "others":
+        return "secrets" in permissions
+    return ident in permissions
+
+
+def open_ones(
+    review: Review, access: dict[str, Any] | None, before: Review | None = None
+) -> list[Want]:
+    """What it wants that nobody has said yes or no to. ``before`` is what the version wanted that
+    is there now: that has been decided on, whatever was made of it."""
+    access = access or {}
+    settled = {*(access.get("refused") or ()), *(access.get("seen") or ())}
+    known = {w.name for w in wants(before)} if before is not None else set()
+    return [w for w in wants(review) if w.name not in settled | known and not _has(access, w)]
+
+
+def asks_for_more(
+    review: Review, access: dict[str, Any], before: Review | None = None
+) -> list[str]:
+    """The same in words, for a message."""
+    refused = {*(access.get("refused") or ()), *(access.get("seen") or ())}
+    changes = before.of("changes") if before is not None else ()
+    return [str(opens(w.by)) for w in open_ones(review, access, before)] + [
+        f"Changing {name}, which Home Assistant may use as well"
+        for name in review.of("changes") if name not in refused and name not in changes
+    ]  # fmt: skip
+
+
+def refused_of(review: Review, access: dict[str, Any]) -> list[str]:
+    """What somebody has said no to, who has seen all that a version wants and has given it this."""
+    refused = {*(access.get("refused") or ()), *review.of("changes")}
+    refused |= {w.name for w in wants(review) if not _has(access, w)}
+    # Nothing of these means none of these, whatever it turns out to try.
+    refused |= {f"{does}:*" for does in ("see", "control")
+                if any(n.startswith(f"{does}:") for n in refused)
+                and not any(n.startswith(f"{does}:") for n in given(access))}  # fmt: skip
+    return sorted(refused - given(access))
+
+
+def what_changed(before: Review, after: Review) -> dict[str, Any]:
+    """Between two versions, besides what is to be decided."""
+
+    def kinds(review: Review) -> set[tuple[str, str]]:
+        return {(name, str(Place.of(p).why)) for name, places in review.of("flags").items()
+                for p in places}  # fmt: skip
+
+    old, seen = {p.name.lower(): p.version for p in before.packages}, kinds(before)
+    names = {w.name for w in wants(after)}
+    new_flags = {
+        name: some for name, places in after.of("flags").items()
+        if (some := [p for p in places if (name, str(Place.of(p).why)) not in seen])
+    }  # fmt: skip
+    return {
+        "packages": [
+            {"name": p.name, "from": old.get(p.name.lower()), "to": p.version}
+            for p in after.packages if old.get(p.name.lower()) != p.version
+        ] + [
+            {"name": p.name, "from": p.version, "to": None} for p in before.packages
+            if p.name.lower() not in {q.name.lower() for q in after.packages}
+        ],
+        "gone": [str(opens(w.by)) for w in wants(before) if w.name not in names],
+        "flags": Review({"flags": new_flags}).as_dict()["flags"],
+    }  # fmt: skip
+
+
+# --- what there is to it now --------------------------------------------------------------------
+
+
+def _items(ident: str, access: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
+    """Whether it has all there is of this, and which single ones it has."""
+    permissions, shares = access.get("permissions") or (), access.get("shares") or {}
+    network = access.get("network") or {}
+
+    def listed(kind: str, one: str) -> list[dict[str, Any]]:
+        return [{"text": n, "allowed_by": {one: n}} for n in shares.get(kind) or ()]
+
+    match ident:
+        case "see" | "control":
+            scope = access.get(ident) or {}
+            wide = "all" in (scope.get("ha"), scope.get("ext"))
+            some = [{"text": v, "by": b, "never": h == "deny"} for h, b, v in scope.get("rules")
+                    or ()]  # fmt: skip
+            return wide, some + (listed("hears", "hear") if ident == "see" else [])
+        case "internet" | "lan":
+            if network.get(ident) == "all":
+                return True, []
+            hosts = network.get("hosts") or () if network.get(ident) == "listed" else ()
+            return False, [{"text": h, "allowed_by": {"host": h}} for h in hosts
+                           if _is_near(h) == (ident == "lan")]  # fmt: skip
+        case "scripts":
+            return ident in permissions, listed("starts", "start")
+        case "mqtt":
+            return ident in permissions, listed("topics", "topic")
+        case "secrets":
+            return ident in permissions, listed("secrets", "secret") + listed("storage", "storage")
+        case "others":
+            return False, listed("integrations", "integration")
+        case "unreviewed":
+            return False, listed("actions", "action") + listed("calls", "call")
+        case "files":
+            return False, [
+                {"text": f["path"], "write": bool(f.get("write")),
+                 "orders": bool(f.get("write")) and takes_orders(f["path"])}
+                for f in shares.get("files") or ()
+            ]  # fmt: skip
+        case "devices":
+            return False, [{"text": DEVICES[d], "allowed_by": {"device": d}}
+                           for d in access.get("devices") or ()]  # fmt: skip
+    return ident in permissions, []
+
+
+#: What the page says about how sure this is.
+ENFORCED, TRIED, GUESSED, DECLARED, NOTHING = "enforced", "tried", "guessed", "declared", "none"
+
+
+def look(
+    access: dict[str, Any] | None, *, asked: Iterable[dict[str, Any]] = (),
+    review: Review | None = None, uses: dict[str, float] | None = None, how: str = ENFORCED,
+) -> list[dict[str, Any]]:  # fmt: skip
+    """Of one extension, all permissions. ``asked`` is what it was refused, from ``access.asked``.
+    ``how`` is what holds it to this: the sandbox, the Supervisor, or nothing."""
+    access, uses = access or {}, uses or {}
+    refused, tried = set(access.get("refused") or ()), list(asked)
+    guesses = wants(review) if review is not None else []
+    if how == ENFORCED:
+        known = {one["name"] for one in tried}
+        guesses = [w for w in guesses
+                   if not _has(access, w) and w.name not in refused | known]  # fmt: skip
+    found = []
+    for permission in ALL:
+        ident = permission.ident
+        wide, items = _items(ident, access)
+        open_tried = [one for one in tried if one["allowed_by"] and not one["settled"]
+                      and belongs_to(one["name"]) == ident]  # fmt: skip
+        open_guessed = [w for w in guesses if w.ident == ident]
+        allowed = wide or any(not one.get("never") for one in items)
+        denied = sorted(n for n in refused if belongs_to(n) == ident)
+        if how == NOTHING:
+            state = "allowed" if open_guessed else "never"
+        elif allowed:
+            state = "allowed"
+        elif open_tried or open_guessed:
+            state = "asking"
+        else:
+            state = "denied" if denied else "never"
+        found.append({
+            "id": ident, "state": state, "wide": wide, "items": items, "how": how,
+            "asking": [{**one, "how": TRIED} for one in open_tried]
+                      + [{**w.as_dict(), "how": GUESSED} for w in open_guessed],
+            "denied": denied, "used": uses.get(ident),
+        })  # fmt: skip
+    return found

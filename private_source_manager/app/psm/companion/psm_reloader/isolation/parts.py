@@ -23,6 +23,7 @@ MEANS: Final = {
     "freezes": "It is not written down which integration froze Home Assistant",
     "isolation": "Integrations cannot run in processes of their own",
     "protection": "It could not be made sure that integrations stay within their limits",
+    "history": "You are not told when an integration may do more than before",
     "machines": "Integrations cannot run on other machines",
     "dialogs": "Integrations in processes of their own cannot be set up or changed in dialogs",
     "entities": "Entities of integrations in processes of their own do not work",
