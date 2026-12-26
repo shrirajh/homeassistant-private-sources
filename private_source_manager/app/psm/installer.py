@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import logging
 import os
@@ -67,6 +68,16 @@ def _protected_directories(targets: Targets) -> set[Path]:
     }
 
 
+def _forget_compiled(source: Path) -> None:
+    """What Python has made of a file that is gone. Nobody else would ever take it away, and the
+    folder would stay for it."""
+    cache = source.with_name("__pycache__")
+    for compiled in cache.glob(f"{glob.escape(source.stem)}.*.pyc"):
+        compiled.unlink(missing_ok=True)
+    if cache.is_dir() and not any(cache.iterdir()):
+        cache.rmdir()
+
+
 class Installer:
     def __init__(self, db: Database, targets: Targets) -> None:
         self._db = db
@@ -115,6 +126,8 @@ class Installer:
             path.unlink()
             removed += 1
             parents.add(path.parent)
+            if path.suffix == ".py":
+                _forget_compiled(path)
 
         for directory in sorted(parents, key=lambda p: len(p.parts), reverse=True):
             self._prune(directory)

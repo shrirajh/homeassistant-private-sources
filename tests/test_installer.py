@@ -124,6 +124,28 @@ def test_remove_deletes_tracked_files_and_prunes(
     assert installer.tracked("repo1") == []
 
 
+def test_remove_takes_along_what_python_has_compiled(
+    installer: Installer, targets: Targets, tmp_path: Path
+) -> None:
+    extra = {"custom_components/demo/deep/part.py": "X = 1"}
+    installer.apply("repo1", _integration(tmp_path, targets, "1.0.0", extra))
+    demo = targets.ha_config_dir / "custom_components" / "demo"
+    for cache, name in ((demo, "sensor"), (demo / "deep", "part")):
+        (cache / "__pycache__").mkdir()
+        for tag in ("cpython-314.pyc", "cpython-314.opt-1.pyc"):
+            (cache / "__pycache__" / f"{name}.{tag}").write_bytes(b"x")
+
+    assert installer.remove("repo1").clean
+    assert not demo.exists()
+
+    # Not that of a file that somebody has put there.
+    installer.apply("repo1", _integration(tmp_path, targets, "1.0.1"))
+    (demo / "__pycache__").mkdir()
+    (demo / "__pycache__" / "sensor_too.cpython-314.pyc").write_bytes(b"x")
+    assert installer.remove("repo1").clean
+    assert [p.name for p in demo.rglob("*.pyc")] == ["sensor_too.cpython-314.pyc"]
+
+
 def test_remove_reports_locally_modified_files(
     installer: Installer, targets: Targets, tmp_path: Path
 ) -> None:

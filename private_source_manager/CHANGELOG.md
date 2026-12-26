@@ -21,6 +21,7 @@
   changing or restarting anything.
 - **Uninstalling** an integration that is set up asks whether its settings, keys and passwords are to
   stay. If not, Home Assistant removes them first, and the integration can clean up after itself.
+  What Python has compiled of its files goes along with them.
 - **Other machines:** an integration can run on another machine, next to the device it is for, held
   to the same limits.
 - The minimum release age now covers the Python packages that an integration requires.
