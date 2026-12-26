@@ -123,6 +123,21 @@ class HomeAssistant:
         """Ask the helper to end the process of an integration that has been removed."""
         await self._command({"type": "psm_reloader/stop", "domain": domain})
 
+    async def config_entries(self, domain: str) -> list[dict[str, Any]]:
+        """What is set up of an integration, and how many entities that has."""
+        entries = await self._command({"type": "config_entries/get", "domain": domain}) or []
+        if not entries:
+            return []
+        entities = await self._command({"type": "config/entity_registry/list"}) or []
+        return [
+            {"entry_id": e["entry_id"], "domain": domain, "title": e.get("title") or domain,
+             "entities": sum(x.get("config_entry_id") == e["entry_id"] for x in entities)}
+            for e in entries
+        ]  # fmt: skip
+
+    async def remove_config_entry(self, entry_id: str) -> None:
+        await self._request("DELETE", f"/core/api/config/config_entries/entry/{entry_id}")
+
     async def machines(self) -> dict[str, Any]:
         """Other machines that integrations can run on, and what it takes to start one."""
         return await self._command({"type": "psm_reloader/machines"})

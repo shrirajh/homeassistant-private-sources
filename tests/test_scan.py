@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
+import re
 import textwrap
 import zipfile
 from pathlib import Path
@@ -12,9 +14,15 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
+from psm.access import PERMISSIONS, allows_host, check_access
 from psm.content import Category
-from psm.review import Review, Reviewer, allows_host, asks_for_more, check_access, suggest
-from psm.scan import address
+from psm.review import Review, Reviewer, asks_for_more, suggest
+from psm.scan import BUILDING_BLOCKS, address
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+NOTHING = {"files": [], "secrets": [], "storage": [], "integrations": [], "own_folder": False}
 
 
 @pytest.fixture
@@ -85,6 +93,7 @@ async def test_a_cloud_service_is_known_by_its_addresses(folder: Path) -> None:
     assert suggest(review) == {
         "permissions": [], "devices": [],
         "network": {"internet": "listed", "lan": "none", "hosts": sorted(review.of("hosts"))},
+        "shares": NOTHING,
     }  # fmt: skip
 
 
@@ -133,14 +142,71 @@ async def test_what_goes_beyond_home_assistant_is_found(folder: Path) -> None:
     )
     review = await read(folder)
     assert set(review.of("permissions")) == {
-        "supervisor", "accounts", "secrets", "commands", "core", "dbus", "raw_network",
+        "supervisor", "accounts", "commands", "core", "dbus", "raw_network",
     }  # fmt: skip
+    assert review.of("files") == {".storage/auth": ["__init__.py:16"]}, "and not all that is there"
     assert len(review.of("permissions")["core"]) == 3
     assert set(review.of("devices")) == {"serial", "cameras"}
     assert set(review.of("programs")) == {"/usr/bin/ffmpeg", "?"}
     assert set(review.of("unclear")) == {
         "runs code that it has put together", "imports what it has put a name together for",
     }  # fmt: skip
+
+
+async def test_what_it_wants_of_others_is_found_one_by_one(folder: Path) -> None:
+    write(
+        folder,
+        """
+        from homeassistant.components import frontend, light, sun_chaser
+        from homeassistant.components.sun_chaser.const import DOMAIN as CHASER, SPEED
+        from homeassistant.components.cloud import async_active_subscription
+        from custom_components.fancy_clock.hub import Hub
+        from custom_components.demo.hub import Hub as Mine
+
+        async def go(hass, config):
+            frontend.add_extra_js_url(hass, "/demo/card.js")
+            light.is_on(hass, "light.a")
+            hass.data["demo"], hass.data["whoever"], hass.data["light"]
+            hass.data["garage_door"]
+            hass.data.get(CHASER)
+            for entry in hass.config_entries.async_entries("mqtt"):
+                print(entry.data)
+            hass.config_entries.async_entries("demo")
+            hass.config_entries.async_entries()
+            open(hass.config.path("secrets.yaml"))
+            open(f"{hass.config.config_dir}/.storage/{config}")
+        """,
+        after_dependencies=["garage_door"],
+    )
+    review = await read(folder)
+    assert set(review.of("integrations")) == {
+        "sun_chaser", "cloud", "fancy_clock", "garage_door", "mqtt",
+    }  # fmt: skip
+    assert set(review.of("permissions")) == {"pages", "secrets"}
+    assert set(review.of("files")) == {"secrets.yaml"}
+    wants = suggest(review)
+    assert wants["shares"]["files"] == [{"path": "secrets.yaml", "write": False}]
+    some = {"permissions": ["pages", "secrets"], "refused": ["integration:garage_door"],
+            "shares": {"integrations": ["mqtt", "cloud", "sun_chaser"]}}  # fmt: skip
+    assert asks_for_more(review, some) == [
+        "Reading secrets.yaml",
+        "The settings of fancy_clock and what it keeps, its passwords included",
+    ]
+    assert asks_for_more(review, {**wants, "refused": []}) == []
+
+
+def test_both_sides_mean_the_same_by_a_building_block() -> None:
+    helper = ROOT / "private_source_manager/app/psm/companion/psm_reloader/isolation/objects.py"
+    text = helper.read_text(encoding="utf-8")
+    [there] = [
+        ast.literal_eval(node.value.args[0])
+        for node in ast.parse(text).body
+        if isinstance(node, ast.AnnAssign) and node.target.id == "BUILDING_BLOCKS"
+    ]
+    assert there == BUILDING_BLOCKS
+    # And everything that a refusal can say would allow it is something that can be allowed.
+    for name in re.findall(r'permission="(\w+)"', text):
+        assert name in PERMISSIONS
 
 
 async def test_an_ordinary_one_needs_nothing(folder: Path) -> None:
@@ -319,6 +385,15 @@ def test_what_somebody_allows_is_looked_at() -> None:
         "permissions": ["dbus"], "devices": [],
         "network": {"internet": "listed", "lan": "all",
                     "hosts": ["api.vendor.net", "*.x.net", "10.0.0.0/8", "::1"]},
+        "shares": NOTHING,
+    }  # fmt: skip
+    files = [{"path": "/config/letters/"}, {"path": "letters", "write": 1}, {"path": "/ssl/a.pem"}]
+    shares = {"files": files, "secrets": [" gate ", "gate"], "own_folder": True,
+              "storage": ["core.area_registry"], "integrations": ["sun_chaser"]}  # fmt: skip
+    assert check_access({"shares": shares})["shares"] == {
+        "files": [{"path": "letters", "write": True}, {"path": "/ssl/a.pem", "write": False}],
+        "secrets": ["gate"], "own_folder": True, "storage": ["core.area_registry"],
+        "integrations": ["sun_chaser"],
     }  # fmt: skip
     for bad in (
         [],
@@ -326,6 +401,27 @@ def test_what_somebody_allows_is_looked_at() -> None:
         {"network": {"lan": "maybe"}},
         {"network": {"hosts": ["http://x.net"]}},
         {"network": {"hosts": ["a.*.net"]}},
+        {"shares": {"files": ["letters"]}},
+        *(
+            {"shares": {"files": [{"path": p}]}}
+            for p in (
+                "",
+                "/",
+                "/config",
+                "../etc/passwd",
+                "a/../..",
+                "/proc/1/environ",
+                "/data",
+                "/medias",
+                "psm_isolated/x",
+                "psm_remote",
+                "custom_components/x",
+                "/config/./psm_remote",
+            )
+        ),
+        {"shares": {"storage": ["../secrets.yaml"]}},
+        {"shares": {"storage": ["/etc/passwd"]}},
+        {"shares": {"integrations": ["a.b"]}},
     ):
         with pytest.raises(ValueError):
             check_access(bad)

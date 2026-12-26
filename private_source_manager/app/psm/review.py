@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import ipaddress
 import json
 import logging
 import re
@@ -19,13 +18,13 @@ import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from fnmatch import fnmatchcase
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 import aiohttp
 
+from .access import DEVICES, PERMISSIONS, allows_host, given, opens
 from .age import parse
 from .content import Category
 
@@ -35,31 +34,9 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 1  # of what is found; reviews by an older one are made again
+_VERSION: Final = 2  # of what is found; reviews by an older one are made again
 
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][\w.-]*)(\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?\s*(.*)$")
-
-#: A name, with a star for any number of labels before it.
-_PATTERN = re.compile(
-    r"(?:\*\.)?(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-)
-
-#: What each of these opens. In the order in which they are shown.
-PERMISSIONS: Final = {
-    "supervisor": "The Supervisor: add-ons, backups, the system itself",
-    "accounts": "Users, their sign-ins, and the Home Assistant Cloud account",
-    "secrets": "Everybody's credentials: secrets.yaml, .storage, private keys, the database",
-    "configuration": "Changing Home Assistant's configuration files",
-    "commands": "Actions that run commands (shell_command, python_script)",
-    "core": "Changing how Home Assistant itself works while it runs",
-    "dbus": "D-Bus, and with it services of the system underneath",
-    "bluetooth_adapter": "The Bluetooth adapter directly, past Home Assistant",
-    "raw_network": "Raw network packets, its own and those of others",
-}
-DEVICES: Final = {
-    "serial": "Serial ports", "cameras": "Cameras on this machine", "gpu": "The graphics chip",
-    "audio": "Sound devices", "pins": "GPIO, I2C and SPI", "usb": "Any USB device",
-}  # fmt: skip
 
 
 @dataclass
@@ -112,7 +89,8 @@ class Review:
                 for n in DEVICES if n in self.of("devices")
             ],
             **{kind: listed(kind) for kind in
-               ("changes", "hosts", "network", "programs", "unclear", "uses", "rights")},
+               ("changes", "files", "hosts", "integrations", "network", "programs", "unclear",
+                "uses", "rights")},
             "packages": [p.as_dict() for p in self.packages],
             "suggested": suggest(self),
         }  # fmt: skip
@@ -158,62 +136,29 @@ def suggest(review: Review) -> dict[str, Any]:
         "permissions": [n for n in PERMISSIONS if n in review.of("permissions")],
         "devices": [n for n in DEVICES if n in review.of("devices")],
         "network": {"internet": internet, "lan": lan, "hosts": hosts},
-    }
-
-
-def check_access(value: Any) -> dict[str, Any] | None:
-    """As somebody has sent it. Raises ValueError with what is wrong with it."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        raise ValueError("access must be an object")
-
-    def some(kind: str, known: Any) -> list[str]:
-        names = value.get(kind) or []
-        if not isinstance(names, list) or not all(n in known for n in names):
-            raise ValueError(f"{kind} must be some of {', '.join(known)}")
-        return [n for n in known if n in names]
-
-    network = value.get("network") or {}
-    if not isinstance(network, dict):
-        raise ValueError("network must be an object")
-    reach = {}
-    for side in ("internet", "lan"):
-        reach[side] = network.get(side) or "all"
-        if reach[side] not in ("all", "listed", "none"):
-            raise ValueError(f"{side} must be all, listed or none")
-    hosts = network.get("hosts") or []
-    if not isinstance(hosts, list) or not all(isinstance(h, str) for h in hosts):
-        raise ValueError("hosts must be a list of names and addresses")
-    hosts = list(dict.fromkeys(h.strip().lower() for h in hosts if h.strip()))
-    for host in hosts:
-        try:
-            ipaddress.ip_network(host, strict=False)
-        except ValueError:
-            if not _PATTERN.fullmatch(host):
-                raise ValueError(
-                    f"{host} is no host name (as in api.example.com or *.example.com) and no "
-                    "range of addresses (as in 192.168.1.0/24)"
-                ) from None
-    return {
-        "permissions": some("permissions", PERMISSIONS), "devices": some("devices", DEVICES),
-        "network": {**reach, "hosts": hosts},
+        "shares": {
+            "files": [{"path": path, "write": False} for path in sorted(review.of("files"))],
+            "secrets": [], "storage": [], "integrations": sorted(review.of("integrations")),
+            "own_folder": False,
+        },
     }  # fmt: skip
-
-
-def allows_host(allowed: list[str], host: str) -> bool:
-    return any(fnmatchcase(host, pattern) or pattern == f"*.{host}" for pattern in allowed)
 
 
 def asks_for_more(review: Review, access: dict[str, Any]) -> list[str]:
     """What a release wants that it was neither given nor refused. For somebody to read."""
-    refused = set(access.get("refused", ()))
+    refused = {*(access.get("refused") or ()), *(access.get("seen") or ())}
     more = [
         opens
         for kind, names in (("permissions", PERMISSIONS), ("devices", DEVICES))
         for name, opens in names.items()
         if name in review.of(kind) and name not in access.get(kind, ()) and name not in refused
     ]
+    has = given(access)
+    more += [
+        str(opens({one: name}))
+        for one, kind in (("file", "files"), ("integration", "integrations"))
+        for name in sorted(review.of(kind)) if not {f"{one}:{name}"} & (has | refused)
+    ]  # fmt: skip
     more += [f"Changing {name}, which Home Assistant may use as well"
              for name in review.of("changes") if name not in refused]  # fmt: skip
     network = access.get("network") or {}
@@ -300,7 +245,7 @@ class Reviewer:
             return {}
         # What compiled code or a cautious import in a library says is no ground for a question,
         # and what it reaches and touches is.
-        return {k: v for k, v in found.items() if k in ("hosts", "devices", "permissions")}
+        return {k: v for k, v in found.items() if k in ("files", "hosts", "devices", "permissions")}
 
     async def _get_json(self, url: str) -> dict[str, Any]:
         async with self._ensure_session().get(url) as answer:

@@ -33,10 +33,12 @@ _IMPORTS: Final[dict[str, str]] = {
     "homeassistant.components.hassio": "supervisor",
     "homeassistant.components.backup": "supervisor",
     "aiohasupervisor": "supervisor",
+    **dict.fromkeys(("homeassistant.components.frontend", "homeassistant.components.lovelace",
+                     "homeassistant.components.panel_custom"), "pages"),
     "homeassistant.auth.providers": "accounts",
     "homeassistant.auth.mfa_modules": "accounts",
     "homeassistant.auth.auth_store": "accounts",
-    "homeassistant.components.cloud": "accounts",
+    "homeassistant.components.cloud": "integration:cloud",
     "homeassistant.components.onboarding": "accounts",
     "hass_nabucasa": "accounts",
     **dict.fromkeys(("dbus", "dbus_fast", "dbus_next", "jeepney", "pydbus", "sdbus"), "dbus"),
@@ -89,7 +91,7 @@ _ATTRIBUTES: Final[dict[str, str]] = {
 }  # fmt: skip
 #: Parts of paths, in any text.
 _PATHS: Final[tuple[tuple[str, str], ...]] = (
-    (".storage/", "secrets"), ("secrets.yaml", "secrets"), ("home-assistant_v2.db", "secrets"),
+    ("secrets.yaml", "file:secrets.yaml"), ("home-assistant_v2.db", "file:home-assistant_v2.db"),
     ("configuration.yaml", "configuration"), ("automations.yaml", "configuration"),
     ("SUPERVISOR_TOKEN", "supervisor"), ("HASSIO_TOKEN", "supervisor"),
     ("http://supervisor", "supervisor"), ("docker.sock", "supervisor"), ("/run/dbus", "dbus"),
@@ -103,6 +105,24 @@ _SERVICES: Final = {"hassio": "supervisor", "backup": "supervisor", "shell_comma
                     "python_script": "commands"}  # fmt: skip
 #: Everybody sets something in these, and only for how much is said.
 _THEIR_OWN_AFFAIR: Final = frozenset({"logging", "warnings"})
+#: Integrations that others are built upon, whose functions are for everybody. The same as the
+#: helper has in isolation/objects.py.
+BUILDING_BLOCKS: Final = frozenset(
+    {"ai_task", "air_quality", "alarm_control_panel", "assist_pipeline", "assist_satellite",
+     "automation", "binary_sensor", "bluetooth", "bluetooth_adapters", "button", "calendar",
+     "camera", "climate", "conversation", "counter", "cover", "date", "datetime",
+     "device_automation", "device_tracker", "dhcp", "diagnostics", "energy", "event", "fan",
+     "geo_location", "group", "hardware", "history", "homeassistant", "http", "humidifier",
+     "image", "image_processing", "infrared", "input_boolean", "input_button", "input_datetime",
+     "input_number", "input_select", "input_text", "intent", "labs", "lawn_mower", "light", "llm",
+     "lock", "logbook", "media_player", "media_source", "network", "notify", "number",
+     "persistent_notification", "person", "radio_frequency", "recorder", "remote", "repairs",
+     "scene", "schedule", "script", "search", "select", "sensor", "siren", "ssdp", "stream", "stt",
+     "sun", "switch", "system_health", "tag", "text", "time", "timer", "timer_list", "todo",
+     "trace", "tts", "update", "usb", "vacuum", "valve", "wake_word", "water_heater", "weather",
+     "webhook", "websocket_api", "zeroconf", "zone"}
+)  # fmt: skip
+_STORED = re.compile(r"\.storage/([\w.@-]*)")
 _USERS_ONLY: Final = frozenset({"async_get_user", "async_get_users"})
 
 _URL = re.compile(
@@ -148,7 +168,9 @@ class Findings:
     def note(self, said: str, where: str, why: str) -> None:
         """``said`` is a value of the tables above."""
         kind, _, what = said.partition(":")
-        if kind == "device":
+        if kind in ("file", "integration"):
+            self.add(f"{kind}s", what, where)
+        elif kind == "device":
             self.add("devices", what, f"{where} ({why})")
         elif kind == "uses":
             self.add("uses", what, where)
@@ -192,8 +214,14 @@ def address(text: str) -> tuple[str, str] | None:
 
 
 class _Reader(ast.NodeVisitor):
-    def __init__(self, findings: Findings, name: str) -> None:
+    def __init__(self, findings: Findings, name: str, about: dict[str, Any]) -> None:
         self._findings, self._file = findings, name
+        #: Of the integration that this is, if it is one: what it is called, and which others it
+        #: says it needs.
+        self._own = str(about.get("domain") or "")
+        self._others = {
+            str(d) for k in ("dependencies", "after_dependencies") for d in about.get(k) or ()
+        }
         #: What a name stands for here: a module, or something out of one.
         self._means: dict[str, str] = {}
         self._for_people = 0
@@ -209,6 +237,34 @@ class _Reader(ast.NodeVisitor):
             if (said := _IMPORTS.get(".".join(parts[:size]))) is not None:
                 self._findings.note(said, self._at(node), f"imports {module}")
                 return
+        if parts[0] == "custom_components" and len(parts) > 1:
+            self._of_another(parts[1], node)
+
+    def _of_another(self, domain: str | None, node: ast.AST) -> None:
+        """What another integration has, and there is no telling what of it."""
+        if domain and domain != self._own:
+            self._findings.note(f"integration:{domain}", self._at(node), "")
+
+    def _domain(self, node: ast.AST | None) -> str | None:
+        """An integration that is named, or by what it calls itself."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        name = self._dotted(node) if isinstance(node, (ast.Name, ast.Attribute)) else None
+        parts = (name or "").split(".")
+        known = parts[:2] == ["homeassistant", "components"] and parts[-1] == "DOMAIN"
+        return parts[2] if known else None
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        if (self._dotted(node.value) or "").endswith("hass.data"):
+            self._kept(node.slice, node)
+        self.generic_visit(node)
+
+    def _kept(self, key: ast.AST | None, node: ast.AST) -> None:
+        """``hass.data``, where a name can be anything, unless it is known to be another's."""
+        domain = self._domain(key)
+        known = not isinstance(key, ast.Constant) or domain in self._others
+        if known and domain not in BUILDING_BLOCKS:
+            self._of_another(domain, node)
 
     def visit_Import(self, node: ast.Import) -> None:
         for one in node.names:
@@ -317,6 +373,16 @@ class _Reader(ast.NodeVisitor):
             self._findings.note(_CALLS[name], where, name)
         if name in _PROGRAMS:
             self._findings.add("programs", self._program(first), where)
+        parts = name.split(".")
+        if parts[:2] == ["homeassistant", "components"] and len(parts) > 3 and (
+            parts[2] not in (*BUILDING_BLOCKS, "mqtt") and parts[-1][:1].islower()
+            and ".".join(parts[:3]) not in _IMPORTS
+        ):  # fmt: skip
+            self._of_another(parts[2], node)
+        if name.endswith((".async_entries", ".async_loaded_entries")):
+            self._of_another(self._domain(first), node)
+        if name.endswith("hass.data.get"):
+            self._kept(first, node)
         if name.endswith((".create_server", ".create_datagram_endpoint")):
             self._findings.note("net:other", where, name.rpartition(".")[2])
         if name.endswith(("services.async_call", "services.call")) and first is not None:
@@ -353,6 +419,10 @@ class _Reader(ast.NodeVisitor):
             self._findings.add("network", "given", self._at(node))
 
     def _text(self, text: str, node: ast.AST) -> None:
+        for stored in _STORED.findall(text):
+            name = stored.strip(".")
+            self._findings.note(f"file:.storage/{name}" if name else "secrets", self._at(node),
+                                ".storage/")  # fmt: skip
         for part, said in _PATHS:
             if part in text:
                 self._findings.note(said, self._at(node), part)
@@ -392,7 +462,16 @@ def _files(folder: Path) -> Iterator[Path]:
             yield path
 
 
+def _about(folder: Path) -> dict[str, Any]:
+    try:
+        found = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 def read_python(folder: Path, findings: Findings) -> None:
+    about = _about(folder)
     for path in _files(folder):
         name = path.relative_to(folder).as_posix()
         if path.suffix in (".so", ".pyd", ".pyc", ".dll", ".dylib"):
@@ -404,7 +483,7 @@ def read_python(folder: Path, findings: Findings) -> None:
                 continue
             try:
                 tree = ast.parse(path.read_bytes())
-                _Reader(findings, name).visit(tree)
+                _Reader(findings, name, about).visit(tree)
             except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
                 findings.add("unclear", f"could not be read ({type(err).__name__})", name)
 

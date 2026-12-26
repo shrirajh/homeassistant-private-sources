@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
@@ -16,6 +17,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import isolate
+from .access import given
 from .age import (
     ASSET,
     MAX_DAYS,
@@ -737,9 +739,31 @@ class RepositoryStore:
         await self.refresh_available(repo_id)
         return modified
 
-    async def uninstall(self, repo_id: str, *, force: bool = False) -> RemovalResult:
+    async def entries(self, repo_id: str) -> dict[str, Any]:
+        """What Home Assistant has set up for an integration, and whether that has something to do
+        of its own once it is removed."""
+        repo, found, cleans_up = self.get(repo_id), [], False
+        if repo.category == Category.INTEGRATION.value and repo.installed_ref:
+            for domain in self.domains(repo_id):
+                found += await self._hass.config_entries(domain)
+                code = isolate.code_of(self._targets, domain) / "__init__.py"
+                with contextlib.suppress(OSError):
+                    cleans_up |= "def async_remove_entry" in code.read_text("utf-8", "replace")
+        return {"entries": found, "cleans_up": cleans_up}
+
+    async def uninstall(
+        self, repo_id: str, *, force: bool = False, entries: bool = False
+    ) -> RemovalResult:
+        """``entries`` is to remove what is set up for it as well, and with that its settings and
+        what it signs in with. That comes first: Home Assistant has the integration clean up after
+        itself, and that takes its code."""
         repo = self.get(repo_id)
         domains = self.domains(repo_id) if repo.isolation_active else []
+        if entries and (changed := self._installer.modified(repo_id)) and not force:
+            return RemovalResult(removed=0, missing=0, modified=changed)
+        if entries:
+            for entry in (await self.entries(repo_id))["entries"]:
+                await self._hass.remove_config_entry(entry["entry_id"])
         result = self._installer.remove(repo_id, force=force)
         if not result.clean:
             return result
@@ -761,8 +785,10 @@ class RepositoryStore:
         )
         return result
 
-    async def delete(self, repo_id: str, *, force: bool = False) -> RemovalResult:
-        result = await self.uninstall(repo_id, force=force)
+    async def delete(
+        self, repo_id: str, *, force: bool = False, entries: bool = False
+    ) -> RemovalResult:
+        result = await self.uninstall(repo_id, force=force, entries=entries)
         if result.clean:
             self._git.forget_mirror(repo_id)
             self._db.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
@@ -816,6 +842,19 @@ class RepositoryStore:
                 new_min_age,
                 repo_id,
             ),
+        )
+        return self.get(repo_id)
+
+    def refuse(self, repo_id: str, name: str, refused: bool) -> Repo:
+        """Whether somebody has said no to one thing that an integration wanted. It does not have
+        it either way."""
+        access = self.get(repo_id).access or {}
+        names = {n for n in access.get("refused") or () if n != name} | (
+            {name} if refused else set()
+        )
+        self._db.execute(
+            "UPDATE repos SET access = ? WHERE id = ?",
+            (json.dumps({**access, "refused": sorted(names)}), repo_id),
         )
         return self.get(repo_id)
 
@@ -875,10 +914,7 @@ class RepositoryStore:
         wants = suggest(review)
         if access is not None:
             # What was there to be seen and was not given has been refused, and is not asked again.
-            refused = {n for kind in ("permissions", "devices") for n in wants[kind]
-                       if n not in access.get(kind, ())}  # fmt: skip
-            refused |= {h for h in wants["network"]["hosts"]
-                        if h not in (access.get("network") or {}).get("hosts", ())}  # fmt: skip
+            refused = given(wants) - given(access)
             refused |= set(review.of("changes"))  # which has no effect on Home Assistant from there
             access = {**access, "refused": sorted(refused)}
         elif repo.access is None and review.of("changes"):
@@ -887,7 +923,10 @@ class RepositoryStore:
             only = Review({"changes": review.of("changes")})
             raise AsksForMore(repo.slug, target.version, asks_for_more(only, {}))
         elif repo.access is None:
-            access = {**wants, "permissions": [], "refused": wants["permissions"]}
+            # Nobody is there to be asked. What is ordinary it gets, and the rest shows once it is
+            # refused, for somebody to allow it then.
+            access = {**wants, "permissions": [], "shares": {}, "refused": []}
+            access["seen"] = sorted(given(wants) - given(access))
         elif more := asks_for_more(review, repo.access):
             raise AsksForMore(repo.slug, target.version, more)
         else:

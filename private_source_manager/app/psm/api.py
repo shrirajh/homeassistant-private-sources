@@ -10,6 +10,7 @@ from typing import Any
 
 from aiohttp import web
 
+from .access import DEVICES, PERMISSIONS, allow, asked, check_access, names_to_share
 from .certificates import CertificateError, UnknownCertificate
 from .content import Category, ContentError
 from .context import (
@@ -28,8 +29,8 @@ from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
 from .hass import HomeAssistantError
 from .hosts import HostError
-from .repos import AsksForMore, RepositoryError, TooYoung, UnknownRepository
-from .review import DEVICES, PERMISSIONS, asks_for_more, check_access
+from .repos import AsksForMore, Repo, RepositoryError, RepositoryStore, TooYoung, UnknownRepository
+from .review import asks_for_more
 from .sshkeys import InvalidKeyMaterial
 from .vault import (
     InvalidPassphrase,
@@ -445,9 +446,11 @@ def _access(payload: dict[str, Any]) -> dict[str, Any] | None:
         raise ApiError(400, str(err)) from err
 
 
-async def access_options(_request: web.Request) -> web.Response:
+async def access_options(request: web.Request) -> web.Response:
     """What can be given to an integration that runs in a process of its own."""
-    return web.json_response({"permissions": PERMISSIONS, "devices": DEVICES})
+    config = request.app[SETTINGS].ha_config_dir
+    names = await asyncio.to_thread(names_to_share, config)
+    return web.json_response({"permissions": PERMISSIONS, "devices": DEVICES, "names": names})
 
 
 async def review_repo(request: web.Request) -> web.Response:
@@ -470,8 +473,32 @@ async def put_access(request: web.Request) -> web.Response:
     rid = request.match_info["rid"]
     access = _access({"access": await body(request)})
     before = store.get(rid).access or {}
-    note = await store.set_access(rid, {**(access or {}), "refused": before.get("refused", [])})
+    kept = {k: before[k] for k in ("refused", "seen") if k in before}
+    note = await store.set_access(rid, {**(access or {}), **kept})
     return web.json_response({"repo": store.get(rid).as_dict(), "note": note})
+
+
+async def allow_one(request: web.Request) -> web.Response:
+    """One thing that it was refused, and nothing else with it."""
+    store = request.app[REPOS]
+    rid = request.match_info["rid"]
+    by = (await body(request)).get("allowed_by")
+    if not isinstance(by, dict):
+        raise ApiError(400, "allowed_by must say what to allow")
+    try:
+        access = allow(store.get(rid).access or {}, by)
+    except (ValueError, TypeError) as err:
+        raise ApiError(400, str(err)) from err
+    note = await store.set_access(rid, access)
+    return web.json_response({"repo": store.get(rid).as_dict(), "note": note})
+
+
+async def refuse_one(request: web.Request) -> web.Response:
+    """It does not have it, and this is about whether that is to be shown as a question."""
+    payload = await body(request)
+    refused = bool(payload.get("refused", True))
+    repo = request.app[REPOS].refuse(request.match_info["rid"], field(payload, "name"), refused)
+    return web.json_response(repo.as_dict())
 
 
 async def install_repo(request: web.Request) -> web.Response:
@@ -493,11 +520,17 @@ async def install_repo(request: web.Request) -> web.Response:
     )
 
 
+async def repo_entries(request: web.Request) -> web.Response:
+    """What there is of an integration in Home Assistant, before somebody uninstalls it."""
+    return web.json_response(await request.app[REPOS].entries(request.match_info["rid"]))
+
+
 async def uninstall_repo(request: web.Request) -> web.Response:
     payload = await body(request) if request.can_read_body else {}
     result = await request.app[REPOS].uninstall(
-        request.match_info["rid"], force=bool(payload.get("force", False))
-    )
+        request.match_info["rid"],
+        force=bool(payload.get("force", False)), entries=bool(payload.get("entries", False)),
+    )  # fmt: skip
     return web.json_response(
         {"removed": result.removed, "missing": result.missing, "modified": result.modified},
         status=200 if result.clean else 409,
@@ -505,8 +538,10 @@ async def uninstall_repo(request: web.Request) -> web.Response:
 
 
 async def delete_repo(request: web.Request) -> web.Response:
-    force = request.query.get("force") in ("1", "true", "yes")
-    result = await request.app[REPOS].delete(request.match_info["rid"], force=force)
+    force, entries = (request.query.get(k) in ("1", "true", "yes") for k in ("force", "entries"))
+    result = await request.app[REPOS].delete(
+        request.match_info["rid"], force=force, entries=entries
+    )
     return web.json_response(
         {"deleted": result.clean, "modified": result.modified},
         status=200 if result.clean else 409,
@@ -556,12 +591,25 @@ async def remove_certificate(request: web.Request) -> web.Response:
     return await _certificates(request, await certificates.apply())
 
 
+def _processes(store: RepositoryStore, repo: Repo, running: dict[str, Any]) -> dict[str, Any]:
+    return {
+        domain: {**running[domain], "asked": asked(repo.access or {}, running[domain])}
+        for domain in store.domains(repo.id) if domain in running
+    }  # fmt: skip
+
+
+async def list_processes(request: web.Request) -> web.Response:
+    """How the processes of all integrations are doing, and what they were not given."""
+    store = request.app[REPOS]
+    running = (await request.app[HASS].helper_info() or {}).get("isolated") or {}
+    found = {r.id: _processes(store, r, running) for r in store.list() if r.isolation_active}
+    return web.json_response({rid: some for rid, some in found.items() if some})
+
+
 async def repo_process(request: web.Request) -> web.Response:
-    """How an integration's process is doing, and where it was not let."""
-    info = await request.app[HASS].helper_info() or {}
-    running = info.get("isolated") or {}
-    domains = request.app[REPOS].domains(request.match_info["rid"])
-    return web.json_response({d: running[d] for d in domains if d in running})
+    store = request.app[REPOS]
+    running = (await request.app[HASS].helper_info() or {}).get("isolated") or {}
+    return web.json_response(_processes(store, store.get(request.match_info["rid"]), running))
 
 
 def _agent_command(about: dict[str, Any]) -> str | None:
@@ -691,6 +739,10 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/repos/{rid}/uninstall", uninstall_repo)
     app.router.add_get("/api/repos/{rid}/review", review_repo)
     app.router.add_put("/api/repos/{rid}/access", put_access)
+    app.router.add_post("/api/repos/{rid}/allow", allow_one)
+    app.router.add_post("/api/repos/{rid}/refuse", refuse_one)
+    app.router.add_get("/api/repos/{rid}/entries", repo_entries)
+    app.router.add_get("/api/processes", list_processes)
     app.router.add_get("/api/access", access_options)
 
     app.router.add_get("/api/theme", get_theme)

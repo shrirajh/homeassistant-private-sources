@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Final
@@ -37,6 +38,12 @@ def folder(targets: Targets, domain: str) -> Path:
 def _code(targets: Targets, domain: str) -> Path:
     # Under the same name as ever, for that is how its modules know each other.
     return folder(targets, domain) / "custom_components" / domain
+
+
+def code_of(targets: Targets, domain: str) -> Path:
+    """Its own code, wherever that is."""
+    apart = _code(targets, domain)
+    return apart if apart.is_dir() else targets.ha_config_dir / "custom_components" / domain
 
 
 def write_stand_in(code: Path, target: Path, helper: str = f"custom_components.{HELPER}") -> None:
@@ -97,11 +104,23 @@ def is_apart(targets: Targets, domain: str) -> bool:
     return (folder(targets, domain) / SETTINGS).is_file()
 
 
+def _give_back(own: Path, shared: Path, domain: str) -> None:
+    """Its files, if it had a folder of its own, for from now on it looks where everybody does.
+    They are named after it, and what is not stays where it is."""
+    if own.is_dir():
+        for path in own.iterdir():
+            if re.fullmatch(rf"{re.escape(domain)}(?:[._\- ].*)?", path.name) and not (
+                shared / path.name
+            ).exists():  # fmt: skip
+                path.rename(shared / path.name)
+
+
 def clear(targets: Targets, domain: str, *, moved: bool = False) -> None:
     """Take away what is ours or Python's. What the integration has written itself stays, unless
     it has moved: then its new place has what it is to keep, and this would be out of date."""
     base = folder(targets, domain)
     if moved:
+        _give_back(base / "config", targets.ha_config_dir, domain)
         shutil.rmtree(base / "custom_components", ignore_errors=True)
     (base / SETTINGS).unlink(missing_ok=True)
     for cache in list(base.rglob("__pycache__")):

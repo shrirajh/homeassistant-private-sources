@@ -87,6 +87,14 @@ class Installer:
             addon_slug=plan.addon_slug,
         )
 
+    def modified(self, repo_id: str) -> list[str]:
+        """Files that are no longer as they were installed."""
+        rows = self._db.all(
+            "SELECT path, sha256 FROM installed_files WHERE repo_id = ?", (repo_id,)
+        )
+        there = [(r["path"], r["sha256"]) for r in rows if Path(r["path"]).is_file()]
+        return [path for path, sha256 in there if sha256_file(Path(path)) != sha256]
+
     def remove(self, repo_id: str, *, force: bool = False) -> RemovalResult:
         rows = self._db.all(
             "SELECT path, sha256 FROM installed_files WHERE repo_id = ?", (repo_id,)

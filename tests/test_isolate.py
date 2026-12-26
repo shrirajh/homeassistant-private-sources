@@ -295,7 +295,7 @@ async def test_the_first_install_gives_what_harms_nobody_and_keeps_the_rest(
     await store.install(repo.id)
     assert store._reviewer.times == 1, "it is the same commit"
     assert store.get(repo.id).access == {
-        "permissions": [], "devices": ["serial"], "refused": ["dbus"],
+        "permissions": [], "devices": ["serial"], "refused": [], "seen": ["dbus"], "shares": {},
         "network": {"internet": "listed", "lan": "none", "hosts": ["api.vendor.net"]},
     }  # fmt: skip
     assert review.as_dict()["permissions"][0]["name"] == "dbus", "and says that it wanted this"
