@@ -8,7 +8,9 @@ entries up again, which imports the new code.
 
 Only for integrations whose repository opts in (psm.json: {"hot_reload": true}): everything they
 start must be undone by unloading their config entries. If any step fails the helper says so and a
-restart does the rest."""
+restart does the rest.
+
+It also watches for freezes, and writes down which integration was running (see freeze.py)."""
 
 from __future__ import annotations
 
@@ -22,13 +24,18 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant import loader
-from homeassistant.components import websocket_api
+from homeassistant.components import persistent_notification, websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.translation import async_invalidate_translations
 
+from .freeze import FreezeWatch, unfinished
+
 DOMAIN = "psm_reloader"
-VERSION = "1.0.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
+VERSION = "1.1.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
+
+FREEZES = "psm_freezes"  # in the configuration directory
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +51,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, ws_reload)
         state.update(registered=True, lock=asyncio.Lock())
     state["active"] = True
+    await _watch_for_freezes(hass, entry)
     return True
+
+
+async def _watch_for_freezes(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    folder = Path(hass.config.path(FREEZES))
+    for name, summary in await hass.async_add_executor_job(unfinished, folder):
+        persistent_notification.async_create(
+            hass,
+            f"{summary}\n\nIt did not recover before Home Assistant was started again. "
+            f"The full report is in `{FREEZES}/{name}`.",
+            title="Home Assistant froze",
+            notification_id=f"{DOMAIN}_{name}",
+        )
+
+    watch = FreezeWatch(hass.loop, folder)
+    watch.start()
+    entry.async_on_unload(watch.stop)
+
+    @callback
+    def _stopping(_event: Event) -> None:
+        watch.stop()  # the loop is about to end, which is not a freeze
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _stopping))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

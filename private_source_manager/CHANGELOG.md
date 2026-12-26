@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- The helper (1.1.0) notices when Home Assistant stops responding for about five seconds and
+  writes down which integration was running, and where: in the log, and with the full stack in
+  `psm_freezes/` in the configuration directory. If Home Assistant had to be restarted, a
+  notification says so afterwards. It only watches, and never stops or disables anything.
+- Update the helper on the Settings tab and restart Home Assistant once to get this.
+
 ## 0.4.0
 
 - Minimum release age, per repository and off by default: a release is only installed once

@@ -7,8 +7,10 @@ skipped elsewhere.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -137,3 +139,57 @@ async def test_refuses_itself_built_ins_and_unknown(hass: HomeAssistant) -> None
     ):
         with pytest.raises(module.ReloadError, match=reason):
             await module.async_reload_integration(hass, domain)
+
+
+async def add_helper(hass: HomeAssistant) -> ConfigEntry:
+    # Its own dependencies need a web server and users, which is more than there is here.
+    hass.config.components.add("websocket_api")
+    entry = ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain="psm_reloader",
+        title="Private Source Manager helper",
+        source="user",
+        unique_id=None,
+        data={},
+        options={},
+        discovery_keys={},
+        subentries_data=None,
+    )
+    await hass.config_entries.async_add(entry)
+    await hass.async_block_till_done()
+    return entry
+
+
+def watching() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "psm-freeze-watch"]
+
+
+async def test_watches_for_freezes_while_it_is_set_up(hass: HomeAssistant, tmp_path: Path) -> None:
+    """And tells about one that Home Assistant did not get over."""
+    folder = tmp_path / "psm_freezes"
+    folder.mkdir()
+    report = folder / "freeze-20261226-132631.txt"
+    report.write_text(
+        "Home Assistant stopped responding.\nBusy in: custom integration demo\n\n--- stack ---\n",
+        encoding="utf-8",
+    )
+    entry = await add_helper(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(watching()) == 1
+
+    [told] = hass.data["persistent_notification"].values()
+    assert "Busy in: custom integration demo" in told["message"]
+    assert report.name in told["message"] and "stack" not in told["message"]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await asyncio.sleep(0.2)
+    assert watching() == []
+
+
+async def test_stops_watching_when_home_assistant_stops(hass: HomeAssistant) -> None:
+    await add_helper(hass)
+    assert len(watching()) == 1
+    hass.bus.async_fire("homeassistant_stop")
+    await asyncio.sleep(0.2)
+    assert watching() == []

@@ -63,6 +63,22 @@ turns it off for that repository.
 The helper only answers administrators (and the add-on), and refuses to reload itself or any
 integration that ships with Home Assistant.
 
+## When Home Assistant freezes
+
+All integrations share one thread in Home Assistant, so one that never hands control back
+freezes everything, and Home Assistant's own log just ends. The helper watches for that,
+whether or not an integration was installed with this add-on. After about five seconds without
+a response it logs an error naming the integration that was running and the line it was at, and
+writes the full stack to `psm_freezes/freeze-<time>.txt` in the configuration directory. The
+latest 20 reports are kept. They hold file names, line numbers and source lines, not values.
+
+If Home Assistant recovers, the report says after how long. If it had to be restarted, a
+notification points to the report once it is back.
+
+It only watches: nothing is interrupted, disabled or restarted. The integration it names is the
+one that was running, which is nearly always the cause but not always the one at fault. A
+compiled library that blocks the whole interpreter also blocks the helper, and is not reported.
+
 ## Credentials
 
 Each repository gets its own credential, so one leak exposes one repository.
