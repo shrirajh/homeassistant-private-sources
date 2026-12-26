@@ -344,7 +344,7 @@ async def ask(root: Path, all_: list[Entry], server: harness.Server, state: Path
 
     job = {
         "server": server.as_job(), "folder": str(state / "code"), "state": str(state / "at"),
-        "instructions": INSTRUCTIONS, "summary": SUMMARY, "probe": harness.PROBE,
+        "instructions": INSTRUCTIONS, "summary": SUMMARY, "probe": harness.probe(),
         "categories": [{"id": n, "means": m} for n, m in {**CATEGORIES, "runs-code": "It runs "
                        "code or a program that somebody else decides on."}.items()],
         "units": [{"id": key, **u.job} for key, u in open_.items()],

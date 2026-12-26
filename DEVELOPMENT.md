@@ -196,8 +196,8 @@ The rules that it is built on, which a change must keep:
   and the quoted words have to be there.
 - **Nothing that it says removes anything.** What was found without it is shown as it was. There is no
   way for it to say that something is fine.
-- **It is tested each time,** with a file that has something plainly wrong in it (`PROBE`), after it has
-  read the code. If it has nothing to say about that either, its silence is worth nothing.
+- **It is tested each time,** with a file that has something plainly wrong in it, after it has read the
+  code. It is another one each time (`probe()` in `harness.py`). If it has nothing to say about that either, its silence is worth nothing.
 
 A change to what it is asked needs a higher `VERSION` in `harness.py`, or old answers are kept. The
 tests bring a server of their own that says what the test wants (`tests/test_ai.py`). They need

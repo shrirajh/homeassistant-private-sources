@@ -340,7 +340,7 @@ class Reviews:
         await asyncio.to_thread(_lay_out, code, texts)
         job = {
             "server": server.as_job(), "folder": str(code), "state": str(state),
-            "instructions": harness.INSTRUCTIONS, "probe": harness.PROBE,
+            "instructions": harness.INSTRUCTIONS, "probe": harness.probe(),
             "categories": [{"id": n, "means": m} for n, m in CATEGORIES.items()],
             "units": [{"id": i, **u.job} for i, u in open_.items()],
             "limits": {"turns": 24, "looks": 10, "at_once": _AT_ONCE, "findings": 25},

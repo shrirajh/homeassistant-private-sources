@@ -250,11 +250,14 @@ def test_the_report_can_be_read_by_somebody_who_knows_nothing_of_this() -> None:
         assert part in text, part
     assert "`````\n> 9 |" in text, "what is in there does not end the block"
     # And what a model has said, after all that and as what it is.
-    ai = {"message": "Sends it away", "range": {"start": {"line": 8, "character": 0}},
+    ai = {"message": "Sends it away", "code": "sends-out", "range": {"start": {"line": 8, "character": 0}},
           "data": {"file": "card.js", "package": None, "details": "It is sent to a server."}}  # fmt: skip
     longer = write(about, REVIEW, access, "enforced", excerpt, None, [ai])
     assert longer.index("## Findings") < longer.index("Nobody has checked this")
-    assert "### A1. Sends it away\n\nIt is sent to a server.\n\nAt card.js, line 9:" in longer
+    assert (
+        "### A1. Of the kind sends-out\n\n```\nSends it away: It is sent to a server.\n```\n"
+        in longer
+    )
     names = [one["name"] for one in findings(REVIEW)]
     assert len(names) == len(set(names)) and "flag:runs-text" in names
     one = write(about, REVIEW, access, "none", excerpt, "want:control:type:lock")

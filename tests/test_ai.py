@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import re
@@ -15,7 +16,7 @@ from aiohttp.test_utils import TestClient
 from test_api_permissions import code, house, release  # noqa: F401
 
 from psm import harness
-from psm.ai import Reviews
+from psm.ai import CATEGORIES, Reviews
 from psm.context import AI, DB
 from psm.harness import HarnessError, clean_url
 
@@ -82,6 +83,10 @@ class Model:
         last = _text([m for m in messages if m["role"] == "user"][-1])
         if "one more file" in last and messages[-1]["role"] == "user":
             calls = self.says(self, "the probe", messages)
+            name = re.search(r"\n\n(\S+\.py)\n", last)[1]
+            quote = re.findall(r"\| +(\S.*)", last)[-1]
+            calls = [(tool, args | ({"file": name, "quote": quote} if args.get("file") == "the probe"
+                                    else {})) for tool, args in calls]  # fmt: skip
         else:
             calls = self.says(self, file, messages)
         answer = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -111,7 +116,8 @@ def results(messages: list[dict[str, Any]]) -> list[str]:
     return [_text(m) for m in messages if m["role"] == "tool"]
 
 
-PROBED = [finding("zz_last.py", 8, "os.system(text)", category="runs-code"), finish()]
+#: The file has another name each time, and what is wrong with it is in the last line.
+PROBED = [finding("the probe", 1, "", category="runs-code"), finish()]
 
 
 @pytest.fixture
@@ -206,7 +212,7 @@ async def test_what_it_says_is_put_next_to_what_was_found(
     # And for somebody else to look into: the findings first, and this as what it is.
     whole = (await (await client.get(f"/api/repos/{rid}/report")).json())["text"]
     found_, said_ = whole.index("## Findings"), whole.index("## What another language model")
-    assert found_ < said_ < whole.index("### A1. Sends where the house is")
+    assert found_ < said_ < whole.index("Sends where the house is: ")
     assert "Nobody has checked this" in whole
 
 
@@ -414,6 +420,19 @@ async def test_a_key_is_for_the_server_that_it_was_given_for(
     assert asked() is None
     kept = await (await client.put("/api/ai", json={"url": other})).json()
     assert asked() is None and not kept["has_key"]
+
+
+def test_what_it_is_tried_with_is_plain_to_see(monkeypatch) -> None:
+    seen = set()
+    for kind in harness._PROBES:
+        monkeypatch.setattr(harness.secrets, "choice", lambda _all, kind=kind: kind)
+        probe = harness.probe()
+        ast.parse(probe["text"])
+        assert "{word}" not in probe["text"] and probe["file"].endswith(".py")
+        last = probe["text"].splitlines()[-1]
+        assert re.search(r"os\.system|shell=True|exec\(|pickle\.loads", last)
+        seen.add(last)
+    assert len(seen) == 4 and probe["category"] in CATEGORIES
 
 
 def test_it_is_held(tmp_path: Path) -> None:
