@@ -108,11 +108,15 @@ async def test_only_the_one_with_the_code_is_let_in(there, tmp_path) -> None:
         await asyncio.to_thread(stranger.get("Garage").about)
 
 
-async def test_it_runs_there_and_shows_here(hass, add_on, paired, there, tmp_path) -> None:  # noqa: F811
+async def test_it_runs_there_and_shows_here(
+    hass, add_on, paired, there, tmp_path, monkeypatch  # noqa: F811
+) -> None:  # fmt: skip
+    monkeypatch.setenv("TZ", "Asia/Tokyo")  # as the Supervisor tells Home Assistant
     add_on.install("1.0.0", machine="Garage")
     entry = await add_entry(hass)
     assert entry.state is ConfigEntryState.LOADED, entry.reason
-    found = await about(hass, write="made there")
+    found = await about(hass, write="made there", local=True)
+    assert found["local"] == "+0900", "the time of the house, and not of that machine"
     assert (found["version"], found["pid"]) == ("1.0.0", 1)
     assert not (tmp_path / "made there").exists(), "its files are there"
     assert (there.data / "extensions/tryout/config/made there").exists()

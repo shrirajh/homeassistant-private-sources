@@ -96,6 +96,8 @@ export interface Review {
   exact: boolean;
   permissions: Finding[];
   devices: Finding[];
+  /** Libraries that Home Assistant may use as well, and that it changes while it runs. */
+  changes: Finding[];
   hosts: Finding[];
   network: Finding[];
   programs: Finding[];

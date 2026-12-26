@@ -97,9 +97,12 @@ _PATHS: Final[tuple[tuple[str, str], ...]] = (
     ("/dev/video", "device:cameras"), ("/dev/dri", "device:gpu"), ("/dev/snd", "device:audio"),
     ("/dev/i2c", "device:pins"), ("/dev/gpio", "device:pins"), ("/dev/spidev", "device:pins"),
     ("/dev/bus/usb", "device:usb"), ("/dev/hidraw", "device:usb"),
+    ("/usr/local/share/ca-certificates", "changes:the system's certificates"),
 )  # fmt: skip
 _SERVICES: Final = {"hassio": "supervisor", "backup": "supervisor", "shell_command": "commands",
                     "python_script": "commands"}  # fmt: skip
+#: Everybody sets something in these, and only for how much is said.
+_THEIR_OWN_AFFAIR: Final = frozenset({"logging", "warnings"})
 _USERS_ONLY: Final = frozenset({"async_get_user", "async_get_users"})
 
 _URL = re.compile(
@@ -151,8 +154,8 @@ class Findings:
             self.add("uses", what, where)
         elif kind == "net":
             self.add("network", what, f"{where} ({why})")
-        elif kind == "unclear":
-            self.add("unclear", what, where)
+        elif kind in ("unclear", "changes"):
+            self.add(kind, what, where)
         else:
             self.add("permissions", said, f"{where} ({why})")
 
@@ -253,9 +256,20 @@ class _Reader(ast.NodeVisitor):
             return
         else:
             return
-        name = self._dotted(owner)
-        if name and name.startswith("homeassistant.") and name.count(".") >= 1:
-            self._findings.note("core", self._at(node), f"changes {name}.{target.attr}")
+        self._changed(owner, target.attr, node)
+
+    def _changed(self, owner: ast.AST, what: str, node: ast.AST) -> None:
+        name = self._dotted(owner) or ""
+        if name.startswith("homeassistant."):
+            self._findings.note("core", self._at(node), f"changes {name}{what and '.'}{what}")
+        elif self._is_elsewhere(owner) and name.partition(".")[0] not in _THEIR_OWN_AFFAIR:
+            self._findings.add("changes", name, self._at(node))
+
+    def _is_elsewhere(self, node: ast.AST) -> bool:
+        """Whether this is something out of a library, or a library itself."""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and node.id in self._means
 
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
@@ -310,9 +324,7 @@ class _Reader(ast.NodeVisitor):
             if domain in _SERVICES:
                 self._findings.note(_SERVICES[domain], where, f"uses actions of {domain}")
         if name in ("setattr", "builtins.setattr") and first is not None:
-            owner = self._dotted(first) or ""
-            if owner.startswith("homeassistant."):
-                self._findings.note("core", where, f"changes {owner}")
+            self._changed(first, "", node)
         if name in ("importlib.import_module", "__import__") and not isinstance(
             first, ast.Constant
         ):

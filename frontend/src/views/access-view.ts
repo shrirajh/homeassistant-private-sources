@@ -46,6 +46,7 @@ export function renderFindings(review: Review, wants = false) {
     listens: "waits for connections from others",
   };
   const nothingFound = !(
+    review.changes.length +
     review.hosts.length +
     review.network.length +
     review.programs.length +
@@ -62,7 +63,7 @@ export function renderFindings(review: Review, wants = false) {
       ${wants
         ? list("Opens", [...review.permissions, ...review.devices], (f) => f.opens ?? f.name)
         : nothing}
-      ${list("Contacts", review.hosts)}
+      ${list("Changes", review.changes)} ${list("Contacts", review.hosts)}
       ${list("Network", review.network, (f) => network[f.name] ?? f.name)}
       ${list("Runs programs", review.programs, (f) => (f.name === "?" ? "one named elsewhere" : f.name))}
       ${list("Uses Home Assistant's", review.uses)}

@@ -177,6 +177,31 @@ async def test_none_of_it_runs_and_none_of_it_can_do_harm(folder: Path, tmp_path
     assert any("odd.py" in places for places in unclear.values()) or "could not be read" in unclear
 
 
+async def test_what_changes_libraries_that_home_assistant_uses_too_stands_out(folder: Path) -> None:
+    """In a process of its own it would change its own copy, and nothing would come of it."""
+    write(
+        folder,
+        """
+        import logging
+        from tunnel.client import connector
+        from . import mine
+
+        def guard():
+            connector.Connector.handle = mine.guarded
+            mine.state = 1
+            self.thing = 2
+        """,
+    )
+    review = await read(folder)
+    assert review.of("changes") == {"tunnel.client.connector.Connector": ["__init__.py:7"]}
+    more = "Changing tunnel.client.connector.Connector, which Home Assistant may use as well"
+    given = {"network": {"internet": "all"}}
+    assert asks_for_more(review, given) == [more]
+    assert asks_for_more(review, {**given, "refused": ["tunnel.client.connector.Connector"]}) == []
+    write(folder, "PLACE = '/usr/local/share/ca-certificates'")
+    assert list((await read(folder)).of("changes")) == ["the system's certificates"]
+
+
 async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> None:
     """From an index of our own. The addresses of a cloud are mostly in the library."""
     data = io.BytesIO()

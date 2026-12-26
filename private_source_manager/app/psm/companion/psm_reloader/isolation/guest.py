@@ -379,6 +379,12 @@ def _is_glue(cls: type) -> bool:
     return bool(needed) and needed != ["hass"]
 
 
+def _is_asked_for(name: str, base: type) -> bool:
+    """Whether Home Assistant may call this on something of the extension's: what everybody may,
+    and what its own class ``base`` has itself and leaves to be filled in."""
+    return not name.startswith("_") or (hasattr(base, name) and not name.startswith("__"))
+
+
 class Runtime:
     """What the main process asks of this one, apart from the extension itself."""
 
@@ -393,6 +399,7 @@ class Runtime:
         self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
         files: Any, radio: Any, data: Any, mirror: Any,
     ) -> None:  # fmt: skip
+        await self.async_set_time_zone(there.config.time_zone)
         self.signals, self.files, self.radio = signals, files, radio
         from homeassistant import config_entries, core
         from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
@@ -449,6 +456,14 @@ class Runtime:
         """How much is logged is decided in the main process, and may change at any time."""
         for name, level in levels.items():
             logging.getLogger(name or None).setLevel(level)
+
+    @staticmethod
+    async def async_set_time_zone(name: str) -> None:
+        """That of the house, which Home Assistant keeps for the whole process."""
+        from homeassistant.util import dt
+
+        if (zone := await dt.async_get_time_zone(name)) is not None:
+            dt.set_default_time_zone(zone)
 
     def trust(self, authorities: list[str]) -> None:
         """Contexts are made while Home Assistant's code is loaded, and connections share them."""
@@ -551,8 +566,10 @@ class Runtime:
                   and not isinstance(v, (types.FunctionType, staticmethod, classmethod))
                   ]  # fmt: skip
         methods = {n: _kind_of(v) for n, v in own.items()
-                   if not n.startswith("_") and isinstance(v, types.FunctionType)}  # fmt: skip
+                   if _is_asked_for(n, base) and isinstance(v, types.FunctionType)}  # fmt: skip
         entity._psm_values, entity._psm_sent = values, {}
+        # What Home Assistant's classes note down for themselves, as when a scene was last used.
+        entity._psm_kept = tuple(f"_{c.__name__.lstrip('_')}__" for c in base.__mro__[:-1])
         # Home Assistant gives it this before it asks for anything, and here is where we ask.
         entity.hass = self.hass
         return {
@@ -565,7 +582,7 @@ class Runtime:
         kind = type(provider)
         base = next(c for c in kind.__mro__ if f"{c.__module__}.{c.__qualname__}" in _PROVIDERS)
         own = {n: v for c in reversed(kind.__mro__[: kind.__mro__.index(base)])
-               for n, v in vars(c).items() if not n.startswith("_")}  # fmt: skip
+               for n, v in vars(c).items() if _is_asked_for(n, base)}  # fmt: skip
         kept = dict(getattr(provider, "__dict__", {}))
         if dataclasses.is_dataclass(kind):
             kept.update({f.name: getattr(provider, f.name) for f in dataclasses.fields(kind)})
@@ -591,6 +608,9 @@ class Runtime:
                     now[name] = getattr(entity, name)
         for name in entity._psm_values:
             now[name] = getattr(entity, name)
+        for name, value in vars(entity).items():
+            if name.startswith(entity._psm_kept):
+                now[name] = value
         about = getattr(entity, "entity_description", None)
         if about is not None and about is not entity._psm_sent.get("described"):
             now["entity_description"] = self._description(about)
@@ -632,11 +652,13 @@ class Runtime:
         from homeassistant.helpers.entity import EntityPlatformState
 
         entity.hass, entity.entity_id, entity.platform = self.hass, entity_id, platform
+        entity.platform_data = platform.platform_data
         entity.registry_entry = registered
         entity._psm_there = there
-        entity._platform_state = EntityPlatformState.ADDED
+        entity._platform_state = EntityPlatformState.ADDING
         entity._verified_state_writable = True
         await entity.async_added_to_hass()
+        entity._platform_state = EntityPlatformState.ADDED
         self._write(entity)
 
     async def async_removed(self, entity: Any) -> None:

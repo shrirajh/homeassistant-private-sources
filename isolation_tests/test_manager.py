@@ -83,6 +83,8 @@ async def async_setup(hass, config):
             hass.http.register_view(Page())
         if places := call.data.get("reach"):
             found["reach"] = {{p: await reach(hass, p) for p in places}}
+        if call.data.get("local"):
+            found["local"] = __import__("time").strftime("%z")
         if path := call.data.get("exists"):
             found["exists"] = os.path.exists(path)
         if name := call.data.get("holds"):
@@ -108,11 +110,11 @@ async def async_setup(hass, config):
 async def async_setup_entry(hass, entry):
     if "{version}".endswith("broken"):
         raise RuntimeError("it is broken")
-    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
+    await hass.config_entries.async_forward_entry_setups(entry, ["sensor", "scene"])
     return True
 
 async def async_unload_entry(hass, entry):
-    return await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+    return await hass.config_entries.async_unload_platforms(entry, ["sensor", "scene"])
 """
 
 SENSOR = """
@@ -121,8 +123,34 @@ from homeassistant.components.sensor import SensorEntity
 class Version(SensorEntity):
     _attr_name, _attr_unique_id, _attr_native_value = "Tryout version", "version", "{version}"
 
+class Named(SensorEntity):
+    \"\"\"Whose name and unit come from translations, for which it has to know its platform.\"\"\"
+    _attr_has_entity_name, _attr_translation_key, _attr_unique_id = True, "named", "named"
+
+    async def async_added_to_hass(self):
+        assert "unit_of_measurement" in self._unit_of_measurement_translation_key
+        self._attr_native_value = f"{{self!r}} of {{self.platform_data.platform_name}}"
+
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([Version()])
+    async_add_entities([Version(), Named()])
+"""
+
+SCENE = """
+from homeassistant.components.scene import BaseScene
+from homeassistant.util import dt
+
+class Evening(BaseScene):
+    \"\"\"Home Assistant's own class counts, and leaves to this one what is to happen.\"\"\"
+    _attr_name, _attr_unique_id = "Tryout evening", "evening"
+
+    async def _async_activate(self, **kwargs):
+        self._async_record_activation()
+        self.async_write_ha_state()
+        zone = str(dt.get_default_time_zone())
+        self.hass.bus.async_fire("tryout_evening", {"zone": zone, "with": kwargs})
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([Evening()])
 """
 
 
@@ -147,6 +175,7 @@ class AddOn:
         text = CODE.format(version=version)
         (source / "__init__.py").write_text(text)
         (source / "sensor.py").write_text(SENSOR.format(version=version))
+        (source / "scene.py").write_text(SCENE)
         (source / "config_flow.py").write_text(
             "from homeassistant.config_entries import ConfigFlow\n\n\n"
             "class TryoutFlow(ConfigFlow, domain='tryout'):\n    VERSION = 1\n"
@@ -260,13 +289,48 @@ async def test_one_that_is_new_is_there_without_a_restart(hass, add_on) -> None:
     assert (await add_entry(hass)).state is ConfigEntryState.LOADED
 
 
-async def test_one_from_the_configuration_file_goes_on_with_that(hass, add_on) -> None:
+async def test_one_from_the_configuration_file_goes_on_with_that(hass, add_on, tmp_path) -> None:
+    from homeassistant.util.yaml import load_yaml
+
+    (tmp_path / "some.yaml").write_text(
+        "tryout: {colour: red, sizes: [1, {deep: x}], more: {a: b}}"
+    )
+    config = load_yaml(str(tmp_path / "some.yaml"))
+    assert type(config["tryout"]) is not dict, "but of a kind that knows where it was written"
     add_on.install("1.0.0")
-    assert await async_setup_component(hass, "tryout", {"tryout": {"colour": "red"}})
+    assert await async_setup_component(hass, "tryout", config)
     add_on.install("2.0.0")
     await helper().async_reload_integration(hass, "tryout")
     found = await about(hass)
-    assert (found["version"], found["yaml"]) == ("2.0.0", {"colour": "red"})
+    assert found["version"] == "2.0.0"
+    assert found["yaml"] == {"colour": "red", "sizes": [1, {"deep": "x"}], "more": {"a": "b"}}
+
+
+async def test_it_knows_the_time_of_the_house_and_what_is_asked_of_its_entities(
+    hass, add_on
+) -> None:
+    """What Home Assistant's own classes ask of it by a name with an underscore, too."""
+    await hass.config.async_update(time_zone="Pacific/Auckland")
+    heard = []
+    hass.bus.async_listen("tryout_evening", lambda e: heard.append(e.data))
+    add_on.install("1.0.0")
+    await add_entry(hass)
+    [named] = [s for s in hass.states.async_all("sensor") if s.state != "1.0.0"]
+    assert named.state == "<entity unknown.unknown=unknown> of tryout", "as it is still being added"
+
+    async def activate() -> dict:
+        heard.clear()
+        what = {"entity_id": "scene.tryout_evening", "transition": 2}
+        await hass.services.async_call("scene", "turn_on", what, blocking=True)
+        await until(lambda: heard)
+        return heard[0]
+
+    assert await activate() == {"zone": "Pacific/Auckland", "with": {"transition": 2.0}}
+    assert hass.states.get("scene.tryout_evening").state != "unknown", "Home Assistant's part"
+    await hass.config.async_update(time_zone="Europe/Paris")
+    async with asyncio.timeout(5):
+        while (await activate())["zone"] != "Europe/Paris":
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.parametrize("isolated_first", [True, False])

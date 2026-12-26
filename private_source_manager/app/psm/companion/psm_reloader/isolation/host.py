@@ -7,6 +7,7 @@ import contextlib
 import functools
 import inspect
 import logging
+import os
 import signal
 import socket
 import sys
@@ -24,7 +25,11 @@ from homeassistant.config_entries import (
     ConfigFlow,
     OptionsFlow,
 )
-from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED
+from homeassistant.const import (
+    EVENT_CORE_CONFIG_UPDATE,
+    EVENT_STATE_CHANGED,
+    EVENT_STATE_REPORTED,
+)
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import dispatcher, entity_platform
@@ -194,6 +199,9 @@ class Extension:
                 )
                 if _authorities:
                     runtime.trust(list(_authorities))
+                link.undo.add(
+                    self.hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, self._configured)
+                )
                 teach(link, self.hass)
                 self._loaded.clear()
                 if self._setup is not None:
@@ -289,6 +297,7 @@ class Extension:
                 config=self.hass.config.config_dir, code=self.code, access=self.access,
                 wanted=[*self._remote, *allowed.remote(self.access)], room=room,
                 authorities=authorities,
+                time_zone=os.environ.get("TZ") or self.hass.config.time_zone,
             )  # fmt: skip
         except MachineError as err:
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
@@ -328,6 +337,13 @@ class Extension:
             (EVENT_STATE_REPORTED, reported, {"event_filter": callback(lambda _data: True)}),
         ):
             link.undo.add(self.hass.bus.async_listen(kind, tell, **more))
+
+    @callback
+    def _configured(self, event: Event) -> None:
+        if self.runtime is not None and (zone := event.data.get("time_zone")):
+            self.hass.async_create_background_task(
+                self.runtime.async_set_time_zone(zone), f"psm-time-zone-{self.domain}"
+            )
 
     @callback
     def _watch_entry(self, change: Any, entry: ConfigEntry) -> None:

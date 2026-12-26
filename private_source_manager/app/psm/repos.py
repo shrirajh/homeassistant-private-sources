@@ -879,7 +879,13 @@ class RepositoryStore:
                        if n not in access.get(kind, ())}  # fmt: skip
             refused |= {h for h in wants["network"]["hosts"]
                         if h not in (access.get("network") or {}).get("hosts", ())}  # fmt: skip
+            refused |= set(review.of("changes"))  # which has no effect on Home Assistant from there
             access = {**access, "refused": sorted(refused)}
+        elif repo.access is None and review.of("changes"):
+            # Where that is to run is not for us to decide: something that guards Home Assistant
+            # would do nothing in a process of its own, and inside there is nothing it may not do.
+            only = Review({"changes": review.of("changes")})
+            raise AsksForMore(repo.slug, target.version, asks_for_more(only, {}))
         elif repo.access is None:
             access = {**wants, "permissions": [], "refused": wants["permissions"]}
         elif more := asks_for_more(review, repo.access):

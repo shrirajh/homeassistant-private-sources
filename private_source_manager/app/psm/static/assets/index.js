@@ -394,11 +394,11 @@
 `)}>
                 ${u(c)} <span class="hint">${c.places[0]??""}</span>
               </div>`)}
-          </dd>`:l,a={web:"talks to web servers",other:"opens connections of its own",lan:"looks around in the home network",given:"an address that you enter",listens:"waits for connections from others"},i=!(t.hosts.length+t.network.length+t.programs.length+t.unclear.length+t.uses.length+t.rights.length+t.packages.length+t.permissions.length+t.devices.length);return r`
+          </dd>`:l,a={web:"talks to web servers",other:"opens connections of its own",lan:"looks around in the home network",given:"an address that you enter",listens:"waits for connections from others"},i=!(t.changes.length+t.hosts.length+t.network.length+t.programs.length+t.unclear.length+t.uses.length+t.rights.length+t.packages.length+t.permissions.length+t.devices.length);return r`
     <dl>
       ${s(t.exact?"May":"Rights",t.rights)}
       ${e?s("Opens",[...t.permissions,...t.devices],n=>n.opens??n.name):l}
-      ${s("Contacts",t.hosts)}
+      ${s("Changes",t.changes)} ${s("Contacts",t.hosts)}
       ${s("Network",t.network,n=>a[n.name]??n.name)}
       ${s("Runs programs",t.programs,n=>n.name==="?"?"one named elsewhere":n.name)}
       ${s("Uses Home Assistant's",t.uses)}
@@ -577,6 +577,7 @@
               of its own, and without that it runs inside Home Assistant, where it can do anything.
               Install or update the helper on the Settings tab first.
             </div>`}
+        ${o&&s.changes.length?this.renderChanges(t,s,e):l}
         ${At(s,!o)}
         ${o?r`<psm-access
               .options=${this.options}
@@ -594,7 +595,19 @@
               ${u}
             </div>`}
       </div>
-    `}wanted(t,e){const s=t.access;if(!s)return e.suggested;const a=(i=[],n=[])=>[...new Set([...i,...n])];return{permissions:a(s.permissions,e.suggested.permissions),devices:a(s.devices,e.suggested.devices),network:{...s.network,hosts:a(s.network?.hosts,e.suggested.network.hosts)}}}renderRepo(t){const e=this.expanded===t.id,s=this.busy===t.id;return r`
+    `}renderChanges(t,e,s){return r`
+      <div class="banner warn">
+        It changes ${e.changes.map(a=>a.name).join(", ")} while it runs, which Home
+        Assistant may use as well. In a process of its own it changes only its own copy. If it is
+        there to guard or to alter Home Assistant, <b>it does nothing there</b>, even if it says that
+        it is running. Inside Home Assistant it works, and nothing limits what it can do.
+        <div class="actions">
+          <button ?disabled=${this.busy!==""} @click=${()=>this.installInside(t,s)}>
+            Run it inside Home Assistant
+          </button>
+        </div>
+      </div>
+    `}installInside(t,e){this.act(t.id,async()=>{await d.repos.patch(t.id,{isolated:!1});const s=await d.repos.install(t.id,e);return this.asking=void 0,s},s=>this.installed(t,s))}wanted(t,e){const s=t.access;if(!s)return e.suggested;const a=(i=[],n=[])=>[...new Set([...i,...n])];return{permissions:a(s.permissions,e.suggested.permissions),devices:a(s.devices,e.suggested.devices),network:{...s.network,hosts:a(s.network?.hosts,e.suggested.network.hosts)}}}renderRepo(t){const e=this.expanded===t.id,s=this.busy===t.id;return r`
       <div class="card">
         <div class="row">
           <div class="grow">

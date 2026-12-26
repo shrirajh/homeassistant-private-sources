@@ -248,6 +248,15 @@ _READS: Final[dict[str, Callable]] = {
 _PLAIN: Final = (dict, list)
 
 
+def _is_plain(value: Any) -> bool:
+    """Those from a YAML file are of kinds that also know where they were written."""
+    kind = type(value)
+    return kind in _PLAIN or (isinstance(value, _PLAIN) and kind.__module__ == _WRITTEN)
+
+
+_WRITTEN: Final = "annotatedyaml.objects"
+
+
 def _no(name: str) -> Any:
     raise AttributeError(name)
 
@@ -1217,7 +1226,7 @@ class Link:
         if count == _OFTEN and op == _GET and self._host:
             self._hot.setdefault(type(owner), set()).add(what[2])
         if op == _CONTENTS:
-            if type(owner) not in _PLAIN:
+            if not _is_plain(owner):
                 raise TypeError(f"{type(owner).__name__} is not a plain container")
             return owner.copy() if len(owner) <= _LARGE else None
         if op == _INVOKE:

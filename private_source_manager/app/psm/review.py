@@ -112,7 +112,7 @@ class Review:
                 for n in DEVICES if n in self.of("devices")
             ],
             **{kind: listed(kind) for kind in
-               ("hosts", "network", "programs", "unclear", "uses", "rights")},
+               ("changes", "hosts", "network", "programs", "unclear", "uses", "rights")},
             "packages": [p.as_dict() for p in self.packages],
             "suggested": suggest(self),
         }  # fmt: skip
@@ -214,6 +214,8 @@ def asks_for_more(review: Review, access: dict[str, Any]) -> list[str]:
         for name, opens in names.items()
         if name in review.of(kind) and name not in access.get(kind, ()) and name not in refused
     ]
+    more += [f"Changing {name}, which Home Assistant may use as well"
+             for name in review.of("changes") if name not in refused]  # fmt: skip
     network = access.get("network") or {}
     if network.get("internet") == "listed":
         allowed = [*network.get("hosts", ()), *refused]
@@ -267,6 +269,7 @@ class Reviewer:
             review.iot_class = next((m["iot_class"] for m in manifests if m.get("iot_class")), None)
             review.packages = _requirements(manifests)
             found = await asyncio.gather(*(self._read_package(p) for p in review.packages))
+            _drop_own(review)
             for package, one in zip(review.packages, found, strict=True):
                 _merge(review.found, one, label=f"{package.name} {package.version}")
         return review
@@ -331,6 +334,19 @@ class Reviewer:
         self._cache.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(found), encoding="utf-8")
         return found
+
+
+def _drop_own(review: Review) -> None:
+    """What it changes in a library that it brings along itself is between the two of them."""
+    own = [re.sub(r"[-_.]", "", p.name).lower() for p in review.packages]
+
+    def is_own(changed: str) -> bool:
+        library = changed.partition(".")[0].replace("_", "").lower()
+        return any(library in name for name in own)
+
+    changes = review.found.pop("changes", {})
+    if kept := {name: places for name, places in changes.items() if not is_own(name)}:
+        review.found["changes"] = kept
 
 
 def _without_extras(

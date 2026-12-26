@@ -270,6 +270,7 @@ export class ReposView extends LitElement {
               of its own, and without that it runs inside Home Assistant, where it can do anything.
               Install or update the helper on the Settings tab first.
             </div>`}
+        ${held && review.changes.length ? this.renderChanges(repo, review, ref) : nothing}
         ${renderFindings(review, !held)}
         ${held
           ? html`<psm-access
@@ -290,6 +291,36 @@ export class ReposView extends LitElement {
             </div>`}
       </div>
     `;
+  }
+
+  /** Something that is only of use inside Home Assistant, or meant for itself. */
+  private renderChanges(repo: Repo, review: Review, ref?: string) {
+    return html`
+      <div class="banner warn">
+        It changes ${review.changes.map((c) => c.name).join(", ")} while it runs, which Home
+        Assistant may use as well. In a process of its own it changes only its own copy. If it is
+        there to guard or to alter Home Assistant, <b>it does nothing there</b>, even if it says that
+        it is running. Inside Home Assistant it works, and nothing limits what it can do.
+        <div class="actions">
+          <button ?disabled=${this.busy !== ""} @click=${() => this.installInside(repo, ref)}>
+            Run it inside Home Assistant
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private installInside(repo: Repo, ref?: string) {
+    void this.act(
+      repo.id,
+      async () => {
+        await api.repos.patch(repo.id, { isolated: false });
+        const result = await api.repos.install(repo.id, ref);
+        this.asking = undefined;
+        return result;
+      },
+      (result) => this.installed(repo, result),
+    );
   }
 
   /** What it has, and what is new on top of that. */

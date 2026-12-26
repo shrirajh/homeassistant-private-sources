@@ -323,6 +323,24 @@ async def test_an_update_that_wants_more_waits_for_somebody(
     assert store.get(repo.id).installed_version == "v1.2.0"
 
 
+async def test_one_that_changes_home_assistant_from_inside_waits_for_a_decision(
+    store: RepositoryStore, targets: Targets, source: Path
+) -> None:
+    """It may be a guard, that would do nothing in a process of its own and say all is well."""
+    store._reviewer = Reads({"changes": {"tunnel.Connector": ["patch.py:3"]}})
+    repo = await store.add(source.as_uri())
+    with pytest.raises(AsksForMore, match=r"Changing tunnel\.Connector"):
+        await store.install(repo.id)
+    assert not places(targets)[0].exists()
+    store.update_settings(repo.id, isolated=False)
+    await store.install(repo.id)
+    assert not store.get(repo.id).isolation_active and places(targets)[0].is_dir()
+    store.update_settings(repo.id, isolated=True)
+    await store.install(repo.id, access={"permissions": [], "devices": [], "network": {}})
+    assert store.get(repo.id).isolation_active, "somebody has seen it, and wants it so"
+    await store.install(repo.id)
+
+
 async def test_the_minimum_age_is_for_its_packages_too(
     store: RepositoryStore, source: Path
 ) -> None:

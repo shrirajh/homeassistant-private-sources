@@ -223,6 +223,7 @@ class Machines:
 async def async_worker(
     machine: Machine, run: Callable[..., Any], *, domain: str, config: str, code: Path,
     access: dict[str, Any], wanted: list[str], room: str, authorities: list[str],
+    time_zone: str,
 ) -> tuple[ssl.SSLSocket, RemoteWorker, str]:  # fmt: skip
     """A process over there: the connection to it, and where its web server is to be found."""
 
@@ -237,7 +238,8 @@ async def async_worker(
         return machine.ask(
             {"do": "worker", "domain": domain, "config": config, "access": access,
              "wanted": wanted, "requirements": manifest.get("requirements") or [],
-             "home_assistant": __version__, "authorities": authorities},
+             "home_assistant": __version__, "authorities": authorities,
+             "time_zone": time_zone},
             agent.pack(folder), patience=_START,
         )  # fmt: skip
 

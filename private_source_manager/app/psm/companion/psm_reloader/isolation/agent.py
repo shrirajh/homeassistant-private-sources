@@ -393,7 +393,7 @@ class Agent:
     def _work(
         self, visitor: ssl.SSLSocket, tell: int, code: bytes, *, domain: str, config: str,
         access: dict[str, Any], wanted: list[str], requirements: list[str], home_assistant: str,
-        authorities: list[str] | None = None,
+        authorities: list[str] | None = None, time_zone: str = "UTC",
     ) -> None:  # fmt: skip
         """Become the process of an extension. Does not return."""
         from homeassistant.const import __version__
@@ -459,7 +459,8 @@ class Agent:
         self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))
         environment = _trusting(room, authorities or [])
         missing = confine.confine(str(room), limits, apart=True)
-        os.environ.update(environment)
+        os.environ.update(environment, TZ=time_zone)
+        time.tzset()
         send(visitor, {"name": name, "pid": pid, "missing": missing, "web": str(room / "web")})
         visitor.settimeout(None)
         sys.path.insert(0, str(packages))
