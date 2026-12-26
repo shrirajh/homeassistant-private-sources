@@ -36,13 +36,16 @@ from pathlib import Path
 from typing import Any, Final
 
 from . import access as allowed
-from . import confine, nursery
+from . import confine, gate, network, nursery
 
 PORT: Final = 8127
 #: Of what is said here before the link takes over. Goes up when that changes.
 SPEAKS: Final = 1
 _LARGEST: Final = 100 << 20
 _GRACE: Final = 3.0  # seconds to end by itself, once its connection is gone
+_LOOK_EVERY: Final = 1.0
+#: It is not to be changed from outside while it is still arranging its own files.
+_SETTLED: Final = 3.0
 _KEPT_WORDS: Final = 8000
 
 
@@ -127,6 +130,14 @@ class _Kept:
     connection: socket.socket
     pid: int
     held: int
+    name: str
+    #: The process that decides where it may connect to, and their group, if it is limited.
+    gate: tuple[int, str] | None
+    since: float
+    #: What it is confined to, and how that looked the last time. The first look always finds a
+    #: difference, for something may have changed while it was starting.
+    limits: dict[str, Any] | None = None
+    seen: tuple | None = None
     #: Since when nobody is at the other end.
     lonely_since: float | None = None
 
@@ -139,6 +150,7 @@ class Agent:
         #: and their process.
         self._arriving: dict[int, tuple[Any, socket.socket, int]] = {}
         self._workers: list[_Kept] = []
+        self._looked = 0.0
 
     # --- who is there ------------------------------------------------------------------
 
@@ -190,7 +202,8 @@ class Agent:
                 if worker.lonely_since is None:
                     watch.register(worker.connection, select.POLLRDHUP)
             lonely = any(w.lonely_since is not None for w in self._workers)
-            happened = {descriptor for descriptor, _ in watch.poll(500 if lonely else None)}
+            patience = 500 if lonely else 1000 * _LOOK_EVERY if self._workers else None
+            happened = {descriptor for descriptor, _ in watch.poll(patience)}
             # All of it before any of it is acted upon: a number that is closed is given out again.
             arrived = happened & self._arriving.keys()
             ended = [w for w in self._workers if w.held in happened]
@@ -208,18 +221,44 @@ class Agent:
                     confine.send_signal(worker.held, signal.SIGUSR1)  # says what it is doing
                     time.sleep(0.2)
                     confine.send_signal(worker.held, signal.SIGKILL)
+            if time.monotonic() - self._looked > _LOOK_EVERY:
+                self._looked = time.monotonic()
+                self._look()
+
+    def _look(self) -> None:
+        """New devices, and files that are to stay hidden: what ``nursery`` is told to do by Home
+        Assistant at home."""
+        for worker in self._workers:
+            if time.monotonic() - worker.since < _SETTLED:
+                continue
+            if worker.limits is None:
+                with contextlib.suppress(OSError, ValueError):
+                    worker.limits = json.loads(self._kept(worker.name, "limits").read_text())
+            if worker.limits is None:
+                continue
+            now = confine.watched(worker.limits["limits"])
+            if now != worker.seen:
+                worker.seen = now
+                nursery.put_right(worker.pid, worker.limits["room"], worker.limits["limits"],
+                                  lambda: None)  # fmt: skip
 
     def _stop(self, *_: Any) -> None:
         """None of them is to go on with nobody looking after it."""
         for worker in self._workers:
             with contextlib.suppress(OSError):
                 confine.send_signal(worker.held, signal.SIGKILL)
+            if worker.gate is not None:
+                os.waitpid(worker.pid, 0)  # or their group is not empty
+                gate.end(*worker.gate)
         os._exit(0)
 
     def _see_off(self, worker: _Kept) -> None:
         self._workers.remove(worker)
         _, status = os.waitpid(worker.pid, 0)
         os.close(worker.held)
+        if worker.gate is not None:
+            gate.end(*worker.gate)
+        shutil.rmtree(self._kept(worker.name), ignore_errors=True)
         # We have the connection open as well, and it is over when both of us are done with it.
         with contextlib.suppress(OSError):
             worker.connection.shutdown(socket.SHUT_RDWR)
@@ -257,7 +296,10 @@ class Agent:
         os.waitpid(child, 0)
         if text:
             about = json.loads(text)
-            self._workers.append(_Kept(connection, about["pid"], confine.hold(about["pid"])))
+            self._workers.append(
+                _Kept(connection, about["pid"], confine.hold(about["pid"]), about["name"],
+                      about["gate"], time.monotonic())
+            )  # fmt: skip
         else:
             connection.close()
 
@@ -279,7 +321,7 @@ class Agent:
                 send(visitor, {"error": f"{type(err).__name__}: {err}"})
                 raise
         else:
-            {"about": self._about, "web": self._web, "ended": self._ended,
+            {"about": self._about, "web": self._web, "ended": self._ended, "state": self._state,
              "update": self._update}[do](visitor, more, **what)  # fmt: skip
         with contextlib.suppress(OSError, ValueError):  # it may be closed already
             visitor.unwrap()
@@ -319,6 +361,11 @@ class Agent:
         send(visitor, {})
         asyncio.run(splice(visitor, inside))
 
+    def _state(self, visitor: ssl.SSLSocket, _more: bytes, *, name: str, pid: int) -> None:
+        """How one is doing."""
+        turned_away = gate.ask(self._kept(name, "gate"))
+        send(visitor, {"memory": nursery.memory(pid), "turned_away": turned_away})
+
     def _ended(self, visitor: ssl.SSLSocket, _more: bytes, *, name: str, pid: int) -> None:
         """What became of one."""
         code = None
@@ -336,13 +383,17 @@ class Agent:
         send(visitor, {"code": code, "words": words.decode("utf-8", "replace")})
 
     def _room(self, name: str) -> Path:
-        if not name.replace("-", "").isalnum():
-            raise ValueError("not a name")
-        return self._data / "rooms" / name
+        """Where it may write."""
+        return self._data / "rooms" / _checked(name)
+
+    def _kept(self, name: str, *what: str) -> Path:
+        """What is about it, and none of its business."""
+        return self._data.joinpath("kept", _checked(name), *what)
 
     def _work(
         self, visitor: ssl.SSLSocket, tell: int, code: bytes, *, domain: str, config: str,
         access: dict[str, Any], wanted: list[str], requirements: list[str], home_assistant: str,
+        authorities: list[str] | None = None,
     ) -> None:  # fmt: skip
         """Become the process of an extension. Does not return."""
         from homeassistant.const import __version__
@@ -369,15 +420,30 @@ class Agent:
             send(visitor, {"error": trouble})
             return
 
+        self._kept(name).mkdir(parents=True)
+        limited, watched_by = access.get("network") or {}, None
+        if network.rules(limited) is not None:
+            # Before it has namespaces of its own, for that one stays outside.
+            def leave() -> None:
+                visitor.close()
+                os.close(tell)
+
+            watched_by = gate.Gate(f"psm-{name}", limited, self._kept(name, "gate"), leave)
         if not confine.own_namespaces():
+            if watched_by is not None:
+                watched_by.close()
             send(visitor, {"error": "it has to run as root, with all rights (privileged)"})
             return
         told, telling = os.pipe()
         if (child := os.fork()) != 0:
             # Only here is it known under the number that everybody else has for it.
             os.write(telling, str(child).encode())
-            os.write(tell, (json.dumps({"pid": child}) + "\n").encode())
+            of_gate = (watched_by.pid, watched_by.group) if watched_by is not None else None
+            about = {"pid": child, "name": name, "gate": of_gate}
+            os.write(tell, (json.dumps(about) + "\n").encode())
             os._exit(0)
+        if watched_by is not None:
+            network.enter(watched_by.group)
         os.close(tell)
         pid = int(os.read(told, 20))
         os.close(told)
@@ -388,17 +454,36 @@ class Agent:
         os.dup2(said, 2)
         limits = allowed.limits(access, config, domain, f"{config}/{inside}/custom_components/"
                                                         f"{domain}")  # fmt: skip
-        limits["hidden"] += [str(self._data / n) for n in ("agent.key", "pairing", "ended")]
+        limits["hidden"] += [str(self._data / n) for n in ("agent.key", "pairing", "ended", "kept")]
         limits["hidden"] += [str(p) for p in own.parent.iterdir() if p != own]
+        self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))
+        environment = _trusting(room, authorities or [])
         missing = confine.confine(str(room), limits, apart=True)
-        if (access.get("network") or {}).get("internet", "all") != "all":
-            missing.append("the network of another machine is not limited")
+        os.environ.update(environment)
         send(visitor, {"name": name, "pid": pid, "missing": missing, "web": str(room / "web")})
         visitor.settimeout(None)
         sys.path.insert(0, str(packages))
         nursery.settle_in(domain)
         guest.work(visitor, domain, f"{config}/{inside}", wanted)
         os._exit(0)
+
+
+def _checked(name: str) -> str:
+    if not name.replace("-", "").isalnum():
+        raise ValueError("not a name")
+    return name
+
+
+def _trusting(room: Path, authorities: list[str]) -> dict[str, str]:
+    """For libraries that do not ask Home Assistant whom to trust, but look into a file."""
+    if not authorities:
+        return {}
+    import certifi
+
+    usual = Path(os.environ.get("REQUESTS_CA_BUNDLE") or certifi.where())
+    bundle = room / "authorities.pem"
+    bundle.write_text("\n".join([usual.read_text("utf-8"), *authorities]), encoding="utf-8")
+    return {"REQUESTS_CA_BUNDLE": str(bundle), "SSL_CERT_FILE": str(bundle)}
 
 
 def _install(requirements: list[str], packages: Path) -> str | None:

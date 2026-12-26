@@ -577,7 +577,7 @@ def _agent_command(about: dict[str, Any]) -> str | None:
     image = f"ghcr.io/home-assistant/home-assistant:{about['home_assistant']}"
     return (
         "docker run -d --name psm-agent --restart unless-stopped --privileged --network host "
-        f"-v psm-agent:/data --entrypoint sh {image} -c '{fetch}'"
+        f"-v psm-agent:/data -v /dev:/dev --entrypoint sh {image} -c '{fetch}'"
     )
 
 

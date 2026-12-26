@@ -107,9 +107,13 @@ def run() -> None:
         given = group.table.descriptors if group else []
         socket.send_fds(control, [json.dumps(answer).encode()], given)
     # Home Assistant is gone, and nobody is left to look after them.
-    for child in children:
+    for child, group in children.items():
         with contextlib.suppress(ProcessLookupError):
             os.kill(child, signal.SIGKILL)
+        if group is not None:
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(child, 0)
+            group.close()
 
 
 def _make(
@@ -117,12 +121,9 @@ def _make(
     reach: dict[str, Any] | None, **what: Any,
 ) -> dict:  # fmt: skip
     """Another worker."""
-    group, open_ = None, []
+    group = None
     if reach is not None:
-        try:
-            group = network.Group(f"psm-{os.getpid()}-{secrets.token_hex(4)}", **reach)
-        except OSError as err:
-            open_ = [f"the network stays open ({err})"]
+        group = network.Group(f"psm-{os.getpid()}-{secrets.token_hex(4)}", **reach)
     told, tell = os.pipe()
     if (first := os.fork()) == 0:
         os.close(told)
@@ -133,7 +134,7 @@ def _make(
             for one in (group, *children.values()):
                 if one is not None:
                     one.table.close()
-            _grow_up(*descriptors, tell, open_=open_, **what)
+            _grow_up(*descriptors, tell, **what)
         except BaseException as err:
             with contextlib.suppress(OSError):
                 os.write(tell, json.dumps({"error": f"{type(err).__name__}: {err}"}).encode())
@@ -157,17 +158,30 @@ def _make(
 def _put_right(control: socket.socket, _children: Any, _descriptors: list[int], *,
                workers: list[tuple[int, str, dict]]) -> dict:  # fmt: skip
     for pid, room, limits in workers:
-        # One each, for whoever has gone in there stays there.
-        if (child := os.fork()) == 0:
-            control.close()
-            try:
-                confine.put_right(pid, room, limits)
-            except Exception as err:
-                sys.stderr.write(f"Could not hide files from process {pid} again: {err}\n")
-            finally:
-                os._exit(0)
-        os.waitpid(child, 0)
+        put_right(pid, room, limits, control.close)
     return {}
+
+
+def put_right(pid: int, room: str, limits: dict, leave: Callable[[], None]) -> None:
+    """In a process for each, for whoever has gone in there stays there."""
+    if (child := os.fork()) == 0:
+        leave()
+        try:
+            confine.put_right(pid, room, limits)
+        except Exception as err:
+            if os.path.exists(f"/proc/{pid}/root"):  # and it has not just ended
+                sys.stderr.write(f"Could not hide files from process {pid} again: {err}\n")
+        finally:
+            os._exit(0)
+    os.waitpid(child, 0)
+
+
+def memory(pid: int) -> int | None:
+    """Bytes, with its share of what it has in common with others."""
+    with contextlib.suppress(OSError, ValueError, StopIteration):
+        lines = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
+        return int(next(x for x in lines if x.startswith("Pss:")).split()[1]) * 1024
+    return None
 
 
 def _ended(_control: socket.socket, children: dict[int, network.Group | None],
@@ -186,7 +200,7 @@ _DO: Final = {"make": _make, "put right": _put_right, "ended": _ended}
 
 def _grow_up(
     link: int, says: int, tell: int, *, domain: str, code: str, room: str, wanted: list[str],
-    limits: dict | None, environment: dict[str, str], open_: list[str],
+    limits: dict | None, environment: dict[str, str],
 ) -> None:  # fmt: skip
     """From here on this is the extension's process. Does not return."""
     from . import guest
@@ -199,7 +213,6 @@ def _grow_up(
         os._exit(0)
     os.dup2(says, 2)
     missing = [] if limits is None else confine.confine(room, limits, apart=apart)
-    missing += open_
     os.write(tell, (json.dumps({"missing": missing}) + "\n").encode())
     os.close(tell)
     os.environ.update(environment)
@@ -272,13 +285,6 @@ class Worker:
         os.close(self._held)
         with contextlib.suppress(NurseryError):
             return (await self._nursery.async_ask("ended", pid=self.pid, begin=False))["code"]
-        return None
-
-    def memory(self) -> int | None:
-        """Bytes, with its share of what it has in common with others."""
-        with contextlib.suppress(OSError, ValueError, StopIteration):
-            lines = Path(f"/proc/{self.pid}/smaps_rollup").read_text().splitlines()
-            return int(next(x for x in lines if x.startswith("Pss:")).split()[1]) * 1024
         return None
 
 

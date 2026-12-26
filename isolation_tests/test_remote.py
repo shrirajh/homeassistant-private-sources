@@ -7,6 +7,7 @@ import asyncio
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +21,7 @@ from isolation import agent
 from isolation.machines import MachineError, Machines
 from test_manager import about, add_entry, add_on, hass, helper  # noqa: F401
 
-from conftest import HELPER, until
+from conftest import HELPER, certificate, until
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -123,6 +124,52 @@ async def test_it_runs_there_and_shows_here(hass, add_on, paired, there, tmp_pat
     await helper().async_reload_integration(hass, "tryout")
     assert (await about(hass))["version"] == "2.0.0"
     assert (there.data / "extensions/tryout/config/made there").exists(), "and stay there"
+
+
+@pytest.mark.parametrize("machine", [None, "Garage"])
+async def test_a_device_that_is_plugged_in_later_is_there(
+    machine: str | None,
+    hass,
+    add_on,
+    paired,  # noqa: F811
+) -> None:
+    device = "/dev/ttyPSMTEST0"
+    add_on.install("1.0.0", machine=machine, access={"devices": ["serial"]})
+    await add_entry(hass)
+
+    async def there() -> bool:
+        return (await about(hass, exists=device))["exists"]
+
+    async def becomes(what: bool) -> None:
+        async with asyncio.timeout(20):
+            while await there() is not what:
+                await asyncio.sleep(0.1)
+
+    assert not await there()
+    os.mknod(device, stat.S_IFCHR | 0o600, os.makedev(1, 3))
+    try:
+        await becomes(True)
+    finally:
+        os.unlink(device)
+    await becomes(False)
+
+
+async def test_certificates_are_trusted_there_by_libraries_too(
+    hass,
+    add_on,
+    paired,
+    tmp_path,  # noqa: F811
+) -> None:
+    kept = tmp_path / "psm_certificates"
+    kept.mkdir()
+    certificate("mine", tmp_path)
+    pem = (tmp_path / "mine.crt").read_text()
+    (kept / "mine.pem").write_text(pem)
+    add_on.install("1.0.0", machine="Garage")
+    await add_entry(hass)
+    for name in ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE"):
+        held = (await about(hass, holds=name))["holds"]
+        assert pem.strip() in held and held.count("BEGIN CERTIFICATE") > 50, "besides the usual"
 
 
 async def test_a_page_of_its_is_reached_through_home_assistant(

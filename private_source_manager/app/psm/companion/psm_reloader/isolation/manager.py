@@ -28,8 +28,8 @@ AGENT_PATH: Final = "/api/psm_reloader/agent.pyz"
 
 
 class Manager:
-    def __init__(self, hass: HomeAssistant, environment: Any) -> None:
-        self._hass, self._environment = hass, environment
+    def __init__(self, hass: HomeAssistant, environment: Any, authorities: Any) -> None:
+        self._hass, self._environment, self._authorities = hass, environment, authorities
         self._folder = Path(hass.config.path(FOLDER))
         self.extensions: dict[str, host.Extension] = {}
         self.machines = Machines(Path(hass.config.config_dir))
@@ -55,8 +55,9 @@ class Manager:
             return None
         if (extension := self.extensions.get(domain)) is None:
             extension = self.extensions[domain] = host.Extension(
-                self._hass, domain, self._folder / domain, environment=self._environment
-            )
+                self._hass, domain, self._folder / domain, environment=self._environment,
+                authorities=self._authorities,
+            )  # fmt: skip
         extension.access = settings.get("access") or {}
         extension.machine = settings.get("machine")
         return extension
@@ -144,10 +145,9 @@ class Manager:
                     "running": extension.runtime is not None,
                     "machine": extension.machine,
                     "pid": worker.pid if worker else None,
-                    "memory": worker.memory() if worker else None,
                     "not_confined": worker.missing if worker else [],
                     "ended": extension.ended,
-                    "turned_away": extension.turned_away(),
+                    **extension.state(),
                 }
             return found
 

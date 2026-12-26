@@ -4,21 +4,29 @@ addresses of the internet and some of the house are all this machine, and it ans
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import functools
 import os
+import re
+import secrets
+import signal
 import socket
 import struct
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("msgpack")
 
 from isolation import names as names_module
+from isolation import network
 from isolation.names import Names, addresses, asked_for
 from isolation.network import is_near, rules
+
+from conftest import until
 
 pytestmark = pytest.mark.asyncio
 
@@ -52,8 +60,8 @@ def answer(message: bytes) -> bytes:
         b"\xc0\x0c" + struct.pack("!HHIH", kind, 1, 60, len(a)) + a for a in found)  # fmt: skip
 
 
-@pytest.fixture
-async def server():
+@contextlib.asynccontextmanager
+async def serving(address: str, port: int):
     """A name server, over both ways of asking it."""
     asked = []
 
@@ -72,12 +80,18 @@ async def server():
         writer.close()
 
     loop = asyncio.get_running_loop()
-    transport, _ = await loop.create_datagram_endpoint(Server, local_addr=("127.0.0.1", 0))
+    transport, _ = await loop.create_datagram_endpoint(Server, local_addr=(address, port))
     port = transport.get_extra_info("sockname")[1]
-    stream = await asyncio.start_server(tcp, "127.0.0.1", port)
-    yield ("127.0.0.1", port), asked
+    stream = await asyncio.start_server(tcp, address, port)
+    yield (address, port), asked
     transport.close()
     stream.close()
+
+
+@pytest.fixture
+async def server():
+    async with serving("127.0.0.1", 0) as found:
+        yield found
 
 
 async def test_what_is_allowed_becomes_prefixes() -> None:
@@ -147,31 +161,76 @@ async def test_the_next_name_server_is_asked_if_one_is_gone(server, monkeypatch)
 # --- by the system --------------------------------------------------------------------------------
 
 if os.geteuid() == 0:
+    from isolation.machines import Machines
     from test_manager import about, add_entry, add_on, hass, helper  # noqa: F401
+    from test_remote import There
 
 
 @pytest.fixture
 def own_network():
-    """For this thread, and those that it starts."""
+    """For this thread, and those that it starts. On a machine that has no control groups mounted,
+    for that is its own affair."""
     libc = ctypes.CDLL(None, use_errno=True)
-    before = os.open("/proc/thread-self/ns/net", os.O_RDONLY)
-    assert libc.unshare(0x40000000) == 0, os.strerror(ctypes.get_errno())
-    for command in ("link set lo up", "addr add 198.51.100.7/32 dev lo",
-                    "addr add 198.51.100.8/32 dev lo", "addr add 192.168.77.7/32 dev lo"):  # fmt: skip
-        subprocess.run(["ip", *command.split()], check=True)
-    yield
-    assert libc.setns(before, 0x40000000) == 0
-    os.close(before)
+    kinds = {"net": 0x40000000, "mnt": 0x00020000}
+    before = {k: os.open(f"/proc/thread-self/ns/{k}", os.O_RDONLY) for k in kinds}
+    root, here = os.open("/", os.O_PATH), os.getcwd()
+    assert libc.unshare(sum(kinds.values())) == 0, os.strerror(ctypes.get_errno())
+    [resolver] = [s for s in names_module.servers() if not s.startswith("127.")][:1]
+    for command in (
+        "mount --make-rprivate /", "mount -t tmpfs -o ro nothing /sys/fs/cgroup",
+        "ip link set lo up", *(f"ip addr add {a}/32 dev lo" for a in
+                               ("198.51.100.7", "198.51.100.8", "192.168.77.7", resolver)),
+    ):  # fmt: skip
+        subprocess.run(command.split(), check=True)
+    yield resolver
+    for kind, held in before.items():
+        assert libc.setns(held, kinds[kind]) == 0
+        os.close(held)
+    # That leads to where those mounts begin, which is not our root if the tests run in a chroot.
+    os.fchdir(root)
+    os.chroot(".")
+    os.chdir(here)
+    os.close(root)
+
+
+def group_of(hass) -> str:  # noqa: F811
+    """That of the one extension there is. Others on this machine are none of ours."""
+    process = hass.data["psm_reloader"]["manager"].extensions["tryout"].process
+    pid = process.pid or process._pid
+    [path] = re.findall(r"^0::(.*)$", Path(f"/proc/{pid}/cgroup").read_text(), re.MULTILINE)
+    return path.rpartition("/")[2]
+
+
+def gates(agent: int) -> list[int]:
+    children = Path(f"/proc/{agent}/task/{agent}/children").read_text().split()
+    return [int(c) for c in children if Path(f"/proc/{c}/comm").read_text() == "psm:gate\n"]
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="only root can ask the system for this")
+@pytest.mark.parametrize("machine", [None, "Garage"])
 async def test_an_extension_gets_only_where_it_may(
+    machine: str | None,
     own_network,
-    server,
     hass,
     add_on,
-    monkeypatch,  # noqa: F811
+    tmp_path,
+    tmp_path_factory,  # noqa: F811
 ) -> None:
+    """Here and on another machine, to the letter."""
+    async with contextlib.AsyncExitStack() as over:
+        await over.enter_async_context(serving(own_network, 53))
+        there = None
+        if machine is not None:
+            there = There(tmp_path_factory.mktemp("there") / "data")
+            over.callback(there.stop)
+            pair = Machines(tmp_path).pair
+            await asyncio.to_thread(pair, machine, "127.0.0.1", *await there.code())
+        await _only_where_it_may(hass, add_on, machine, there)
+
+
+async def _only_where_it_may(hass, add_on, machine: str | None, there: There | None) -> None:  # noqa: F811
+    install = functools.partial(add_on.install, "1.0.0", machine=machine)
+
     async def hello(reader, writer):
         await reader.readuntil(b"\r\n\r\n")
         writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
@@ -179,15 +238,15 @@ async def test_an_extension_gets_only_where_it_may(
 
     web = await asyncio.start_server(hello, "0.0.0.0", 0)  # noqa: S104 - of the made-up network
     port = web.sockets[0].getsockname()[1]
-    add_on.install("1.0.0", access={
-        "network": {"internet": "listed", "lan": "none", "hosts": ["*.vendor.test"]}})  # fmt: skip
+    listed = {"internet": "listed", "lan": "none", "hosts": ["*.vendor.test"]}
+    install(access={"network": listed})
     from homeassistant.setup import async_setup_component
 
     for one in ("network", "psm_reloader"):
         assert await async_setup_component(hass, one, {})
-    host = sys.modules["custom_components.psm_reloader.isolation.host"]
-    monkeypatch.setattr(host, "Names", functools.partial(host.Names, upstream=[server[0]]))
     await add_entry(hass)
+    first = group_of(hass)
+    assert first.startswith("psm-") and first in network.groups()
 
     places = {
         "allowed": f"web api.vendor.test:{port}", "by a program": f"program api.vendor.test:{port}",
@@ -208,11 +267,12 @@ async def test_an_extension_gets_only_where_it_may(
     assert all("PermissionError" in said for said in found.values()), found
     manager = hass.data["psm_reloader"]["manager"]
     told = (await manager.async_about())["tryout"]
-    assert told["not_confined"] == []
+    assert told["not_confined"] == [] and told["machine"] == machine
+    assert told["memory"] > 1 << 20
     assert {"other.test", "trick.vendor.test"} <= told["turned_away"]["names"].keys()
     assert {"198.51.100.8", "192.168.77.7", "127.0.0.1"} <= set(told["turned_away"]["addresses"])
 
-    add_on.install("1.0.0", access={"network": {"internet": "none", "lan": "all"}})
+    install(access={"network": {"internet": "none", "lan": "all"}})
     await helper().async_reload_integration(hass, "tryout")
     places = {"nas": f"web nas.test:{port}", "vendor": f"web api.vendor.test:{port}",
               "address": f"tcp 198.51.100.7:{port}"}  # fmt: skip
@@ -220,8 +280,62 @@ async def test_an_extension_gets_only_where_it_may(
     assert found["nas"] == "hello" and "PermissionError" in found["address"]
     assert "ClientConnector" in found["vendor"]
 
-    add_on.install("1.0.0", access={})
+    if there is not None:
+        # Without the one that decides, there is nothing that opens.
+        install(access={"network": listed})
+        await helper().async_reload_integration(hass, "tryout")
+        [gate] = gates(there.process.pid)
+        os.kill(gate, signal.SIGKILL)
+        places = {"never asked for": f"web api.vendor.test:{port}"}
+        assert "ClientConnector" in (await reach())["never asked for"]
+
+    install(access={})
     await helper().async_reload_integration(hass, "tryout")
     places = {"address": f"tcp 198.51.100.7:{port}"}
     assert await reach() == {"address": "connected"}, "and without limits there is nothing at all"
+    await until(lambda: first not in network.groups())
+    assert there is None or gates(there.process.pid) == []
+
+    # If Home Assistant is gone all of a sudden, nothing is left behind either.
+    install(access={"network": listed})
+    await helper().async_reload_integration(hass, "tryout")
+    last = group_of(hass)
+    assert last in network.groups()
+    if there is not None:
+        there.stop()
+    else:
+        sys.modules["custom_components.psm_reloader.isolation.host"]._nursery.close()
+    assert last not in network.groups()
     web.close()
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="only root can ask the system for this")
+async def test_a_firewall_that_is_not_asked_is_no_firewall(own_network, monkeypatch) -> None:
+    """Whatever the reason: whoever goes in finds out before anything else runs."""
+    allowed = rules({"internet": "none", "lan": "all"})
+    asked, deaf = (f"psm-test-{secrets.token_hex(6)}" for _ in range(2))
+
+    def go_in(name: str) -> str:
+        told, tell = os.pipe()
+        if (child := os.fork()) == 0:
+            try:
+                network.enter(name)
+                os.write(tell, b"in")
+            except RuntimeError as err:
+                os.write(tell, str(err).encode())
+            finally:
+                os._exit(0)
+        os.waitpid(child, 0)
+        said = os.read(told, 200).decode()
+        os.close(told)
+        os.close(tell)
+        return said
+
+    group = network.Group(asked, allowed, 5353, [])
+    assert go_in(asked) == "in"
+    group.close()
+    monkeypatch.setattr(network, "_attach", lambda *_: None)
+    group = network.Group(deaf, allowed, 5353, [])
+    assert go_in(deaf).startswith("The firewall is not asked")
+    group.close()
+    assert not {asked, deaf} & set(network.groups())

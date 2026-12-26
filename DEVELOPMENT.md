@@ -60,6 +60,7 @@ code into `psm_isolated/<domain>/`, with what it may do in `isolation.json`, and
 | `network.py`, `names.py` | Where it may connect to, by BPF programs and a resolver |
 | `web.py`, `files.py`, `radio.py` | Pages, storage and Bluetooth |
 | `agent.py`, `machines.py` | Running on another machine |
+| `gate.py` | Home Assistant's part of the network limits, on another machine |
 
 Its tests need Linux and Home Assistant with `msgpack`. As root they also cover what the system
 enforces, which is skipped otherwise:

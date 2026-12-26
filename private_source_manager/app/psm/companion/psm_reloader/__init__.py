@@ -36,6 +36,7 @@ from homeassistant.helpers.translation import async_invalidate_translations
 
 from .certificates import FOLDER as CERTIFICATES
 from .certificates import async_apply as async_apply_certificates
+from .certificates import authorities
 from .certificates import environment as certificates_for
 from .freeze import FreezeWatch, unfinished
 
@@ -70,7 +71,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _LOGGER.exception("Extensions cannot run in processes of their own")
         return True
     folder = Path(hass.config.path(CERTIFICATES))
-    state["manager"] = manager = Manager(hass, lambda room: certificates_for(folder, room))
+    state["manager"] = manager = Manager(
+        hass, lambda room: certificates_for(folder, room), lambda: authorities(folder)
+    )
     await manager.async_load()
     _serve_agent(hass)
     return True

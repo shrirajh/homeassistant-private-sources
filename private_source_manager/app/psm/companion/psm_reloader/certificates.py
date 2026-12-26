@@ -73,6 +73,10 @@ def _to_system(certificates: dict[str, str]) -> None:
         subprocess.run([update], check=True, capture_output=True, timeout=60)  # noqa: S603
 
 
+def authorities(folder: Path) -> list[str]:
+    return list(_read(folder).values())
+
+
 def environment(folder: Path, room: Path) -> dict[str, str]:
     """For a process that is to trust them from its first moment on.
 

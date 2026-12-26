@@ -106,12 +106,13 @@ and ranges of them (`192.168.1.0/24`).
 The details show what an integration wanted to reach and was not let, with a button to allow it.
 That is also the way to find out what belongs on the list.
 
+- The system's kernel decides, for the integration and every program it starts. Each time it starts,
+  it is first checked that this works. If not, the integration does not run.
 - Only the addresses that a permitted name leads to are open, and only after the integration has
   looked the name up. Two services behind the same address of a large provider cannot be told
   apart, so whoever may reach one may reach the other.
 - What goes through Home Assistant itself is not limited by this: its shared discovery of devices,
   MQTT, and actions that send something.
-- An integration that runs on another machine (below) is **not** limited yet.
 
 ### What reading the code can and cannot tell
 
@@ -145,6 +146,13 @@ it ran here.
 
 The code lets each side know the other, and from then on they only talk to one another, encrypted.
 It works like a password: whoever has it, and gets there before you, can pair with that machine.
+
+What it may do and where it may connect to is the same there as here, and that machine holds it to
+it. Its home network is the one that machine is in, and names are looked up as that machine does.
+
+What is different are files. An integration there has a configuration folder of its own, and what it
+writes into that stays on that machine, and is not in Home Assistant's backups. What it stores the
+usual way, in Home Assistant's `.storage`, is kept here as ever.
 
 If the machine cannot be reached, the integration's entities are unavailable until it is back. It
 needs the same version of Home Assistant as here: after an update the page tells you to start the

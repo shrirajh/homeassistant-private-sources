@@ -83,6 +83,11 @@ async def async_setup(hass, config):
             hass.http.register_view(Page())
         if places := call.data.get("reach"):
             found["reach"] = {{p: await reach(hass, p) for p in places}}
+        if path := call.data.get("exists"):
+            found["exists"] = os.path.exists(path)
+        if name := call.data.get("holds"):
+            with open(os.environ[name]) as file:
+                found["holds"] = file.read()
         if key := call.data.get("data"):
             try:
                 found["data"] = str(hass.data[key])

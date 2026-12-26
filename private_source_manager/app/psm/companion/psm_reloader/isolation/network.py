@@ -10,7 +10,8 @@ the addresses that are given out there for a permitted name are put into the tab
 at the same address, as behind large providers, cannot be told apart by this.
 
 Written without a compiler: the programs are a dozen lines each and never change. Runs in the
-nursery, which has the rights to it, and the table can be written to in Home Assistant as well."""
+nursery, which has the rights to it, and the table can be written to in Home Assistant as well. On
+another machine both are done by ``gate``."""
 
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ import platform
 import socket
 import struct
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any, Final
 
 _libc = ctypes.CDLL(None, use_errno=True)
@@ -148,7 +148,8 @@ class Table:
                     break
                 key = _buffer(following.raw)
                 address = ipaddress.ip_address(following.raw)
-                yield str(getattr(address, "ipv4_mapped", None) or address)
+                if (text := str(getattr(address, "ipv4_mapped", None) or address)) != _PROBE:
+                    yield text
 
     def close(self) -> None:
         for one in self.descriptors:
@@ -362,7 +363,67 @@ def _attach(group: int, kind: int, where: int, code: bytes) -> None:
         os.close(program)
 
 
-GROUPS: Final = Path("/sys/fs/cgroup")
+#: Refused to everybody, and nobody's: it is set aside for documentation. By this it can be told
+#: whether the programs are asked at all.
+_PROBE: Final = "192.0.2.1"
+_FSOPEN, _FSCONFIG, _FSMOUNT = 430, 431, 432  # the same on both kinds of machines
+
+
+def _system_call(number: int, *args: Any) -> int:
+    answer = _libc.syscall(ctypes.c_long(number), *args)
+    if answer < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return answer
+
+
+@contextlib.contextmanager
+def _groups() -> Iterator[int]:
+    """The system's control groups, as an open directory. Mounted for us alone and at no place, so
+    it does not matter how, or whether, the machine has them mounted itself."""
+    kind = _system_call(_FSOPEN, b"cgroup2", 1)
+    try:
+        _system_call(_FSCONFIG, kind, 6, None, None, 0)
+        mounted = _system_call(_FSMOUNT, kind, 1, 0)
+    finally:
+        os.close(kind)
+    try:
+        inside = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=mounted)
+        try:
+            yield inside
+        finally:
+            os.close(inside)
+    finally:
+        os.close(mounted)
+
+
+def groups() -> list[str]:
+    with _groups() as inside:
+        return [n for n in os.listdir(inside) if n.startswith("psm-")]
+
+
+def enter(name: str) -> None:
+    """This process, and those that it starts from here on. Makes sure that it has worked."""
+    with _groups() as inside:
+        members = os.open(f"{name}/cgroup.procs", os.O_WRONLY, dir_fd=inside)
+        try:
+            os.write(members, b"0")
+        finally:
+            os.close(members)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect((_PROBE, 9))  # which sends nothing yet
+        except PermissionError:
+            return
+        except OSError as err:
+            raise RuntimeError(f"The firewall is not asked: {err}") from err
+    raise RuntimeError("The firewall is not asked")
+
+
+def remove(name: str) -> None:
+    """Once nobody is in there any more."""
+    with _groups() as inside, contextlib.suppress(OSError):
+        os.rmdir(name, dir_fd=inside)
 
 
 class Group:
@@ -372,12 +433,14 @@ class Group:
         """``names`` is the port that name lookups are to go to, and ``servers`` who it would have
         asked."""
         self.table = Table.make()
-        self._path = GROUPS / name
+        self._name = name
         try:
             for prefix, yes in allowed:
                 self.table.set(prefix, yes)
-            self._path.mkdir()
-            group = os.open(self._path, os.O_RDONLY)
+            self.table.set(_PROBE, False)
+            with _groups() as inside:
+                os.mkdir(name, dir_fd=inside)
+                group = os.open(name, os.O_RDONLY, dir_fd=inside)
             try:
                 self._attach_all(group, names, servers)
             finally:
@@ -397,11 +460,8 @@ class Group:
         _attach(group, _ON_PACKETS, 1, _asked_about_packet(self.table))
 
     def enter(self) -> None:
-        """This process, and those that it starts from here on."""
-        (self._path / "cgroup.procs").write_text("0")
+        enter(self._name)
 
     def close(self) -> None:
-        """Once nobody is in there any more."""
         self.table.close()
-        with contextlib.suppress(OSError):
-            self._path.rmdir()
+        remove(self._name)

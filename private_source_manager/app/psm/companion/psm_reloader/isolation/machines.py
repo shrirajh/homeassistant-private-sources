@@ -80,7 +80,6 @@ class RemoteWorker:
     """As ``nursery.Worker``, for a process that is out of reach."""
 
     pid = None
-    table = None
 
     def __init__(self, machine: Machine, answer: dict[str, Any], tunnel: Tunnel) -> None:
         self.machine, self.tunnel = machine, tunnel
@@ -94,8 +93,15 @@ class RemoteWorker:
 
     def send_signal(self, number: int) -> None: ...
 
-    def memory(self) -> int | None:
-        return None
+    def state(self) -> dict[str, Any]:
+        """See ``host.Extension.state``. In a thread."""
+        what = {"do": "state", "name": self._name, "pid": self._pid}
+        try:
+            connection, answer = self.machine.ask(what)
+        except MachineError:
+            return {"memory": None, "turned_away": {"names": {}, "addresses": []}}
+        connection.close()
+        return answer
 
     async def async_forget(self) -> int | None:
         self.tunnel.close()
@@ -216,19 +222,22 @@ class Machines:
 
 async def async_worker(
     machine: Machine, run: Callable[..., Any], *, domain: str, config: str, code: Path,
-    access: dict[str, Any], wanted: list[str], room: str,
+    access: dict[str, Any], wanted: list[str], room: str, authorities: list[str],
 ) -> tuple[ssl.SSLSocket, RemoteWorker, str]:  # fmt: skip
     """A process over there: the connection to it, and where its web server is to be found."""
 
     def ask() -> tuple[ssl.SSLSocket, dict[str, Any]]:
         from homeassistant.const import __version__
 
+        # It is that side which holds an extension to its limits, so it has to know all that we do.
+        if machine.about().get("updated"):
+            raise MachineError(f"{machine.name} is being updated, and will be back in a moment")
         folder = code / "custom_components" / domain
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         return machine.ask(
             {"do": "worker", "domain": domain, "config": config, "access": access,
              "wanted": wanted, "requirements": manifest.get("requirements") or [],
-             "home_assistant": __version__},
+             "home_assistant": __version__, "authorities": authorities},
             agent.pack(folder), patience=_START,
         )  # fmt: skip
 

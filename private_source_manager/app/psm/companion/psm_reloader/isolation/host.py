@@ -36,7 +36,7 @@ from .link import GuestLost, Link, _find
 from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
 from .names import Names, servers
-from .nursery import Nursery, NurseryError, Worker
+from .nursery import Nursery, NurseryError, Worker, memory
 from .radio import Radio
 from .shared import importable, teach
 from .web import Front
@@ -98,6 +98,7 @@ class Extension:
         remote: tuple[str, ...] = (), deadline: float = DEADLINE, silence: float = SILENCE,
         ping_every: float = PING_EVERY,
         environment: Callable[[Path], dict[str, str]] = lambda _room: {},
+        authorities: Callable[[], list[str]] = list,
     ) -> None:  # fmt: skip
         #: The name of the machine that it runs on, if that is another one.
         self.machine: str | None = None
@@ -108,6 +109,9 @@ class Extension:
         #: What the process finds in its environment besides ours. May leave files in the
         #: directory it is given.
         self._environment = environment
+        #: Certificates to be trusted, for one that runs on another machine, which has its own
+        #: environment.
+        self._authorities = authorities
         self.hass, self.domain, self.code = hass, domain, code
         self._front: Front | None = None
         self._signals = _Signals(hass)
@@ -207,9 +211,8 @@ class Extension:
     async def _async_reach(self) -> dict[str, Any] | None:
         """What the system is to know about where it may connect to. None if that is anywhere."""
         allowed_to = self.access.get("network") or {}
-        if self.names is not None and self._names_for != allowed_to:
-            self.names.close()
-            self.names = None
+        if self._names_for != allowed_to:
+            self._answer_no_more()
         if (rules := network.rules(allowed_to)) is None:
             return None
         if self.names is None:
@@ -218,20 +221,32 @@ class Extension:
         return {"allowed": rules, "names": await self.names.async_start(),
                 "servers": await self.hass.async_add_executor_job(servers)}  # fmt: skip
 
+    def _answer_no_more(self) -> None:
+        if self.names is not None:
+            self.names.close()
+            self.names = None
+
     def _open(self, address: str, to: bool) -> None:
         """Name lookups give out an address, which is to be reached from now on, or not any more."""
-        if self.process is not None and (table := self.process.table) is not None:
-            if to:
-                table.set(address, True)
-            else:
-                table.forget(address)
+        table = self.process.table if isinstance(self.process, Worker) else None
+        if table is not None and to:
+            table.set(address, True)
+        elif table is not None:
+            table.forget(address)
 
-    def turned_away(self) -> dict[str, Any]:
-        """Where it wanted to connect to and was not let. Looks at the system's table."""
-        table = self.process.table if self.process is not None else None
+    def state(self) -> dict[str, Any]:
+        """The memory it has, and where it wanted to connect to and was not let. Not on the loop,
+        for this looks at the system's tables, or asks another machine."""
+        process = self.process
+        if isinstance(process, RemoteWorker):
+            return process.state()
+        table = process.table if process is not None else None
         return {
-            "names": dict(self.names.turned_away) if self.names is not None else {},
-            "addresses": sorted(set(table.turned_away())) if table is not None else [],
+            "memory": memory(process.pid) if process is not None else None,
+            "turned_away": {
+                "names": dict(self.names.turned_away) if self.names is not None else {},
+                "addresses": sorted(set(table.turned_away())) if table is not None else [],
+            },
         }
 
     async def _async_here(self) -> tuple[socket.socket, Worker]:
@@ -261,17 +276,19 @@ class Extension:
     async def _async_there(self, machine: str) -> tuple[socket.socket, RemoteWorker, str]:
         """On another machine. Under the same path as here, so that both mean the same files."""
 
-        def find() -> tuple[Machine, str]:
+        def find() -> tuple[Machine, str, list[str]]:
             config = Path(self.hass.config.config_dir)
-            return Machines(config).get(machine), self._make_room()
+            return Machines(config).get(machine), self._make_room(), self._authorities()
 
         self._says = None
+        self._answer_no_more()
         try:
-            there, room = await self.hass.async_add_executor_job(find)
+            there, room, authorities = await self.hass.async_add_executor_job(find)
             connection, worker, web_at = await async_remote_worker(
                 there, self.hass.async_add_executor_job, domain=self.domain,
                 config=self.hass.config.config_dir, code=self.code, access=self.access,
                 wanted=[*self._remote, *allowed.remote(self.access)], room=room,
+                authorities=authorities,
             )  # fmt: skip
         except MachineError as err:
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
@@ -464,8 +481,7 @@ class Extension:
             self.link.close("Home Assistant is stopping")
         if self._front is not None:
             self._front.close()
-        if self.names is not None:
-            self.names.close()
+        self._answer_no_more()
         if self._ending:
             await asyncio.wait(self._ending)
         if self._room is not None:
