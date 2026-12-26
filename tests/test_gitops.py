@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -174,8 +175,8 @@ async def test_ssh_auth_writes_key_to_a_temporary_file(git: Git) -> None:
     auth = Auth(kind=CredentialKind.SSH, secret=b"-----BEGIN OPENSSH PRIVATE KEY-----")
 
     async with git._environment(auth) as env:
-        command = env["GIT_SSH_COMMAND"]
-        key_path = Path(command.split("-i")[-1].strip().strip("'\""))
+        command = shlex.split(env["GIT_SSH_COMMAND"])
+        key_path = Path(command[command.index("-i") + 1])
         assert key_path.is_file()
         assert key_path.read_bytes().startswith(b"-----BEGIN OPENSSH")
 
