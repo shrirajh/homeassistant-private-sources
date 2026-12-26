@@ -24,6 +24,7 @@ import platform
 import socket
 import struct
 from collections.abc import Iterator
+from fnmatch import fnmatchcase
 from typing import Any, Final
 
 _libc = ctypes.CDLL(None, use_errno=True)
@@ -63,6 +64,20 @@ def rules(network: dict[str, Any]) -> list[Rule] | None:
             if (lan if is_near(prefix) else internet) != "none":
                 found.append((str(prefix), True))
     return found
+
+
+def may_reach(network: dict[str, Any], host: str) -> bool:
+    """Whether Home Assistant may connect there on an extension's behalf. Its connections are not
+    held back by any of the above, and a name is not looked up to find out where it leads."""
+    if rules(network) is None:
+        return True
+    host = host.strip("[]").lower()
+    with contextlib.suppress(ValueError):
+        address = ipaddress.ip_address(host)
+        found = [(ipaddress.ip_network(p), a) for p, a in rules(network)]
+        fits = [(p.prefixlen, a) for p, a in found if p.version == address.version and address in p]
+        return max(fits)[1] if fits else False
+    return any(fnmatchcase(host, str(p).lower()) for p in network.get("hosts", ()))
 
 
 def is_near(address: Any) -> bool:

@@ -21,6 +21,14 @@ async def async_run_inside(hass: Any, domains: list[str]) -> None:
 
     config = Path(hass.config.config_dir)
     for domain in domains:
+        # Which are Home Assistant's to install, now that it runs in there.
+        its = await hass.async_add_executor_job(
+            stand_in.requirements, stand_in.code_of(stand_in.place(config, domain), domain)
+        )
+        if its:
+            from homeassistant.requirements import async_process_requirements
+
+            await async_process_requirements(hass, domain, its)
         await hass.async_add_executor_job(stand_in.go_inside, config, domain, _versions())
         async_forget(hass, domain)
         _LOGGER.warning("%s runs inside Home Assistant now, where nothing limits it", domain)

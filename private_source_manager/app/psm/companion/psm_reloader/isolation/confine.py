@@ -130,7 +130,8 @@ def usual(config: str, domain: str, own: str) -> dict[str, Any]:
 
     Patterns, looked at each time, for files come and go."""
     return {
-        "writable": [config, "/media", "/share", "/tmp", "/var/tmp"],  # noqa: S108
+        "config": config,
+        "writable": [config, "/media", "/share"],
         "readonly": [f"{config}/custom_components", f"{config}/deps", f"{config}/python_scripts",
                      f"{config}/psm_*"],
         "orders": _orders(Path(config), domain),
@@ -322,17 +323,28 @@ def show_at(path: str, where: str) -> None:
     _mount(path, where, None, _MS_BIND | _MS_REC)
 
 
-def _give_folder(config: str, own: str, room: str, limits: dict[str, Any]) -> None:
-    """One of its own in place of the one that everybody shares, and the same for passing files.
-    Of what is in those it keeps its code, and what it has been allowed."""
-    code = _each(limits["own"])
-    shown = [path for path, _ in limits.get("shown") or ()]
-    _with_places(config, _inside(config, [*code, limits["place"], *shown]), own)
-    passing = _with_places("/tmp", _inside("/tmp", [config, room]), f"{room}/tmp")  # noqa: S108
-    stays = [(_hold(there), at, True) for there, at in
-             [(own, config), (room, room), *((path, path) for path in code)]]  # fmt: skip
-    _mount(passing, "/tmp", None, _MS_BIND)  # noqa: S108
-    _show(stays)
+_PASSING: Final = ("/tmp", "/var/tmp")  # noqa: S108
+
+
+def _give_folders(room: str, limits: dict[str, Any]) -> None:
+    """For passing files one of its own, for in the one that everybody has are those of all others,
+    and the sockets that programs take their orders from. And if it is to have that, one of its own
+    in place of the one with everybody's configuration as well. Of what is in those it keeps its
+    code, and what it has been allowed."""
+    config, own = limits["config"], None
+    stays = [(room, room), *((p, p) for p in limits["writable"] if p.startswith(_PASSING))]
+    if (folder := limits.get("folder")) is not None:
+        config, own = folder
+        code = _each(limits["own"])
+        shown = [path for path, _ in limits.get("shown") or ()]
+        _with_places(config, _inside(config, [*code, limits["place"], *shown]), own)
+        stays += [(own, config), *((path, path) for path in code)]
+    elif config is not None and config.startswith(_PASSING):  # as it is when this is tried out
+        stays.append((config, config))
+    here = [at for _, at in stays]
+    passing = _with_places("/tmp", _inside("/tmp", here), f"{room}/tmp")  # noqa: S108
+    first = [(_hold(passing), path, True) for path in _PASSING if os.path.isdir(path)]
+    _show(first + [(_hold(there), at, True) for there, at in dict.fromkeys(stays)])
 
 
 def arrange(room: str, limits: dict[str, Any]) -> None:
@@ -345,9 +357,8 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
         (empty / "file").touch()
 
     held = _hold_all(limits)
-    if (folder := limits.get("folder")) is not None:
-        _give_folder(*folder, room, limits)
-    writable = [p for p in _each([*limits["writable"], room]) if os.access(p, os.W_OK)]
+    _give_folders(room, limits)
+    writable = [p for p in _each([*limits["writable"], *_PASSING, room]) if os.access(p, os.W_OK)]
     _allow_writing("/", False, below=True)
     for path in writable:
         _keep(path, writable=True)

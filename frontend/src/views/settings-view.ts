@@ -159,6 +159,7 @@ export class SettingsView extends LitElement {
           loads their updates without a restart. Installing the helper itself needs one.
         </p>
         <p>${this.helperText()}</p>
+        ${this.renderHelperNews()}
         <div class="actions">
           ${this.helper?.state === "not_installed" || this.helper?.state === "outdated"
             ? html`<button
@@ -392,6 +393,40 @@ ${all.command}</textarea
       default:
         return "Not installed: integrations run inside Home Assistant, and their updates need a restart.";
     }
+  }
+
+  /** What there is to know beyond whether it runs. */
+  private renderHelperNews() {
+    const h = this.helper;
+    if (!h) return nothing;
+    const review = h.review && !h.review.known ? h.review : null;
+    return html`
+      ${h.missing.length
+        ? html`<div class="banner bad">
+            Does not work with this version of Home Assistant:
+            <ul style="margin:4px 0 0; padding-left:18px">
+              ${h.missing.map((m) => html`<li>${m}</li>`)}
+            </ul>
+          </div>`
+        : nothing}
+      ${h.inside.length
+        ? html`<div class="banner warn">
+            ${h.inside.join(", ")}: inside Home Assistant until the next version of it or of the
+            helper, where nothing limits what they do.
+          </div>`
+        : nothing}
+      ${review
+        ? html`<div class="banner warn">
+            What integrations may use of Home Assistant was reviewed for
+            ${review.made_for.join(" and ")}, and this is ${review.home_assistant}.
+            ${review.changed
+              ? html`The code behind ${review.changed} of the reviewed functions has changed since.
+                  They go on working.`
+              : nothing}
+            What is new in it stays refused until an update of this add-on, or until you allow it.
+          </div>`
+        : nothing}
+    `;
   }
 
   private onInstallHelper() {

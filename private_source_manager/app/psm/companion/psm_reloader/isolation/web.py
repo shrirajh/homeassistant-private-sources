@@ -40,6 +40,11 @@ class Front:
         self._routes: set[tuple[str, str]] = set()
         self._session: aiohttp.ClientSession | None = None
 
+    @property
+    def paths(self) -> set[str]:
+        """The addresses that it has asked for."""
+        return {url for url, _method in self._routes}
+
     def moved(self, socket_path: str) -> None:
         """Another process has taken over, and the addresses stay what they are."""
         self._path = socket_path

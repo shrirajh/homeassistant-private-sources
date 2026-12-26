@@ -22,7 +22,10 @@ from psm.scan import BUILDING_BLOCKS, address
 ROOT = Path(__file__).resolve().parents[1]
 
 
-NOTHING = {"files": [], "secrets": [], "storage": [], "integrations": [], "own_folder": False}
+NOTHING = {
+    "files": [], "secrets": [], "storage": [], "integrations": [], "calls": [], "actions": [],
+    "own_folder": False,
+}  # fmt: skip
 
 
 @pytest.fixture
@@ -393,7 +396,7 @@ def test_what_somebody_allows_is_looked_at() -> None:
     assert check_access({"shares": shares})["shares"] == {
         "files": [{"path": "letters", "write": True}, {"path": "/ssl/a.pem", "write": False}],
         "secrets": ["gate"], "own_folder": True, "storage": ["core.area_registry"],
-        "integrations": ["sun_chaser"],
+        "integrations": ["sun_chaser"], "calls": [], "actions": [],
     }  # fmt: skip
     for bad in (
         [],

@@ -84,7 +84,7 @@ entities, devices, settings, storage and web addresses. These it can only do if 
 | Accounts | Users' sign-ins, and the Home Assistant Cloud account. The names of users it may always see |
 | Credentials | `secrets.yaml`, `.storage`, private keys, the database. Its own storage it always has |
 | Configuration | Changing `configuration.yaml`, automations and the like |
-| Commands | The actions of `shell_command` and `python_script` |
+| Commands | All actions of `shell_command`, `command_line` and `python_script`. Single ones can be allowed instead |
 | Home Assistant itself | Changing how it works while it runs |
 | D-Bus, Bluetooth adapter, raw network | Past Home Assistant, to the system. Bluetooth through Home Assistant needs no permission |
 | Devices | Serial ports, cameras, graphics, sound, GPIO, USB, each for itself |
@@ -92,13 +92,42 @@ entities, devices, settings, storage and web addresses. These it can only do if 
 Files, devices and processes are kept from it by the operating system: the process sees no other
 processes, its files are mounted read-only except the configuration folder and its own places, and
 credentials are not there at all. If some of that cannot be had on your system, the details say
-what is **not confined**. What it asks of Home Assistant is looked at in Home Assistant: other
-integrations' settings, their objects, and functions that would write a file or open a connection
-for it are refused.
+what is **not confined**. Python packages that it needs are installed by a process that is held to the
+same limits, into a folder that only this integration uses.
 
-Two things this does not cover. A page or card that you allow runs in your browser with your
-rights. And an integration may call Home Assistant's ordinary actions, for that is what
-integrations do: one that can switch your lights can also unlock your door.
+What this does not cover:
+
+- A page or card that you allow runs in your browser with your rights.
+- An integration may call Home Assistant's ordinary actions, for that is what integrations do: one
+  that can switch your lights can also unlock your door, and one that can send a notification can
+  send what it knows.
+- Actions that come from your scripts, or from other integrations that you have added, are for every
+  integration to call, whatever they do.
+
+### What it may use of Home Assistant
+
+Home Assistant has all the rights that an integration has not. So a function of Home Assistant's
+that writes a file for whoever asks would be a way around everything above. That is why there is a
+list of the functions, objects and actions that integrations may use, and each of them was looked
+at with that question. **Whatever is not on it is refused**, and that includes everything that a
+later version of Home Assistant adds.
+
+What is refused shows up among what the integration was refused (below), and you can allow that one
+function or action. It then runs with Home Assistant's own rights, so do that only for an
+integration that you would also let run inside Home Assistant. Not on the list are, for example,
+actions that save files (`camera.snapshot`), run commands (`shell_command`), fetch what they are told
+to (`downloader`), install updates or restart Home Assistant. An action that is on the list is still
+refused if it is given a file that the integration may not see itself.
+
+**After an update of Home Assistant** the add-on compares the list with it. Functions that have only
+been moved are found again. If the code behind some has changed since somebody looked at it, the
+Settings tab says how many, and they go on working. Something new stays refused until an update of
+this add-on, or until you allow it. If a version of Home Assistant is on offer that the add-on was
+not made for, the list of repositories says so before you install it.
+
+If integrations cannot run in processes of their own any more after an update, Home Assistant shows
+that under **Settings → System → Repairs**. There you can have single ones run inside Home Assistant
+until the next update, where nothing limits what they do.
 
 ### Some of it, and not all
 
@@ -111,8 +140,10 @@ can give it just that:
   Home Assistant's own functions for this.
 - **Other integrations**, one by one: their settings, passwords included, and the objects that they
   keep in Home Assistant.
+- **Actions**, one by one, that not every integration may call.
+- **Functions of Home Assistant**, one by one, that nobody has reviewed yet.
 - **A folder of its own.** It then no longer sees the configuration folder that everybody shares,
-  nor `/media`, `/share`, `/ssl`, `/backup` and what others leave in `/tmp`, but for what you list.
+  nor `/media`, `/share`, `/ssl` and `/backup`, but for what you list.
   Files that are named after the integration move into its folder, and back when you switch this
   off. They are in `psm_isolated/<integration>/config`.
 

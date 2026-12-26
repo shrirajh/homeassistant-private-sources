@@ -27,7 +27,6 @@ import signal
 import socket
 import ssl
 import struct
-import subprocess
 import sys
 import tarfile
 import time
@@ -37,6 +36,7 @@ from typing import Any, Final
 
 from . import access as allowed
 from . import confine, gate, network, nursery
+from .packages import Packages, install_apart
 
 PORT: Final = 8127
 #: Of what is said here before the link takes over. Goes up when that changes.
@@ -416,13 +416,12 @@ class Agent:
         shutil.rmtree(own / "config" / inside, ignore_errors=True)
         (own / "config" / inside).mkdir(parents=True)
         unpack(code, own / "config" / inside / "custom_components" / domain)
-        packages = own / "packages"
-        if (trouble := _install(requirements, packages)) is not None:
-            send(visitor, {"error": trouble})
-            return
-
         self._kept(name).mkdir(parents=True)
         limited, watched_by = access.get("network") or {}, None
+        packages = Packages(domain, requirements, self._data / "packages")
+        if (trouble := self._install(packages, name, room, network.rules(limited))) is not None:
+            send(visitor, {"error": trouble})
+            return
         if network.rules(limited) is not None:
             # Before it has namespaces of its own, for that one stays outside.
             def leave() -> None:
@@ -457,7 +456,7 @@ class Agent:
         limits = allowed.limits(access, config, domain, f"{config}/{inside}/custom_components/"
                                                         f"{domain}")  # fmt: skip
         limits.pop("folder", None)  # it has one of its own as it is
-        limits["hidden"] += [str(self._data / n) for n in ("agent.key", "pairing", "ended", "kept")]
+        limits["hidden"] += [str(self._data / n) for n in _OURS]
         limits["hidden"] += [str(p) for p in own.parent.iterdir() if p != own]
         self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))
         environment = _trusting(room, authorities or [])
@@ -466,10 +465,37 @@ class Agent:
         time.tzset()
         send(visitor, {"name": name, "pid": pid, "missing": missing, "web": str(room / "web")})
         visitor.settimeout(None)
-        sys.path.insert(0, str(packages))
+        sys.path.insert(0, str(packages.folder))
         nursery.settle_in(domain)
         guest.work(visitor, domain, f"{config}/{inside}", wanted, limits)
         os._exit(0)
+
+    def _install(
+        self, packages: Packages, name: str, room: Path, limited: list | None
+    ) -> str | None:
+        """What it needs besides, in a process that is as confined as it will be."""
+        if packages.ready():
+            return None
+        watched_by = None
+        if limited is not None:
+            # It has to come from somewhere, and need not know anything of the house.
+            outside = {"internet": "all", "lan": "none"}
+            watched_by = gate.Gate(f"psm-{name}-packages", outside, self._kept(name, "installing"),
+                                   lambda: None)  # fmt: skip
+        try:
+            return install_apart(
+                packages, room / "packages",
+                [str(self._data / n) for n in (*_OURS, "extensions")],
+                (lambda: network.enter(watched_by.group)) if watched_by is not None else (
+                    lambda: None),
+            )  # fmt: skip
+        finally:
+            if watched_by is not None:
+                watched_by.close()
+
+
+#: In the folder with the data, what is no extension's business.
+_OURS: Final = ("agent.key", "pairing", "ended", "kept")
 
 
 def _checked(name: str) -> str:
@@ -498,27 +524,6 @@ def _trusting(room: Path, authorities: list[str]) -> dict[str, str]:
     bundle = room / "authorities.pem"
     bundle.write_text("\n".join([usual.read_text("utf-8"), *authorities]), encoding="utf-8")
     return {"REQUESTS_CA_BUNDLE": str(bundle), "SSL_CERT_FILE": str(bundle)}
-
-
-def _install(requirements: list[str], packages: Path) -> str | None:
-    """What an extension needs besides, as Home Assistant would install it. Says what went wrong."""
-    listed = packages / ".installed"
-    wanted = json.dumps(sorted(requirements))
-    if not requirements or (listed.exists() and listed.read_text() == wanted):
-        return None
-    import homeassistant
-
-    shutil.rmtree(packages, ignore_errors=True)
-    constraints = Path(homeassistant.__file__ or "").with_name("package_constraints.txt")
-    done = subprocess.run(
-        [sys.executable, "-m", "uv", "pip", "install", "--quiet", "--target", str(packages),
-         "--constraint", str(constraints), *requirements],
-        capture_output=True, text=True, timeout=500, check=False,
-    )  # fmt: skip
-    if done.returncode != 0:
-        return f"its packages could not be installed: {done.stderr.strip()[-500:]}"
-    listed.write_text(wanted)
-    return None
 
 
 async def splice(left: Any, right: Any) -> None:
@@ -623,7 +628,8 @@ def make_bundle() -> bytes:
 
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(Path(__file__).parent.glob("*.py")):
+        here = Path(__file__).parent
+        for path in sorted([*here.glob("*.py"), here / "reviewed.json"]):
             info = zipfile.ZipInfo(f"isolation/{path.name}", (2026, 1, 1, 0, 0, 0))
             archive.writestr(info, path.read_bytes(), zipfile.ZIP_DEFLATED)
         info = zipfile.ZipInfo("__main__.py", (2026, 1, 1, 0, 0, 0))

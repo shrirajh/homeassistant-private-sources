@@ -134,6 +134,7 @@ export class ReposView extends LitElement {
     return html`
       ${this.error ? html`<div class="banner bad">${this.error}</div>` : nothing}
       ${this.notice ? html`<div class="banner ok">${this.notice}</div>` : nothing}
+      ${this.renderUntried()}
 
       <div class="card">
         <div class="row">
@@ -155,6 +156,19 @@ export class ReposView extends LitElement {
         ? html`<div class="card"><div class="empty">Nothing tracked yet.</div></div>`
         : this.items.map((repo) => this.renderRepo(repo))}
     `;
+  }
+
+  /** Before somebody updates Home Assistant, for afterwards it is too late to wait. */
+  private renderUntried() {
+    const version = this.helper?.untried;
+    const apart = this.items.filter((r) => r.isolation_active).length;
+    if (!version || !apart) return nothing;
+    return html`<div class="banner warn">
+      Home Assistant ${version} is on offer, and this version of the Private Source Manager was not
+      made for it yet. ${apart === 1 ? "One integration here runs" : `${apart} integrations here run`}
+      in a process of its own, and may be refused something that is new in it. If you can wait, look
+      for an update of this add-on first.
+    </div>`;
   }
 
   private renderAdd() {

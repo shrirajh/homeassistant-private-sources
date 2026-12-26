@@ -1,7 +1,7 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
-import type { Access, AccessOptions, Finding, Reach, Review, Shares } from "../api";
+import type { Access, AccessOptions, Finding, NamedShare, Reach, Review, Shares } from "../api";
 import { base, tokens } from "../styles";
 
 const REACH: [Reach, string][] = [
@@ -10,7 +10,15 @@ const REACH: [Reach, string][] = [
   ["none", "nothing"],
 ];
 
-const NOTHING: Shares = { files: [], secrets: [], storage: [], integrations: [], own_folder: false };
+const NOTHING: Shares = {
+  files: [],
+  secrets: [],
+  storage: [],
+  integrations: [],
+  calls: [],
+  actions: [],
+  own_folder: false,
+};
 
 type Draft = Access & { shares: Shares };
 
@@ -22,10 +30,16 @@ const OPEN: Draft = {
 };
 
 /** The shares that are lists of names: what they are called, and what that opens. */
-const NAMED: ["secrets" | "storage" | "integrations", string, string][] = [
+const NAMED: [NamedShare, string, string][] = [
   ["secrets", "Secrets, by their names in secrets.yaml", "wifi_password"],
   ["storage", "What others have stored, by the name of the file in .storage", "core.area_registry"],
   ["integrations", "Other integrations: their settings and what they keep, passwords included", "mqtt"],
+  ["actions", "Actions that not every integration may call", "camera.snapshot"],
+  [
+    "calls",
+    "Functions of Home Assistant that nobody has reviewed yet. They run with its own rights",
+    "homeassistant.core:StateMachine.something_new",
+  ],
 ];
 
 function age(iso: string | null): string {
@@ -290,7 +304,7 @@ export class AccessEditor extends LitElement {
     `;
   }
 
-  private renderNames(kind: "secrets" | "storage" | "integrations", title: string, example: string) {
+  private renderNames(kind: NamedShare, title: string, example: string) {
     const chosen = this.draft.shares[kind];
     const known = (this.options.names?.[kind] ?? []).filter((n) => !chosen.includes(n));
     return html`

@@ -141,6 +141,9 @@ def suggest(review: Review) -> dict[str, Any]:
             "files": [{"path": path, "write": False} for path in sorted(review.of("files"))
                       if path != "secrets.yaml"],
             "secrets": [], "storage": [], "integrations": sorted(review.of("integrations")),
+            # Which of these it needs shows once it runs.
+            "calls": [],
+            "actions": [],
             "own_folder": False,
         },
     }  # fmt: skip

@@ -23,16 +23,19 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from . import access as allowed
-from . import network, parts
+from . import compared, network, parts, rules
 from .files import Files
 from .link import GuestLost, Link, _find
 from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
 from .names import Names, servers
 from .nursery import Nursery, NurseryError, Worker, memory
-from .objects import Reach, Refusals, kinds
+from .objects import Reach, Refusals, integration_in, kinds
+from .packages import PATIENCE, Packages, constraints
+from .packages import limits as limits_to_install
 from .radio import Radio
-from .shared import importable, teach
+from .shared import PROVIDERS, importable, teach
+from .stand_in import code_of, requirements
 from .web import Front
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,6 +46,8 @@ DEADLINE: Final = 1.0
 SILENCE: Final = 5.0
 PING_EVERY: Final = 1.0
 STARTING: Final = 60.0
+#: For the process that installs packages for one that may not reach everything.
+_FROM_OUTSIDE: Final = {"internet": "all", "lan": "none"}
 #: Seconds until something that has taken the place of a hidden file is hidden as well.
 LOOK_EVERY: Final = 1.0
 #: Of files and devices that a process says it wanted, for each start.
@@ -110,13 +115,15 @@ class Extension:
         self._authorities = authorities
         self.hass, self.domain, self.code = hass, domain, code
         self._front: Front | None = None
-        self._signals = _Signals(hass)
+        self._signals = _Signals(hass, self)
         self._room: tempfile.TemporaryDirectory | None = None
         #: Answers its name lookups, if it may not reach everything.
         self.names: Names | None = None
         self._names_for: dict[str, Any] = {}
         self._deadline, self._silence, self._ping_every = deadline, silence, ping_every
         self.link: Link | None = None
+        #: What it may do with what Home Assistant has.
+        self.reach: Reach | None = None
         self.runtime: Any = None
         self.process: Worker | RemoteWorker | None = None
         self._starting: asyncio.Task | None = None
@@ -179,11 +186,19 @@ class Extension:
         self.refusals.clear()
         self._reported.clear()
         remote = (*self._remote, *allowed.remote(self.access))
-        reach = Reach(self.domain, self.access, self.refusals, remote, kinds(self.hass))
+        reach = Reach(
+            self.domain, self.access, self.refusals, remote, kinds(self.hass),
+            await self.hass.async_add_executor_job(
+                compared.reviewed_here, Path(self.hass.config.config_dir)
+            ),
+            self.hass, lambda: self._front.paths if self._front is not None else set(),
+        )  # fmt: skip
         link = Link(
             ours, host=True, policy=reach, deadline=self._deadline,
             importable=importable, lost=self._lost,
         )  # fmt: skip
+        link.whose = self.domain
+        self.reach = reach
         link.adapts("entity", self._entity)
         link.adapts("provider", self._provider)
         self.link = link
@@ -303,7 +318,50 @@ class Extension:
             },
         }
 
+    async def _async_packages(self) -> str:
+        """The folder with those that it asks for. They are put there first, if need be."""
+        run = self.hass.async_add_executor_job
+
+        def find() -> Packages:
+            return Packages(self.domain, requirements(code_of(self.code, self.domain)))
+
+        packages = await run(find)
+        if await run(packages.ready):
+            return str(packages.folder)
+        _LOGGER.info("Installing for %s: %s", self.domain, ", ".join(packages.missing))
+        await run(packages.begin)
+        room, names, reach = await run(self._make_room), None, None
+        if network.rules(self.access.get("network") or {}) is not None:
+            # It has to come from somewhere, and need not know anything of the house.
+            names = Names(_FROM_OUTSIDE, lambda _address, _to: None)
+            reach = {"allowed": network.rules(_FROM_OUTSIDE), "names": await names.async_start(),
+                     "servers": await run(servers)}  # fmt: skip
+        try:
+            with tempfile.TemporaryFile() as says, open(os.devnull) as nothing:
+                worker = await _nursery_of(self.hass).async_worker(
+                    nothing.fileno(), says.fileno(), domain=self.domain, code=self.code, room=room,
+                    limits=limits_to_install(packages.folder), reach=reach, environment={},
+                    wanted=[], packages=str(packages.folder),
+                    install={"requirements": packages.missing, "folder": str(packages.folder),
+                             "constraints": str(constraints())},
+                )  # fmt: skip
+                if not await run(worker.ended, PATIENCE):
+                    worker.send_signal(signal.SIGKILL)
+                    await run(worker.ended, 5.0)
+                if await worker.async_forget() != 0:
+                    says.seek(0)
+                    why = says.read().decode("utf-8", "replace").strip()[-600:]
+                    raise GuestLost(f"The packages of {self.domain} could not be installed: {why}")
+        except NurseryError as err:
+            raise GuestLost(f"The packages of {self.domain} could not be installed: {err}") from err
+        finally:
+            if names is not None:
+                names.close()
+        await run(packages.done)
+        return str(packages.folder)
+
     async def _async_here(self) -> tuple[socket.socket, Worker]:
+        packages = await self._async_packages()
         ours, theirs = socket.socketpair()
 
         def prepare() -> tuple[dict, dict[str, str]]:
@@ -323,6 +381,7 @@ class Extension:
                 return ours, await _nursery_of(self.hass).async_worker(
                     theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
                     room=self._room.name, limits=limits, reach=reach, environment=environment,
+                    packages=packages,
                     wanted=[*self._remote, *allowed.remote(self.access)],
                 )  # fmt: skip
         except NurseryError as err:
@@ -575,7 +634,7 @@ class Extension:
                 f"{module} runs in another process and cannot be imported on the loop"
             )
         return asyncio.run_coroutine_threadsafe(self._load(module), self.hass.loop).result(
-            STARTING * 2
+            STARTING * 2 + PATIENCE  # for its packages, the first time
         )
 
     async def _call(self, runtime: Any, module: str, name: str, args: tuple) -> Any:
@@ -609,6 +668,7 @@ class Extension:
                 raise ConfigEntryNotReady(str(err)) from err  # so that it is tried again
             raise
         if package and name in ("async_setup", "setup"):
+            args = (args[0], *(Configuration(self.domain, a) for a in args[1:]))
             self._setup = (module, name, args)
         found = await self._call(runtime, module, name, args)
         if package and name == "async_setup_entry":
@@ -624,7 +684,8 @@ class Extension:
         body: dict[str, Any] = {"VERSION": about["version"], "MINOR_VERSION": about["minor"],
                                 "_psm_extension": self, "_psm_original": None}  # fmt: skip
         for step in about["steps"]:
-            body[step] = _step(step)
+            if step.startswith("async_step_"):
+                body[step] = _step(step)
         if about["options"]:
             with parts.part("dialogs"):
                 options = _options_class()
@@ -639,12 +700,16 @@ class Extension:
 
     def _provider(self, original: Any, about: dict[str, Any]) -> Any:
         """Home Assistant's own object, that asks the extension's when it is asked."""
+        if ".".join(about["base"]) not in PROVIDERS:
+            raise PermissionError(f"nothing is provided by a {about['base'][1]}")
         base = _find(*about["base"])
-        body: dict[str, Any] = {n: _provided(n, kind) for n, kind in about["methods"].items()}
+        body: dict[str, Any] = {n: _provided(n, kind) for n, kind in about["methods"].items()
+                                if _is_a_name(n)}  # fmt: skip
         body["__init__"] = lambda _self: None
         made = type(base)(about["name"], (base,), body)()
         for name, value in about["values"].items():
-            setattr(made, name, value)
+            if _is_a_name(name):
+                setattr(made, name, self.hass if name == "hass" else value)
         made._psm_original, made._psm_extension = original, self
         return made
 
@@ -652,15 +717,27 @@ class Extension:
 
     def _entity(self, original: Any, about: dict[str, Any]) -> Any:
         """Home Assistant's own entity for one of the extension's."""
+        # Its process has chosen this, and Home Assistant makes one of it.
+        if ".".join(about["base"]) not in self.reach.reviewed.entities:
+            raise PermissionError(f"{about['base'][1]} is no kind of entity to have one of")
         base = _find(*about["base"])
         key = (about["name"], base, tuple(about["values"]), tuple(about["methods"].items()))
         if (cls := self._classes.get(key)) is None:
-            body: dict[str, Any] = {"_psm_values": frozenset(about["values"])}
-            for name in about["values"]:
+            body: dict[str, Any] = {
+                "_psm_values": frozenset(filter(_is_a_name, about["values"])),
+                "_psm_methods": frozenset(about["methods"]),
+                "_psm_kept": tuple(f"_{c.__name__.lstrip('_')}__" for c in base.__mro__[:-1]),
+            }
+            for name in body["_psm_values"]:
                 body[name] = property(functools.partial(_mirrored, name=name))
             for name, kind in about["methods"].items():
-                if name not in _LIFE and name not in _NOT_OVER_THERE:
+                if name not in _LIFE and name not in _NOT_OVER_THERE and _is_a_name(name):
                     body[name] = _forwarded(name, kind)
+            for name in _FETCHES:  # its own ones, or Home Assistant would do it for it
+                if hasattr(base, name):
+                    body[name] = _forwarded(name, "c")
+            if hasattr(base, "stream_source"):
+                body["stream_source"] = _checked_source
             if {"async_update", "update"} & about["methods"].keys():
                 body["async_update"] = _async_update
             cls = self._classes[key] = type(base)(about["name"], (_IsolatedEntity, base), body)
@@ -677,7 +754,12 @@ async def _take_step(self: Any, step: str, args: tuple) -> Any:
         self._psm_original = await runtime.async_flow(getattr(self, "_psm_entry", None))
     about = {n: getattr(self, n) for n in ("flow_id", "handler", "context", "init_data", "cur_step")
              if hasattr(self, n)}  # fmt: skip
-    return await runtime.async_step(self._psm_original, about, step, args)
+    found = await runtime.async_step(self._psm_original, about, step, args)
+    if isinstance(found, dict):
+        # Home Assistant goes by this when it makes an entry of what has been entered.
+        found = dict(found)
+        found.update({n: getattr(self, n) for n in ("flow_id", "handler") if n in found})
+    return found
 
 
 def _step(name: str) -> Any:
@@ -726,6 +808,43 @@ def _current_platform() -> Any:
 #: Handed a request of the main process's web server, which is of no use in another. Home
 #: Assistant's own way of doing it asks for one picture after another.
 _NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
+#: What Home Assistant's classes for entities do by fetching something from an address that the
+#: entity says. That is for the extension to fetch, from where it may.
+_FETCHES = ("async_get_media_image", "async_image")
+
+
+def _is_a_name(name: str) -> bool:
+    """Of something that a class of an extension's may have. Not of what is ours, or Python's."""
+    return name.isidentifier() and not name.startswith(("__", "_psm_"))
+
+
+async def _checked_source(self: Any) -> str | None:
+    """Where a camera has its stream. Home Assistant opens that, and hands it to programs."""
+    if "stream_source" not in self._psm_methods:
+        return None
+    found = await self._psm_ask("stream_source", (), {})
+    reach = self._psm_extension.reach
+    if found is None or rules.may_stream(reach, found):
+        return found
+    kind = str(found).partition(":")[0][:20]
+    reach.refuse(f"having Home Assistant open this {kind} address for its camera")
+    return None
+
+
+class Configuration(dict):
+    """What the user has written for one integration. What there is for all of them has passwords
+    in it, and is what each of them is set up with."""
+
+    def __init__(self, domain: str, whole: Any) -> None:
+        super().__init__()
+        self.whole = whole
+        for key, value in whole.items() if isinstance(whole, dict) else ():
+            if str(key).partition(" ")[0] == domain:
+                self[key] = value
+            elif isinstance(value, list):  # such as those for sensors
+                mine = [v for v in value if isinstance(v, dict) and v.get("platform") == domain]
+                if mine:
+                    self[key] = mine
 
 
 class _Data:
@@ -734,8 +853,10 @@ class _Data:
     def __init__(self, hass: HomeAssistant, reach: Reach) -> None:
         self._data, self._reach = hass.data, reach
 
-    def _look(self, key: Any) -> dict:
-        self._reach.data(key, self._data.get(key))
+    def _look(self, key: Any, *, change: bool = False) -> dict:
+        if not issubclass(type(key), str):
+            raise PermissionError("not a name in hass.data")
+        self._reach.data(key, self._data.get(key), change=change)
         return self._data
 
     def has(self, key: Any) -> bool:
@@ -745,22 +866,39 @@ class _Data:
         return self._look(key)[key]
 
     def set(self, key: Any, value: Any) -> None:
-        self._look(key)[key] = value
+        self._look(key, change=True)[key] = value
 
     def setdefault(self, key: Any, value: Any) -> Any:
-        return self._look(key).setdefault(key, value)
+        return self._look(key, change=key not in self._data).setdefault(key, value)
 
     def pop(self, key: Any, *default: Any) -> Any:
-        return self._look(key).pop(key, *default)
+        return self._look(key, change=key in self._data).pop(key, *default)
 
 
 class _Signals:
     """The dispatcher, as far as an extension has to do with it. See its ``_bridge_signals``."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
-        self._hass = hass
+    def __init__(self, hass: HomeAssistant, extension: Extension) -> None:
+        self._hass, self._extension = hass, extension
         self._connected: dict[Any, Callable[[], None]] = {}
         self._its_own = False
+
+    def _may_send(self, signal: Any, listening: list[Any]) -> bool:
+        """Home Assistant tells itself things this way as well, and does them: that there is a
+        platform to be set up, for one. So nothing that somebody else listens to."""
+        for one in listening:
+            heard = rules.behind_function(getattr(one, "func", one))
+            link = getattr(heard, "_psm_link", None)
+            module = getattr(heard, "__module__", None) or ""
+            whose = integration_in(module)
+            if link is not None or module == __name__ or (
+                whose is not None and self._extension.reach.allowed(whose)
+            ):  # fmt: skip
+                continue
+            by = {"integration": whose} if whose not in (None, "psm_reloader") else {}
+            self._extension.reach.refuse(f"the signal {str(signal)[:100]}", **by)
+            return False
+        return True
 
     def connect(self, signal: Any, relay: Callable[..., None]) -> None:
         @callback
@@ -784,7 +922,9 @@ class _Signals:
             with parts.part("signals"):
                 from homeassistant.helpers import dispatcher
 
-                dispatcher.async_dispatcher_send(self._hass, signal, *args)
+                everybody = self._hass.data.get(dispatcher.DATA_DISPATCHER, {})
+                if self._may_send(signal, list(everybody.get(signal, ()))):
+                    dispatcher.async_dispatcher_send(self._hass, signal, *args)
         finally:
             self._its_own = False
 
@@ -854,6 +994,16 @@ async def _async_update(self: Any) -> None:
     self._psm_take(await self._psm_extension.runtime.async_updated(self._psm_original))
 
 
+def _description(module: str, name: str, fields: dict[str, Any]) -> Any:
+    """Its process has chosen the class, and Home Assistant makes one of it."""
+    from homeassistant.helpers.entity import EntityDescription
+
+    kind = _find(module, name) if module.startswith("homeassistant.") else None
+    if not isinstance(kind, type) or not issubclass(kind, EntityDescription):
+        raise PermissionError(f"{name} does not describe an entity")
+    return kind(**fields)
+
+
 class _IsolatedEntity:
     """What Home Assistant has and shows, of an entity whose code is elsewhere."""
 
@@ -861,6 +1011,10 @@ class _IsolatedEntity:
     _psm_extension: Extension
     _psm_now: dict[str, Any]
     _psm_values: frozenset[str]
+    #: What its own class does itself.
+    _psm_methods: frozenset[str]
+    #: How the names begin of what Home Assistant's classes note down for themselves.
+    _psm_kept: tuple[str, ...]
 
     _psm_ask = _psm_ask
 
@@ -869,8 +1023,10 @@ class _IsolatedEntity:
             if name in self._psm_values:
                 self._psm_now[name] = value
             elif name == "entity_description":
-                self.entity_description = _find(value[0], value[1])(**value[2])
-            else:
+                self.entity_description = _description(*value)
+            elif (
+                name.startswith("_attr_") or name == "entity_id" or name.startswith(self._psm_kept)
+            ):
                 setattr(self, name, value)
 
     @callback

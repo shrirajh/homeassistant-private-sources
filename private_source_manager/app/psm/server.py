@@ -132,6 +132,8 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
         background.append(asyncio.create_task(_auto_lock_loop(app)))
     if settings.update_interval_hours > 0:
         background.append(asyncio.create_task(updater.loop()))
+    if hass.available:
+        background.append(asyncio.create_task(helper.watch()))
 
     yield
 

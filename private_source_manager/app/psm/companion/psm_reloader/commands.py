@@ -50,8 +50,24 @@ async def ws_info(
                 await hass.async_add_executor_job(all_inside, Path(hass.config.config_dir))
             ),
             "isolated": await manager.async_about() if manager else {},
+            "review": _review(),
         },
     )
+
+
+def _review() -> dict[str, Any] | None:
+    """How the list of what extensions may use fits this Home Assistant. None before one of them
+    has been started."""
+    from .isolation.compared import about
+
+    if not about:
+        return None
+    changed = about["changed"]
+    return {
+        **{k: about[k] for k in ("home_assistant", "made_for", "known")},
+        "gone": len(about["gone"]),
+        "changed": None if changed is None else len(changed),
+    }
 
 
 @websocket_api.websocket_command(

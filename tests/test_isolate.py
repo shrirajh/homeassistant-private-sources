@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from psm.content import Category, Targets
 from psm.credentials import CredentialStore
@@ -19,6 +20,7 @@ from psm.gitops import Git
 from psm.hass import HomeAssistant, HomeAssistantError
 from psm.helper import Helper
 from psm.installer import Installer
+from psm.isolate import write_stand_in
 from psm.keystore import LocalKeystore
 from psm.repos import AsksForMore, RepositoryError, RepositoryStore, TooYoung
 from psm.review import Package, Review, Reviewer
@@ -124,7 +126,8 @@ async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
     assert (seen / "translations/en.json").exists() and (code / "translations/en.json").exists()
     manifest = json.loads((seen / "manifest.json").read_text())
     assert manifest["dependencies"] == ["http", "psm_reloader"], "that one is there first"
-    assert manifest["requirements"] == ["x==1"], "Home Assistant installs them as ever"
+    assert manifest["requirements"] == [], "Home Assistant installs nothing for it"
+    assert json.loads((code / "manifest.json").read_text())["requirements"] == ["x==1"]
     assert "psm_reloader" not in (code / "manifest.json").read_text()
     settings = json.loads((targets.ha_config_dir / "psm_isolated/demo/isolation.json").read_text())
     assert settings == {"domain": "demo", "access": {}, "machine": None}
@@ -133,6 +136,19 @@ async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
     repo = store.get(repo.id)
     assert (repo.isolation_active, repo.isolation_note) == (True, None)
     assert not list(targets.ha_config_dir.rglob(".psm-*")), "nothing half done is left"
+
+
+def test_home_assistant_reads_no_orders_in_its_files(tmp_path: Path, caplog) -> None:
+    """It would read others on behalf of whoever has written this one."""
+    code, seen = tmp_path / "code", tmp_path / "seen"
+    code.mkdir()
+    (code / "manifest.json").write_text('{"domain": "demo"}', encoding="utf-8")
+    (code / "services.yaml").write_text("go: &a\n  fields: {x: {}}\nstop: *a\n", encoding="utf-8")
+    (code / "triggers.yaml").write_text("a: !include ../../secrets.yaml\n", encoding="utf-8")
+    write_stand_in(code, seen)
+    found = yaml.safe_load((seen / "services.yaml").read_text(encoding="utf-8"))
+    assert found == dict.fromkeys(("go", "stop"), {"fields": {"x": {}}})
+    assert not (seen / "triggers.yaml").exists() and "triggers.yaml" in caplog.text
 
 
 async def test_it_can_be_switched_off_and_on_and_keeps_what_is_its_own(

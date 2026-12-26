@@ -38,13 +38,17 @@ class HomeAssistant:
             await self._session.close()
         self._session = None
 
-    async def core_version(self) -> str | None:
+    async def core_versions(self) -> tuple[str | None, str | None]:
+        """The one that is there, and the one that is on offer."""
         try:
-            info = await self._request("GET", "/core/info")
+            info = (await self._request("GET", "/core/info")).get("data") or {}
         except HomeAssistantError as err:
             _LOGGER.debug("Could not read core info: %s", err)
-            return None
-        return (info.get("data") or {}).get("version")
+            return None, None
+        return info.get("version"), info.get("version_latest")
+
+    async def core_version(self) -> str | None:
+        return (await self.core_versions())[0]
 
     async def restart_core(self) -> None:
         await self._request("POST", "/core/restart")

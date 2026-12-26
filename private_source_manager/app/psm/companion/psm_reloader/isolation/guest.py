@@ -32,8 +32,8 @@ from .link import Link, _kind_of, find_markers
 from .notice import Notices
 from .parts import missing, part
 from .radio import give_a_backend
-from .shared import importable, nameable, remote_rule, teach
-from .shared import public as _public
+from .reviewed import public as _public
+from .shared import PROVIDERS, belongs_to, importable, nameable, remote_rule, reviewed, teach
 from .written import know_stand_ins
 
 #: What this one extension wants from the main process besides.
@@ -44,19 +44,8 @@ def _is_remote(module: str) -> Any:
     return _public if module in _wanted else remote_rule(module)
 
 
-#: What extensions make one of and hand over, for Home Assistant to call later.
-_PROVIDERS = frozenset(
-    {"homeassistant.components.media_source.models.MediaSource",
-     "homeassistant.components.camera.webrtc.CameraWebRTCProvider",
-     "homeassistant.components.repairs.models.RepairsFlow",
-     "homeassistant.components.conversation.models.AbstractConversationAgent",
-     "homeassistant.helpers.intent.IntentHandler",
-     "homeassistant.helpers.llm.API"}
-)  # fmt: skip
-
-
 def _is_provider(value: Any) -> bool:
-    return any(f"{c.__module__}.{c.__qualname__}" in _PROVIDERS for c in type(value).__mro__)
+    return any(f"{c.__module__}.{c.__qualname__}" in PROVIDERS for c in type(value).__mro__)
 
 
 class _Finder:
@@ -185,7 +174,12 @@ class _Data(dict):
         self._domain, self._there, self._private = domain, there, private
 
     def _here(self, key: Any) -> bool:
-        return key in self._private or key == self._domain or str(key).startswith(self._domain)
+        return key in self._private or belongs_to(str(key), self._domain)
+
+    def _new(self, key: Any) -> bool:
+        """Of a name that says nothing about whose it is, and that nobody has used. So it stays
+        here as well: nobody else would look for it."""
+        return self._here(key) or super().__contains__(key) or not self._there.has(key)
 
     def __missing__(self, key: Any) -> Any:
         if self._here(key):
@@ -196,13 +190,13 @@ class _Data(dict):
         return super().__contains__(key) or (not self._here(key) and self._there.has(key))
 
     def __setitem__(self, key: Any, value: Any) -> None:
-        if self._here(key):
+        if self._new(key):
             super().__setitem__(key, value)
         else:
             self._there.set(key, value)
 
     def __delitem__(self, key: Any) -> None:
-        if self._here(key):
+        if self._new(key):
             super().__delitem__(key)
         else:
             self._there.pop(key)
@@ -214,12 +208,12 @@ class _Data(dict):
             return default
 
     def setdefault(self, key: Any, default: Any = None) -> Any:
-        if self._here(key):
+        if self._new(key):
             return super().setdefault(key, default)
         return self._there.setdefault(key, default)
 
     def pop(self, key: Any, *default: Any) -> Any:
-        return super().pop(key, *default) if self._here(key) else self._there.pop(key, *default)
+        return super().pop(key, *default) if self._new(key) else self._there.pop(key, *default)
 
 
 class _Report(logging.Handler):
@@ -342,7 +336,7 @@ def _kept_here() -> frozenset[str]:
     """What Home Assistant's own helpers keep in ``hass.data`` that belongs to a process: its
     connections, and what they have found out. By whatever names they keep it under."""
     names = {"storage_manager", "dispatcher", "passive_update_processor"}
-    for helper in ("aiohttp_client", "httpx_client"):
+    for helper in ("aiohttp_client", "dispatcher", "httpx_client", "storage"):
         module = sys.modules.get(f"homeassistant.helpers.{helper}")
         names |= {str(v) for k, v in vars(module or types).items()
                   if k.isupper() and isinstance(v, str)}  # fmt: skip
@@ -564,15 +558,16 @@ class Runtime:
         kind = type(entity)
         from homeassistant.helpers.entity import Entity
 
+        # Of those that Home Assistant has one of for an extension. If it is made from another one,
+        # as from that of some integration, then the code of that runs here with its own.
+        bases = reviewed().entities
         base = next(
-            c for c in kind.__mro__
-            if issubclass(c, Entity) and not _is_glue(c) and c.__module__.startswith(
-                ("homeassistant.components.", "homeassistant.helpers.entity"))
-        )  # fmt: skip
+            c
+            for c in kind.__mro__
+            if issubclass(c, Entity) and f"{c.__module__}.{c.__qualname__}" in bases
+        )
         own: dict[str, Any] = {}
         for cls in kind.__mro__[: kind.__mro__.index(base)]:
-            if importable(cls.__module__) and not _is_glue(cls):
-                continue
             for name, value in vars(cls).items():
                 own.setdefault(name, value)
         values = [n for n, v in own.items() if not n.startswith("_") and hasattr(v, "__get__")
@@ -593,7 +588,7 @@ class Runtime:
     def _describe_provider(self, provider: Any) -> dict[str, Any]:
         """Something that Home Assistant keeps and calls when it wants what this provides."""
         kind = type(provider)
-        base = next(c for c in kind.__mro__ if f"{c.__module__}.{c.__qualname__}" in _PROVIDERS)
+        base = next(c for c in kind.__mro__ if f"{c.__module__}.{c.__qualname__}" in PROVIDERS)
         own = {n: v for c in reversed(kind.__mro__[: kind.__mro__.index(base)])
                for n, v in vars(c).items() if _is_asked_for(n, base)}  # fmt: skip
         kept = dict(getattr(provider, "__dict__", {}))
@@ -608,7 +603,7 @@ class Runtime:
                    if not callable(v) and not isinstance(v, (staticmethod, classmethod))},
                 **{n: v for n, v in kept.items()
                    if not n.startswith("_") and isinstance(v, (str, int, float, bool, tuple))},
-                **({"hass": self.hass} if "hass" in kept else {}),
+                **({"hass": None} if "hass" in kept else {}),  # which the other side has
             },
         }  # fmt: skip
 
@@ -710,6 +705,7 @@ _tried: set[str] = set()
 
 def prepare(modules: list[str]) -> None:
     """Before there is an extension: load what it will want of Home Assistant's code."""
+    reviewed()  # which is asked about each module of Home Assistant's
     sys.meta_path.insert(0, _Finder())
     # Before anything imports what these replace.
     with part("writing"):

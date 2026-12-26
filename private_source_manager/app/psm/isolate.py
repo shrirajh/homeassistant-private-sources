@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
 import re
 import shutil
 from pathlib import Path
 from typing import Any, Final
 
+import yaml
+
 from .content import Plan, Targets
+
+_LOGGER = logging.getLogger(__name__)
 
 FOLDER: Final = "psm_isolated"
 SETTINGS: Final = "isolation.json"
@@ -60,9 +65,25 @@ def write_stand_in(code: Path, target: Path, helper: str = f"custom_components.{
             about = json.loads(path.read_text(encoding="utf-8"))
             # So that it is there before anything asks for this one.
             about["dependencies"] = sorted({*about.get("dependencies", ()), HELPER})
+            # Installing one may run code, so the helper does that where the extension is.
+            about["requirements"] = []
             there.write_text(json.dumps(about, indent=2), encoding="utf-8")
+        elif path.suffix in (".yaml", ".yml"):
+            _write_plainly(path, there)
         else:
             shutil.copy2(path, there)
+
+
+def _write_plainly(source: Path, target: Path) -> None:
+    """Home Assistant reads this file with its own rights, and in one of its own there may be orders
+    to read others as well, such as the one with the passwords. Not in one of an extension's."""
+    try:
+        found = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError) as err:
+        _LOGGER.warning("Left out %s, which is more than plain YAML: %s", source.name, err)
+        return
+    text = yaml.safe_dump(found, allow_unicode=True, sort_keys=False)
+    target.write_text(text, encoding="utf-8")
 
 
 def apart(plan: Plan, targets: Targets, scratch: Path) -> Plan:

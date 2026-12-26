@@ -42,7 +42,7 @@ docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
    python3 -m pytest -q -p no:cacheprovider companion_tests'
 ```
 
-Keep `VERSION` in its `__init__.py` equal to the `version` in its `manifest.json`; the add-on
+Keep `VERSION` in its `const.py` equal to the `version` in its `manifest.json`; the add-on
 compares the copy it ships with the one Home Assistant runs.
 
 ### Extensions in processes of their own
@@ -57,6 +57,11 @@ code into `psm_isolated/<domain>/`, with what it may do in `isolation.json`, and
 | `guest.py`, `host.py` | The extension's process, and Home Assistant's side of it |
 | `nursery.py` | Loads Home Assistant's code once and forks the processes, which share that memory |
 | `access.py`, `confine.py` | What is allowed, and how the system enforces it |
+| `objects.py`, `rules.py` | What it may do with what Home Assistant has |
+| `reviewed.json`, `reviewed.py` | The list that this goes by |
+| `trace.py`, `compared.py` | Reading Home Assistant's code, and comparing it with the list |
+| `packages.py` | Installing Python packages within the same limits |
+| `parts.py`, `stand_in.py` | Doing without what Home Assistant no longer has |
 | `network.py`, `names.py` | Where it may connect to, by BPF programs and a resolver |
 | `web.py`, `files.py`, `radio.py` | Pages, storage and Bluetooth |
 | `agent.py`, `machines.py` | Running on another machine |
@@ -68,6 +73,47 @@ enforces, which is skipped otherwise:
 ```bash
 python -m pytest -o asyncio_mode=auto --rootdir=isolation_tests isolation_tests
 ```
+
+### What extensions may use of Home Assistant
+
+`reviewed.json` lists every function, attribute, method and action of Home Assistant that an extension
+in a process of its own reaches, and `objects.py` refuses the rest. The question for each is: can it
+write a file, run a command, open a connection or give away what another integration signs in with,
+for whoever asks? What is fine for some things only has a rule in `rules.py`, by its name.
+
+- `functions` run in Home Assistant. `here` are those that can as well run in the extension's process,
+  where they do no harm: put a function there if that works. `by_name` are pure ones that both sides
+  know by their name.
+- `members` are attributes and methods by the class that has them, and `changed` those whose dicts and
+  lists an extension may change. Those of a library are at the end, and were looked at by hand.
+- `actions` are those of Home Assistant's own integrations. Actions of others are not on it, and are
+  not refused. `without` names what may not be given to one.
+- `tools/refused.json` has what there was and is not on the list, so that what is new can be told
+  apart.
+
+**A person approves every entry.** `tools/review.py` finds, compares and flags, and decides nothing:
+
+```bash
+# What a function leads to, and which calls could not be followed
+python tools/review.py show /usr/src/homeassistant homeassistant.core:StateMachine.get
+# What is new or has changed. Fails if there is anything
+python tools/review.py compare /usr/src/homeassistant --before /path/to/reviewed/homeassistant
+# Once somebody has looked at it
+python tools/review.py accept /usr/src/homeassistant homeassistant.core:Some.thing action:light.new
+python tools/review.py refuse /usr/src/homeassistant --rest
+python tools/review.py accept /usr/src/homeassistant --changed
+```
+
+Each entry has fingerprints of the code that was looked at: of that function and of all of Home
+Assistant's that it calls, as far as they can be followed, without comments, formatting, docstrings
+and annotations. A call that cannot be followed is listed as that. It does not count as harmless.
+What implements a method in some other integration is not followed either.
+
+`.github/workflows/ahead.yml` does the comparison every week with the beta and the development version
+of Home Assistant, along with the tests. From what there was in 2026, a month brings about 100 new
+names, and changes behind a sixth to a third of the entries, in 250 to 800 functions. Most of those
+are behind actions of single integrations. The new risks, 25 to 50 of them, come first in the
+report.
 
 ## Changing dependencies
 

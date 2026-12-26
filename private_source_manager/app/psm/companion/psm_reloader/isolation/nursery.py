@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from . import confine, network, parts
+from . import packages as its_packages
 
 _BOOT: Final = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); from isolation import nursery; nursery.run()"
@@ -147,8 +148,11 @@ def _make(
                     one.table.close()
             _grow_up(*descriptors, tell, **what)
         except BaseException as err:
-            with contextlib.suppress(OSError):
-                os.write(tell, json.dumps({"error": f"{type(err).__name__}: {err}"}).encode())
+            why = f"{type(err).__name__}: {err}"
+            try:
+                os.write(tell, json.dumps({"error": why}).encode())
+            except OSError:  # it had got further than that
+                sys.stderr.write(f"{why}\n")
         finally:
             os._exit(1)
     os.close(tell)
@@ -211,7 +215,8 @@ _DO: Final = {"make": _make, "put right": _put_right, "ended": _ended}
 
 def _grow_up(
     link: int, says: int, tell: int, *, domain: str, code: str, room: str, wanted: list[str],
-    limits: dict | None, environment: dict[str, str],
+    limits: dict | None, environment: dict[str, str], packages: str,
+    install: dict[str, Any] | None = None,
 ) -> None:  # fmt: skip
     """From here on this is the extension's process. Does not return."""
     from . import guest
@@ -228,6 +233,9 @@ def _grow_up(
     os.close(tell)
     os.environ.update(environment)
     settle_in(domain)
+    if install is not None:
+        os._exit(its_packages.install(**install))  # loaded before its code was out of sight
+    sys.path.insert(0, packages)
     guest.work(socket.socket(fileno=link), domain, code, wanted, limits)
     os._exit(0)
 

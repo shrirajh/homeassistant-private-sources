@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import enum
+import re
 from collections.abc import Callable
 from typing import Any, Final
 
 from .link import Link
 from .parts import part
 from .radio import is_heard, make_heard, take_heard
+from .reviewed import Reviewed, runs_there
 
 #: Packages whose classes are the same on both sides, and so are not references but names.
 PACKAGES = frozenset(
@@ -87,59 +89,49 @@ def importable(module: str) -> bool:
     return module.partition(".")[0] in PACKAGES
 
 
-# Classes are the same everywhere and are used here, for extensions make subclasses of them.
-# Functions of these modules have to do with what Home Assistant knows, and run where it is.
-_REMOTE_HELPERS: Final = frozenset(
-    {"area_registry", "category_registry", "condition", "device_registry", "discovery",
-     "discovery_flow", "entity_registry", "floor_registry", "instance_id",
-     "issue_registry", "label_registry", "llm", "network", "recorder", "restore_state", "script",
-     "service", "start", "system_info", "template", "translation", "trigger"}
-)  # fmt: skip
-#: Of a module that is otherwise fine here, the functions that watch what happens over there.
-_REMOTE_FUNCTIONS: Final = {
-    "homeassistant.loader": lambda n: n.startswith(("async_get_", "async_suggest_")),
-    "homeassistant.setup": lambda n: n.startswith("async_"),
-    "homeassistant.helpers.event": lambda n: (
-        n.startswith("async_track_")
-        and not n.startswith(("async_track_time", "async_track_point", "async_track_utc"))
-    ),
-}
-#: Functions that only prepare something of the extension's own.
-_LOCAL: Final = ("homeassistant.components.bluetooth.passive_update_processor",
-          "homeassistant.components.http.ban",
-          "homeassistant.components.http.data_validator",
-          "homeassistant.components.http.decorators",
-          "homeassistant.components.websocket_api.decorators",
-          "homeassistant.components.websocket_api.messages")  # fmt: skip
-#: Those that work something out from what they are given, and know nothing.
-_PURE: Final = frozenset(
-    {"homeassistant.helpers.config_validation", "homeassistant.helpers.selector",
-     "homeassistant.util", "homeassistant.util.color", "homeassistant.util.dt",
-     "homeassistant.util.percentage", "homeassistant.util.ulid",
-     "homeassistant.util.unit_conversion", "homeassistant.util.uuid"}
+#: What extensions make one of and hand over, for Home Assistant to call later.
+PROVIDERS: Final = frozenset(
+    {"homeassistant.components.media_source.models.MediaSource",
+     "homeassistant.components.camera.webrtc.CameraWebRTCProvider",
+     "homeassistant.components.repairs.models.RepairsFlow",
+     "homeassistant.components.conversation.models.AbstractConversationAgent",
+     "homeassistant.helpers.intent.IntentHandler",
+     "homeassistant.helpers.llm.API"}
 )  # fmt: skip
 
+_reviewed: Reviewed | None = None
 
-def public(name: str) -> bool:
-    return not name.startswith("_")
+
+def reviewed() -> Reviewed:
+    """The list of what there is to be had, once in each process."""
+    global _reviewed
+    if _reviewed is None:
+        from .compared import moved_here
+
+        _reviewed = Reviewed(moved_here())
+    return _reviewed
+
+
+def belongs_to(kept_as: str, integration: str) -> bool:
+    """Going by its name in ``hass.data``."""
+    return kept_as == integration or bool(
+        re.match(rf"{re.escape(integration)}[^a-zA-Z0-9]", kept_as)
+    )
 
 
 def remote_rule(module: str) -> Callable[[str], bool] | None:
     """Which functions of a module of Home Assistant's run there when an extension calls them. None
-    if they may as well run where the extension is."""
-    if module in _LOCAL or module.startswith("custom_components"):
-        return None
-    if module in _REMOTE_FUNCTIONS:
-        return _REMOTE_FUNCTIONS[module]
-    parts = module.split(".")
-    if parts[:2] == ["homeassistant", "components"] and len(parts) > 2:
-        return public
-    helper = parts[2] if parts[:2] == ["homeassistant", "helpers"] and len(parts) == 3 else None
-    return public if helper in _REMOTE_HELPERS else None
+    if they may as well run where the extension is. Whether it may call them is not said here."""
+    rule = runs_there(module)
+    here = reviewed().here.get(module)
+    if rule is None or here is None:
+        return rule
+    return lambda name: name not in here and rule(name)
 
 
 def is_pure(module: str) -> bool:
-    return module in _PURE or module.partition(".")[0] in _VALIDATORS
+    """One that works something out from what it is given, and knows nothing."""
+    return module.partition(".")[0] in _VALIDATORS
 
 
 def nameable(thing: Any) -> bool:
@@ -147,7 +139,8 @@ def nameable(thing: Any) -> bool:
     call the one here."""
     if isinstance(thing, type):
         return is_simple(thing) or is_validator(thing)
-    return is_pure(thing.__module__)
+    module, name = thing.__module__, thing.__qualname__
+    return is_pure(module) or name in reviewed().by_name.get(module, ())
 
 
 def is_simple(kind: type) -> bool:
@@ -158,6 +151,27 @@ def is_simple(kind: type) -> bool:
 _SIMPLE_KINDS: Final = frozenset(
     {bool, bytes, complex, dict, float, frozenset, int, list, object, set, str, tuple, type(None)}
 )
+
+
+def _is_template(cls: type) -> bool:
+    return cls.__module__.startswith("homeassistant.helpers.template") and cls.__name__ == (
+        "Template"
+    )
+
+
+def _take_template(link: Link) -> Callable[[Any, type], tuple | None]:
+    """Those of Home Assistant are filled in where the extension is. What is put into one there it
+    could otherwise call with Home Assistant's rights. Its own ones stay with it as they are."""
+    return lambda value, _known: (value.template,) if link._host else None
+
+
+def _make_template(link: Link, hass: Any) -> Callable[..., Any]:
+    def make(cls: type, text: str) -> Any:
+        if link._host:
+            raise PermissionError("templates of an extension are for it to fill in")
+        return cls(text, hass)
+
+    return make
 
 
 def _spare(link: Link, entries: bool) -> None:
@@ -189,6 +203,7 @@ def teach(link: Link, hass: Any, *, entries: bool = False) -> None:
     link.kind("validator", is_validator, _take_validator, _make_validator)
     link.kind("listing", _is_listing, _take_listing, _make_listing)
     link.kind("heard", is_heard, take_heard, make_heard)
+    link.kind("template", _is_template, _take_template(link), _make_template(link, hass))
     with contextlib.suppress(ImportError, AttributeError):  # they are words, and go as such
         from homeassistant.util.hass_dict import HassEntryKey, HassKey
 

@@ -7,6 +7,7 @@ nothing of Home Assistant's, and nothing of the rest of the helper."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Final
 
@@ -30,6 +31,20 @@ def all_inside(config: Path) -> list[str]:
 def all_apart(config: Path) -> list[str]:
     """Whose code is there, wherever it is to run."""
     return [p.parent.name for p in (config / FOLDER).glob("*/custom_components") if p.is_dir()]
+
+
+def code_of(base: Path, domain: str) -> Path:
+    return base / "custom_components" / domain
+
+
+def requirements(code: Path) -> list[str]:
+    """The packages that the integration itself asks for, and not its stand-in."""
+    try:
+        about = json.loads((code / "manifest.json").read_text(encoding="utf-8"))
+        found = about.get("requirements")
+    except (OSError, ValueError):
+        return []
+    return [str(r) for r in found] if isinstance(found, list) else []
 
 
 def go_inside(config: Path, domain: str, versions: str) -> None:

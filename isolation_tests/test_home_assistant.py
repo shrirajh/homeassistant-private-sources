@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("homeassistant")
 
+from homeassistant.auth.models import User
+from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Context, HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -131,7 +133,18 @@ async def test_actions_run_there(hass, extension) -> None:
 async def test_signals_are_heard_on_both_sides_and_once(hass, extension) -> None:
     await set_up(hass, extension)
     heard = []
-    async_dispatcher_connect(hass, "shaker_says", callback(lambda word: heard.append(word)))
+
+    def hear(word: str) -> None:
+        heard.append(word)
+
+    async_dispatcher_connect(hass, "shaker_says", callback(hear))
+    # Whoever listens has to do with it, or it would be a way to give orders to Home Assistant.
+    hear.__module__ = "custom_components.friend"
+    await hass.services.async_call("shaker", "shout", {"word": "psst"}, return_response=True,
+                                   blocking=True)  # fmt: skip
+    assert heard == []
+    assert extension.refusals.all()[0]["allowed_by"] == {"integration": "friend"}
+    hear.__module__ = "custom_components.shaker"
     waited = dict(extension.link.waited)
     answer = await hass.services.async_call(
         "shaker", "shout", {"word": "hello"}, blocking=True, return_response=True
@@ -313,13 +326,12 @@ async def test_a_page_talks_to_it(hass, extension) -> None:
     await set_up(hass, extension)
     handler, schema = hass.data["websocket_api"]["shaker/echo"]
     said = []
-    page = SimpleNamespace(
-        user=SimpleNamespace(is_admin=True),
-        send_result=lambda ident, result: said.append((ident, result)),
-    )
+    user = User(name="Somebody", perm_lookup=None, is_owner=True)
+    page = ActiveConnection(logging.getLogger("page"), hass, said.append, user, None, None)
     handler(hass, page, schema({"id": 5, "type": "shaker/echo", "n": 1}))
     await until(lambda: said)
-    assert said == [(5, {"n": 2, "admin": True})]
+    answer = json.loads(said[0])
+    assert (answer["id"], answer["result"]) == (5, {"n": 2, "admin": True})
 
 
 async def test_unloading_leaves_nothing_behind(hass, extension) -> None:

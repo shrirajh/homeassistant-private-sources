@@ -22,6 +22,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
+      - name: Somebody has approved what extensions may use
+        run: uv run python tools/review.py approved
       - name: Validate the add-on manifest
         run: uv run python tools/check_addon.py
       - name: Validate the AppArmor profile

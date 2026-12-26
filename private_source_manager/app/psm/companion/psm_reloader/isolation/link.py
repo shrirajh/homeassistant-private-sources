@@ -139,6 +139,16 @@ _SMALL_TYPES: Final[dict[type, tuple[int, Callable, Callable]]] = {
     types.EllipsisType: (11, lambda _v: None, lambda _v: ...),
     types.NotImplementedType: (12, lambda _v: None, lambda _v: NotImplemented),
 }
+#: What only has other things in it. Whoever may look at one may look through it.
+_HOLDERS: Final = (dict, list, set, frozenset, tuple, deque)
+#: Names by which one of those is looked at. All others are taken to change it.
+LOOKS: Final = frozenset(
+    {"copy", "count", "difference", "fromkeys", "get", "index", "intersection", "isdisjoint",
+     "issubset", "issuperset", "items", "keys", "maxlen", "symmetric_difference", "union",
+     "values"}
+)  # fmt: skip
+_CHANGING: Final = frozenset({"__setitem__", "__delitem__", "__iadd__", "__ior__", "__iand__",
+                              "__isub__", "__imul__", "__ixor__"})  # fmt: skip
 #: Bytes in one message. Larger than anything that makes sense, and smaller than memory.
 _LARGEST: Final = 64 << 20
 
@@ -159,6 +169,13 @@ def _kind_of(function: Any) -> str:
 
 
 # ------------------------------------------------------------------- permissions --
+
+
+#: How the guest has come by something of the host's. What it was handed, as an argument or an
+#: answer, is for it to call. What came as an argument is also for it to change. And what it has
+#: only found, by looking into something else, is for neither.
+CALLS, CHANGES = 1, 2
+GIVEN: Final = CALLS | CHANGES
 
 
 class Policy:
@@ -229,7 +246,39 @@ class Policy:
         """A class that the guest names, and hands to something of the host's."""
 
     def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None:
-        """A method of something of the host's. May put something else in place of ``args``."""
+        """A method of something of the host's. May put something else in place of ``args``. Without
+        an owner it is a function, and ``name`` is that itself."""
+
+    def invoke(self, function: Any, given: int) -> None:
+        """Before something is called. ``given`` says how the guest has come by it."""
+        self.touch(function)
+
+    def special(self, owner: Any, name: str) -> None:
+        """Before one of Python's own names is used on an object, as in ``owner[1]``."""
+
+    def answers(self, owner: Any, name: str) -> int:
+        """What the guest may do with the answer of a method. It was made or looked up for it."""
+        return CALLS
+
+    def change(self, holder: Any, given: int) -> None:
+        """Before something is changed in a dict, a list or the like."""
+
+    def given_by(self, owner: Any, name: str) -> int:
+        """What the guest may do with what it has just read from an object."""
+        return GIVEN
+
+    def back(self, value: Any, given: int) -> Any:
+        """Something of the host's that the guest hands to the host. That will act upon it with its
+        own rights, so this may be the place to put something else there."""
+        return value
+
+    def handed(self, owner: Any, name: str, method: Any) -> Any:
+        """A method that the guest hands over by its name. Nobody asks again when it is called."""
+        return method
+
+    def within(self, value: Any, function: Any) -> None:
+        """Something of the host's in a dict, list or the like that the guest has made, and gives to
+        this function."""
 
 
 def there(owner: Any, name: str) -> None:
@@ -250,6 +299,7 @@ class _Anything(Policy):
         return found
 
     def module(self, name: str) -> None: ...
+    def invoke(self, function: Any, given: int) -> None: ...
     def function(self, module: str, name: str) -> Any:
         return getattr(importlib.import_module(module), name)
 
@@ -553,15 +603,18 @@ def is_remote(value: Any) -> bool:
 
 
 class _Export:
-    __slots__ = ("count", "key", "value")
+    __slots__ = ("count", "given", "key", "value")
 
     def __init__(self, value: Any, key: Any) -> None:
-        self.value, self.key, self.count = value, key, 0
+        self.value, self.key, self.count, self.given = value, key, 0, 0
 
 
 class Link:
     """One end. Everything on it happens in the thread of the event loop it belongs to; other
     threads may use the proxies, and are passed through that one."""
+
+    #: See ``_measure``.
+    _counting: list[int] | None = None
 
     def __init__(
         self,
@@ -634,6 +687,11 @@ class Link:
         self._adapted: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         #: Inside something that is copied as a whole.
         self._copying = False
+        #: What the other side may do with what is sent to it now. See ``GIVEN``.
+        self._giving = 0
+        #: How deep in dicts and lists of the other side's we are, and what they are given to.
+        self._within = 0
+        self._called: Any = None
         #: What undoes a registration of the guest's, while it has not been undone.
         self.undo: set[Callable[[], Any]] = set()
 
@@ -856,6 +914,7 @@ class Link:
             self._exports[ref] = _Export(value, key)
             self._exported[key] = ref
         self._exports[ref].count += 1
+        self._exports[ref].given |= self._giving
 
         if isinstance(value, (types.FunctionType, types.MethodType, types.BuiltinFunctionType,
                               functools.partial)):  # fmt: skip
@@ -971,27 +1030,25 @@ class Link:
         if type(value) is not list:
             return value
         tag, rest = value[0], value[1:]
+        if tag <= _FROZENSET or tag == _PROXYMAP:
+            self._within += 1
+            try:
+                return self._unbox_many(tag, rest)
+            finally:
+                self._within -= 1
         match tag:
-            case 0:
-                return tuple(map(self._unbox, rest))
-            case 1:
-                return list(map(self._unbox, rest))
-            case 2 | 13:
-                items = iter(rest)
-                made = {self._unbox(k): self._unbox(next(items)) for k in items}
-                return made if tag == _DICT else types.MappingProxyType(made)
-            case 3:
-                return set(map(self._unbox, rest))
-            case 4:
-                return frozenset(map(self._unbox, rest))
             case 5:
                 return self._import(*rest)
             case 6:
-                return self._exports[rest[0]].value
+                export = self._exports[rest[0]]
+                if self._within:
+                    self._policy.within(export.value, self._called)
+                return self._policy.back(export.value, export.given)
             case 7:
                 owner = self._exports[rest[0]].value
                 self._policy.attribute(owner, rest[1])
-                return self._policy.value(getattr(owner, rest[1]))
+                method = self._policy.value(getattr(owner, rest[1]))
+                return self._policy.handed(owner, rest[1], method)
             case 8:
                 if len(rest) > 2:
                     self._enums[rest[0]] = rest[2]
@@ -1012,6 +1069,8 @@ class Link:
             case 14:
                 return self._unbox_error(rest)
             case 15:
+                if self._within:
+                    self._policy.within(self.singletons[rest[0]], self._called)
                 return self.singletons[rest[0]]
             case 18:
                 return self._unbox(rest[0])()
@@ -1038,6 +1097,15 @@ class Link:
                 return made
         raise ValueError(f"Unknown value {tag}")
 
+    def _unbox_many(self, tag: int, rest: list) -> Any:
+        """What has more than one thing in it."""
+        if tag in (_DICT, _PROXYMAP):
+            items = iter(rest)
+            made = {self._unbox(k): self._unbox(next(items)) for k in items}
+            return made if tag == _DICT else types.MappingProxyType(made)
+        kind = {_TUPLE: tuple, _LIST: list, _SET: set, _FROZENSET: frozenset}[tag]
+        return kind(map(self._unbox, rest))
+
     def _named(self, module: str, name: str, base: type | None = None) -> Any:
         if module != "builtins" and not self._importable(module):
             raise PermissionError(f"{module} is not shared across the boundary")
@@ -1047,8 +1115,8 @@ class Link:
         if self._host and base is None and not _only_itself(found):
             if isinstance(found, type):
                 self._policy.kind(found)
-            else:
-                self._policy.function(module, name)  # one the guest may import
+            else:  # one the guest may import
+                return self._policy.handed(None, name, self._policy.function(module, name))
         return found
 
     def _make_record(self, rest: list) -> Any:
@@ -1241,6 +1309,14 @@ class Link:
             self._waiting.pop(ident, None)
 
     def _boxed(self, what: tuple) -> list:
+        # These are arguments, and whoever gets some may do with them what they like.
+        before, self._giving = self._giving, GIVEN
+        try:
+            return self._boxed_as_it_is(what)
+        finally:
+            self._giving = before
+
+    def _boxed_as_it_is(self, what: tuple) -> list:
         op, *rest = what
         if op in (_INVOKE, _INVOKE_MEMBER):
             *head, args, kwargs = rest
@@ -1396,11 +1472,7 @@ class Link:
             self._seen.clear()
         before, self._chain = self._chain, frame[2]
         try:
-            if frame[3] == _IMPORT:
-                # The very one from here, where its name may mean something else over there.
-                self._send([_OK, frame[1], self._export(self._do(frame[3:]))])
-            else:
-                self._reply(frame[1], self._do(frame[3:]))
+            self._reply(frame, *self._do(frame[3:]))
         except Exception as err:
             self._send([_FAIL, frame[1], self._box_error(err)])
         finally:
@@ -1411,37 +1483,50 @@ class Link:
         try:
             before, self._chain = self._chain, 0
             try:
-                found = self._do(frame[3:])
+                found, given = self._do(frame[3:])
             finally:
                 self._chain = before
-            if frame[3] == _IMPORT:
-                self._send([_OK, frame[1], self._export(found)])
-                return
-            if inspect.isawaitable(found):
+            if frame[3] != _IMPORT and inspect.isawaitable(found):
                 found = await found
             if not self.closed:
-                self._reply(frame[1], found)
+                self._reply(frame, found, given)
         except (Exception, asyncio.CancelledError) as err:
             if not self.closed:
                 self._send([_FAIL, frame[1], self._box_error(err)])
 
-    def _reply(self, ident: int, found: Any) -> None:
-        # Something nobody but us has a hold of was made for the one who asked, and a copy is as
-        # good as the thing itself.
-        if type(found) in (dict, list, set) and sys.getrefcount(found) <= _HELD_BY_REPLY:
-            self._send([_OK, ident, self._copy(found)])
-        else:
-            self._send([_OK, ident, self._box(found)])
+    def _reply(self, frame: list, found: Any, given: int) -> None:
+        held = sys.getrefcount(found)
+        if self._counting is not None:
+            self._counting.append(held)
+            return
+        before, self._giving = self._giving, given
+        try:
+            if frame[3] == _IMPORT:
+                # The very one from here, where its name may mean something else over there.
+                answer = self._export(found)
+            elif type(found) in _PLAIN_KINDS and held <= _HELD_BY_REPLY:
+                # Something nobody but us has a hold of was made for the one who asked, and a copy
+                # is as good as the thing itself.
+                answer = self._copy(found)
+            else:
+                answer = self._box(found)
+            self._send([_OK, frame[1], answer])
+        finally:
+            self._giving = before
 
-    def _do(self, what: list) -> Any:
+    def _do(self, what: list) -> tuple[Any, int]:
+        """What it asks for, and what it may do with the answer."""
         op = what[0]
         if op == _IMPORT:
             if what[2]:
-                return self._policy.function(what[1], what[2])
+                return self._policy.function(what[1], what[2]), CALLS
             self._policy.module(what[1])
-            return importlib.import_module(what[1])
-        owner = self._exports[what[1]].value
-        if op in (_CONTENTS, _INVOKE, _SPECIAL, _WHOLE):
+            return importlib.import_module(what[1]), 0
+        export = self._exports[what[1]]
+        owner, given = export.value, export.given
+        if op == _INVOKE:
+            self._policy.invoke(owner, given)
+        elif op in (_CONTENTS, _SPECIAL, _WHOLE):
             self._policy.touch(owner)
         if op == _INVOKE:
             counted = (type(owner), getattr(owner, "__name__", "?"))
@@ -1452,41 +1537,54 @@ class Link:
             self._hot.setdefault(type(owner), set()).add(what[2])
         if op == _CONTENTS:
             # One of a class of its own may do something else when it is asked, so it is asked.
-            return owner.copy() if _is_plain(owner) and len(owner) <= _LARGE else None
+            return (owner.copy() if _is_plain(owner) and len(owner) <= _LARGE else None), given
         if op == _WHOLE:
-            return _Whole(next(k for k in _KNOWN_TO_C if isinstance(owner, k))(owner))
+            return _Whole(next(k for k in _KNOWN_TO_C if isinstance(owner, k))(owner)), given
         if op == _INVOKE:
             self._heard_along(what, 4)
+            self._called = owner
             args = [self._unbox(a) for a in what[2]]
             more = {k: self._unbox(v) for k, v in what[3].items()}
             if isinstance(owner, types.MethodType):
                 self._policy.call(owner.__self__, owner.__name__, args, more)
-            return self._undoable(owner(*args, **more), args, more)
+            else:
+                self._policy.call(None, owner, args, more)
+            answers = 0 if isinstance(owner, types.BuiltinFunctionType) else CALLS
+            return self._undoable(owner(*args, **more), args, more), answers
         name = what[2]
         if op == _SPECIAL:
             args = tuple(map(self._unbox, what[3]))
             if name == "__await__":
-                return owner
+                return owner, CALLS
+            holds = isinstance(owner, _HOLDERS)
+            if holds and name in _CHANGING:
+                self._policy.change(owner, given)
+            elif not holds and name in _SPECIALS + _ASYNC_SPECIALS + ("__aiter__",):
+                self._policy.special(owner, name)
+            answers = given if holds else CALLS if name == "__call__" else 0
             if name in _ASYNC_SPECIALS or name == "__aiter__":
-                return getattr(type(owner), name)(owner, *args)
+                return getattr(type(owner), name)(owner, *args), answers
             if name not in _SPECIALS:
                 raise PermissionError(f"{name} is not available across the boundary")
             if name == "__iter__" and type(owner) in _CONTAINERS:
-                return list(owner)
-            return self._policy.value(getattr(type(owner), name)(owner, *args))
+                return list(owner), answers
+            return self._policy.value(getattr(type(owner), name)(owner, *args)), answers
+        if op == _INVOKE_MEMBER and isinstance(owner, _HOLDERS) and name not in LOOKS:
+            self._policy.change(owner, given)
         self._policy.attribute(owner, name, change=op in (_SET_, _DEL))
         if op == _GET:
-            return self._policy.value(getattr(owner, name))
+            return self._policy.value(getattr(owner, name)), self._policy.given_by(owner, name)
         if op == _INVOKE_MEMBER:
             self._heard_along(what, 5)
-            method = self._policy.value(getattr(owner, name))
+            self._called = method = self._policy.value(getattr(owner, name))
             args = [self._unbox(a) for a in what[3]]
             more = {k: self._unbox(v) for k, v in what[4].items()}
             self._policy.call(owner, name, args, more)
-            return self._undoable(method(*args, **more), args, more)
+            answers = given if isinstance(owner, _HOLDERS) else self._policy.answers(owner, name)
+            return self._undoable(method(*args, **more), args, more), answers
         if op == _SET_:
-            return setattr(owner, name, self._unbox(what[3]))
-        return delattr(owner, name)
+            return setattr(owner, name, self._unbox(what[3])), 0
+        return delattr(owner, name), 0
 
     def _undoable(self, found: Any, args: list, more: dict) -> Any:
         """Given a callback, or a thing to look after, Home Assistant returns what takes it away
@@ -1736,20 +1834,16 @@ def _find(module: str, name: str) -> Any:
 
 def _measure() -> int:
     """How many hold on to a value that only ``_reply`` was handed: it differs by Python version."""
-    seen = []
 
     class Probe(Link):
         def __init__(self) -> None: ...
-        def _reply(self, _ident: int, found: Any) -> None:
-            seen.append(sys.getrefcount(found))
-
-        def _do(self, _what: list) -> Any:
-            return []
+        def _do(self, _what: list) -> tuple[Any, int]:
+            return [], 0
 
     probe = Probe()
-    probe._chain, probe._seen = 0, None
+    probe._chain, probe._seen, probe._counting = 0, None, []
     probe._serve([_CALL, 0, 0, None])
-    return seen[0]
+    return probe._counting[0]
 
 
 _HELD_BY_REPLY: Final = _measure()

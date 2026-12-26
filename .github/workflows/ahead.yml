@@ -1,0 +1,73 @@
+name: Home Assistant ahead
+
+# Home Assistant changes every month. This finds out before it is released whether the helper still
+# works with it, and what is new or changed of what isolated extensions can reach (tools/review.py).
+#
+# GitHub only runs this from the default branch, and switches it off when nothing has happened in the
+# repository for 60 days. Its maintainers get a mail before that.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  helper:
+    name: Helper in Home Assistant ${{ matrix.ha }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: [beta, dev]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reload tests
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
+            ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
+            pip install -q --root-user-action=ignore pytest pytest-asyncio &&
+            cp -r /repo /tmp/repo && cd /tmp/repo &&
+            python3 -m pytest -q -p no:cacheprovider companion_tests'
+      - name: Isolation tests
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm --privileged --entrypoint sh -v "$PWD:/repo:ro" \
+            ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
+            pip install -q --root-user-action=ignore pytest pytest-asyncio msgpack &&
+            cp -r /repo /tmp/repo && cd /tmp/repo &&
+            python3 -m pytest -q -p no:cacheprovider -o asyncio_mode=auto \
+              --rootdir=isolation_tests isolation_tests'
+
+  # Apart from the tests, for it fails for another reason: somebody has to look at something.
+  review:
+    name: What extensions reach in Home Assistant ${{ matrix.ha }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: [beta, dev]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Read, and not run: with the one that the list was made for, the report can say what changed.
+      - name: Get the Home Assistant that was reviewed last
+        run: |
+          version=$(python3 -c "import json, pathlib; print(json.loads(pathlib.Path(
+            'private_source_manager/app/psm/companion/psm_reloader/isolation/reviewed.json'
+          ).read_text())['home_assistant'][-1])")
+          pip download -q --no-deps --only-binary :all: --python-version 3.14 -d /tmp/wheel \
+            "homeassistant==$version"
+          mkdir -p /tmp/before && unzip -q /tmp/wheel/homeassistant-*.whl -d /tmp/before
+      - name: Compare
+        run: |
+          mkdir -p /tmp/report
+          code=0
+          docker run --rm --entrypoint python3 -v "$PWD:/repo:ro" -v /tmp/before:/before:ro \
+            -v /tmp/report:/report ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} \
+            /repo/tools/review.py compare /usr/src/homeassistant --before /before \
+            --report /report/review.md || code=$?
+          # A summary has room for a megabyte.
+          head -c 900000 /tmp/report/review.md >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^## |^### New risks|^The changes are' /tmp/report/review.md
+          exit $code

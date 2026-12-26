@@ -11,6 +11,12 @@
   you allow it. Pages and cards of its own are a permission as well.
 - **Some of it, and not all:** single files and folders, secrets by name, what one other integration
   has stored or keeps, and a folder of its own in place of the one that everybody shares.
+- **What it may use of Home Assistant** is a list that was gone through one by one. Everything else is
+  refused, and so is whatever a later version of Home Assistant adds, until it has been looked at or
+  you allow it. That goes for functions, objects and actions, such as those that save files, run
+  commands or install updates.
+- **Python packages** that an integration needs are installed within the same limits, and only for
+  it. Home Assistant no longer installs them next to its own.
 - **What it was refused** is shown, with a button that allows exactly that.
 - **Network:** for each integration, the internet and your home network can be open, closed, or
   limited to a list of names (also `*.example.com`) and address ranges. The details show what it
@@ -29,6 +35,10 @@
   servers, and Home Assistant trusts it at once and at every start. After an update of Home
   Assistant this no longer takes a second restart. If one could not be loaded, a repair notice says
   so.
+- **Updates of Home Assistant:** you are told if one is on offer that this add-on was not made for
+  yet. If integrations cannot run in processes of their own after one, a repair notice says so, and
+  lets you run single ones inside Home Assistant for the time being. If the helper does not answer
+  at all, the add-on notifies you.
 - The add-on now runs on Python 3.14. Its permissions and its AppArmor profile are unchanged.
 - To get all of this, update the helper (1.3.0) on the Settings tab and restart Home Assistant once.
 

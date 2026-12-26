@@ -83,6 +83,9 @@ export interface Access {
   shares?: Partial<Shares>;
 }
 
+/** The shares that are lists of names. */
+export type NamedShare = "secrets" | "storage" | "integrations" | "calls" | "actions";
+
 export interface Shares {
   /** From the configuration folder, or whole for others. */
   files: { path: string; write: boolean }[];
@@ -92,6 +95,10 @@ export interface Shares {
   storage: string[];
   /** Whose settings and objects. */
   integrations: string[];
+  /** Functions of Home Assistant's that nobody has reviewed yet, by their place. */
+  calls: string[];
+  /** Actions that are not among those that every integration may call. */
+  actions: string[];
   /** In place of the configuration folder that everybody shares. */
   own_folder: boolean;
 }
@@ -157,7 +164,7 @@ export interface AccessOptions {
   permissions: Record<string, string>;
   devices: Record<string, string>;
   /** What there is to share, by its name. */
-  names: { secrets: string[]; storage: string[]; integrations: string[] };
+  names: Partial<Record<NamedShare, string[]>>;
 }
 
 export interface Process {
@@ -202,6 +209,21 @@ export interface HelperStatus {
   running_version: string | null;
   /** Whether it is recent enough to run integrations in processes of their own. */
   isolates: boolean;
+  /** What does not work with this Home Assistant, in words. */
+  missing: string[];
+  /** Integrations that run inside Home Assistant for now, for they cannot run apart. */
+  inside: string[];
+  /** How the list of what extensions may use fits the Home Assistant that is running. */
+  review: {
+    home_assistant: string;
+    made_for: string[];
+    known: boolean;
+    gone: number;
+    /** Null until that has been found out. */
+    changed: number | null;
+  } | null;
+  /** A version of Home Assistant that is on offer, and that this add-on was not made for. */
+  untried: string | null;
 }
 
 export interface Certificate {

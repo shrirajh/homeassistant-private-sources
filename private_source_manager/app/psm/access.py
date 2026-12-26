@@ -2,7 +2,8 @@
 
 ``{"permissions": […], "devices": […], "network": {…}, "shares": {…}, "refused": […]}``. The helper
 holds it to that (see companion/psm_reloader/isolation/access.py). ``shares`` is some of what is
-kept from everybody otherwise: a file, a secret by its name, what one other integration has.
+kept from everybody otherwise: a file, a secret by its name, what one other integration has, one
+action, or one function of Home Assistant's that is not on the reviewed list.
 ``refused`` is what somebody has said no to, so that nobody is asked again. ``seen`` is what it was
 known to want when nobody was there to be asked: no reason to hold an update back, and to be shown
 once it is refused."""
@@ -49,9 +50,12 @@ _NAMES: Final = {
     "secrets": re.compile(r"[^\s:#][^\n:#]*"),
     "storage": re.compile(r"[\w][\w.@ -]*(?:/[\w][\w.@ -]*)*"),
     "integrations": _INTEGRATION,
+    "calls": re.compile(r"homeassistant(?:\.[a-z0-9_]+)+:[A-Za-z]\w*(?:\.[A-Za-z]\w*)?"),
+    "actions": re.compile(r"[a-z0-9_]+\.[a-z0-9_]+"),
 }
 #: What one of them is called where a single one is asked for.
-_ONE: Final = {"secret": "secrets", "storage": "storage", "integration": "integrations"}
+_ONE: Final = {"secret": "secrets", "storage": "storage", "integration": "integrations",
+               "call": "calls", "action": "actions"}  # fmt: skip
 
 
 def _path(text: str) -> str:
@@ -176,6 +180,13 @@ def opens(by: dict[str, Any]) -> str | None:
         return DEVICES.get(name)
     if name := by.get("integration"):
         return f"The settings of {name} and what it keeps, its passwords included"
+    if name := by.get("action"):
+        return f"The action {name}, which Home Assistant does with its own rights"
+    if name := by.get("call"):
+        return (
+            f"{name.partition(':')[2]} of Home Assistant, which nobody has reviewed yet. It runs "
+            "with Home Assistant's own rights, so this is as good as running inside it"
+        )
     if name := by.get("storage"):
         return f"What is stored as {name}, to read and to change"
     if by.get("secret"):

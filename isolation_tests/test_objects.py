@@ -5,15 +5,22 @@ them for it."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import types
 
 import pytest
 
 pytest.importorskip("homeassistant")
 
+from homeassistant.auth.models import User
+from homeassistant.components.http import HomeAssistantHTTP
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry
+from homeassistant.helpers.entity_component import EntityComponent
 from isolation.access import allows
+from isolation.link import CALLS
 from isolation.objects import Reach, Refusals
 from test_manager import AddOn, add_entry, hass, helper  # noqa: F401
 
@@ -197,7 +204,7 @@ async def test_there_is_no_way_out_by_home_assistants_objects(hass, tmp_path, ot
     by = {one["what"]: one["allowed_by"] for one in told}
     assert by["the settings of somebody_else"] == {"integration": "somebody_else"}
     assert by["pages of its own (add_extra_js_url)"] == {"permission": "pages"}
-    assert by["actions of shell_command"] == {"permission": "commands"}
+    assert by["the action shell_command.evil"] == {"action": "shell_command.evil"}
     assert by["StateMachine._loop"] == {}, "there is nothing that allows this"
     assert next(o for o in told if o["what"] == "the settings of somebody_else")["times"] >= 2
 
@@ -217,11 +224,15 @@ def test_what_is_whose() -> None:
     refusals = Refusals()
     reach = Reach("tryout", {"shares": {"integrations": ["friend"]}}, refusals)
     client = an_object("homeassistant.components.mqtt.client", conf={"password": "x"})
-    reach.attribute(an_object("homeassistant.components.sensor.entity", unit="W"), "unit")
+    sensor = SensorEntity()
+    sensor.is_new, sensor._hidden = "W", 1
+    reach.attribute(sensor, "native_value"), reach.attribute(sensor, "entity_id")
     reach.attribute(an_object("custom_components.friend.hub", _token="x"), "_token")
     for owner, name in (
         (client, "conf"),
-        (an_object("homeassistant.components.sensor.entity", _hidden=1), "_hidden"),
+        (sensor, "is_new"),
+        (sensor, "_hidden"),
+        (an_object("homeassistant.components.sensor.entity", unit="W"), "unit"),
         (an_object("custom_components.stranger.hub", token="x"), "token"),
         (an_object("custom_components.psm_reloader.isolation.host", _data={}), "_data"),
         (HomeAssistant.async_stop, "__globals__"),
@@ -229,13 +240,18 @@ def test_what_is_whose() -> None:
         with pytest.raises(PermissionError):
             reach.attribute(owner, name)
     reach.data("tryout_things", {}), reach.data("friend", {}), reach.data("nobody_yet", None)
-    for key, value in (("mqtt", client), ("stranger", {}), ("cloud", object()), ("frontend", {})):
+    reach.data("entity_components", {})
+    reach.data("sensor", object.__new__(EntityComponent))
+    for key, value in (("mqtt", client), ("stranger", {}), ("cloud", object()), ("frontend", {}),
+                       ("tryouts", {}), ("webhook", {}), ("something_new", {})):  # fmt: skip
         with pytest.raises(PermissionError):
             reach.data(key, value)
-    assert refusals.all()[0]["allowed_by"] == {"integration": "frontend"}
-    server = an_object("homeassistant.components.http.server", "HomeAssistantHTTP")
-    with pytest.raises(PermissionError, match="serves them itself"):
-        reach.call(server, "async_register_static_paths", [["/x", "/config/secrets.yaml"]], {})
+    for key in ("entity_components", "tryout", "nobody_yet"):
+        with pytest.raises(PermissionError, match="in place of"):
+            reach.data(key, {}, change=True)
+    server = object.__new__(HomeAssistantHTTP)
+    with pytest.raises(PermissionError):
+        reach.attribute(server, "async_register_static_paths")
 
 
 def test_only_so_many_refusals_are_kept() -> None:
@@ -278,17 +294,22 @@ def test_functions_of_others_are_theirs_to_call() -> None:
         function.__module__ = module
         return function
 
-    for fine in ("custom_components.friend.hub", "custom_components.tryout", "homeassistant.core",
-                 "homeassistant.components.sensor", "voluptuous.schema"):  # fmt: skip
-        reach.touch(named(fine))
-    for theirs in ("custom_components.stranger", "homeassistant.components.sun_chaser.hub"):
+    reach.invoke(named("custom_components.friend.hub"), 0)
+    reach.invoke(entity_registry.async_get, 0), reach.invoke({}.get, 0)
+    for theirs in ("custom_components.stranger", "homeassistant.components.sun_chaser.hub",
+                   "homeassistant.core", "homeassistant.components.sensor"):  # fmt: skip
         with pytest.raises(PermissionError, match="has no permission"):
-            reach.touch(named(theirs))
+            reach.invoke(named(theirs), 0)
+        reach.invoke(named(theirs), CALLS)  # which it was given, to call it
+    for found in (entity_registry.async_load, {}.clear, functools.partial(print)):
+        with pytest.raises(PermissionError, match="has no permission"):
+            reach.invoke(found, 0)
 
 
 def test_of_people_there_is_who_they_are() -> None:
     """And nothing that has come since, in whatever class of Home Assistant's that is."""
-    somebody = an_object("homeassistant.auth.people", id="x", is_admin=True, passkeys=["secret"])
+    somebody = User(name="x", perm_lookup=None)
+    object.__setattr__(somebody, "passkeys", ["secret"])
     reach = Reach("tryout", {}, Refusals())
     reach.attribute(somebody, "id"), reach.attribute(somebody, "is_admin")
     with pytest.raises(PermissionError):

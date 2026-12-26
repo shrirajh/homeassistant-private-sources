@@ -352,7 +352,7 @@ async def test_what_it_may_do_is_up_to_the_user_and_can_change(hass, add_on) -> 
     await add_entry(hass)
     found = await about(hass, **asks)
     assert "no permission for get_info of hassio" in found["module"]
-    assert "no permission for actions of shell_command" in found["action"]
+    assert "no permission for the action shell_command." in found["action"]
     assert "no permission for what is kept as cloud" in found["data"]
     assert (await about(hass, action="light"))["action"] == "ServiceNotFound", "others are asked"
 

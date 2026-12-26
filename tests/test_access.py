@@ -29,8 +29,13 @@ OPEN = {"permissions": [], "devices": [], "network": {"internet": "all", "lan": 
         ({"file": "letters"}, {"file:letters"}),
         ({"file": "letters", "write": True}, {"file:letters", "change:letters"}),
         ({"host": "api.vendor.test"}, {"api.vendor.test"}),
+        ({"action": "camera.snapshot"}, {"action:camera.snapshot"}),
+        ({"call": "homeassistant.core:StateMachine.async_new"},
+         {"call:homeassistant.core:StateMachine.async_new"}),
+        ({"call": "homeassistant.components.camera:async_new"},
+         {"call:homeassistant.components.camera:async_new"}),
     ],
-)
+)  # fmt: skip
 def test_one_thing_is_allowed_and_nothing_with_it(by: dict[str, Any], has: set[str]) -> None:
     before = {**OPEN, "devices": ["usb"], "refused": ["dbus", *has], "seen": []}
     after = allow(before, by)
@@ -92,7 +97,9 @@ def test_what_was_refused_is_put_together_by_what_would_allow_it() -> None:
     "by",
     [{"file": "www/../.storage/auth"}, {"file": "./secrets.yaml"}, {"file": "/config/www"},
      {"file": "www/\u202egpj.exe"}, {"integration": "sun chaser"}, {"storage": "../auth"},
-     {"host": "Api.Vendor.test"}, {"host": "a b"}, {"file": 3}],
+     {"host": "Api.Vendor.test"}, {"host": "a b"}, {"file": 3}, {"call": "os:system"},
+     {"call": "homeassistant.core:HomeAssistant._x"}, {"call": "homeassistant.core:A.b.c"},
+     {"action": "light"}, {"action": "light.*"}],
 )  # fmt: skip
 def test_what_is_offered_is_what_would_be_allowed(by: dict[str, Any]) -> None:
     """Names of files come from the process of the integration, which may say what it likes."""
