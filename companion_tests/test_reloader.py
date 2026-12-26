@@ -109,7 +109,7 @@ async def test_updated_code_runs_after_reload(hass: HomeAssistant, tmp_path: Pat
     assert hass.data["demo"] == "1.0.0" and entry.state is ConfigEntryState.LOADED
 
     write_demo(tmp_path, "2.0.0")  # what the add-on does on an update
-    result = await (await reloader(hass)).async_reload_integration(hass, "demo")
+    result = await (await reloader(hass)).reload.async_reload_integration(hass, "demo")
 
     assert result == {"domain": "demo", "version": "2.0.0", "entries": 1}
     assert hass.data["demo"] == "2.0.0" and entry.state is ConfigEntryState.LOADED
@@ -124,7 +124,7 @@ async def test_an_update_that_does_not_start_is_told_and_the_next_one_does(
 ) -> None:
     write_demo(tmp_path, "1.0.0")
     entry = await add_entry(hass)
-    module = await reloader(hass)
+    module = (await reloader(hass)).reload
     write_demo(tmp_path, "2.0.0-broken")
     with pytest.raises(module.ReloadError, match="Demo failed to set up"):
         await module.async_reload_integration(hass, "demo")
@@ -137,7 +137,7 @@ async def test_an_update_that_does_not_start_is_told_and_the_next_one_does(
 async def test_refusing_to_unload_leaves_it_running(hass: HomeAssistant, tmp_path: Path) -> None:
     write_demo(tmp_path, "1.0.0", unload=False)
     entry = await add_entry(hass)
-    module = await reloader(hass)
+    module = (await reloader(hass)).reload
     write_demo(tmp_path, "2.0.0")
     with pytest.raises(module.ReloadError, match="refused to unload"):
         await module.async_reload_integration(hass, "demo")
@@ -147,7 +147,7 @@ async def test_refusing_to_unload_leaves_it_running(hass: HomeAssistant, tmp_pat
 
 
 async def test_refuses_itself_built_ins_and_unknown(hass: HomeAssistant) -> None:
-    module = await reloader(hass)
+    module = (await reloader(hass)).reload
     for domain, reason in (
         ("psm_reloader", "can't be reloaded"),
         ("../x", "can't be reloaded"),

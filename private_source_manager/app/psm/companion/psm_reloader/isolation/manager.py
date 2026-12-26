@@ -12,12 +12,11 @@ from pathlib import Path
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, __version__
-from homeassistant.core import Event, HomeAssistant
-from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.core import HomeAssistant
 
 from . import agent, host
 from .machines import Machine, MachineError, Machines
+from .parts import part
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +24,22 @@ FOLDER: Final = "psm_isolated"  # in the configuration directory, and the add-on
 SETTINGS: Final = "isolation.json"
 #: What another machine runs is fetched from here. Nothing in it is a secret.
 AGENT_PATH: Final = "/api/psm_reloader/agent.pyz"
+
+
+def serve_agent(hass: HomeAssistant) -> None:
+    """What another machine runs. Whoever starts it there has its checksum from the add-on."""
+    if hass.http is None:
+        return
+    from aiohttp import web
+
+    from .web import view_class
+
+    async def get(_self: Any, _request: web.Request) -> web.Response:
+        body = await hass.async_add_executor_job(agent.make_bundle)
+        return web.Response(body=body, content_type="application/zip")
+
+    about = {"url": AGENT_PATH, "name": "api:psm_reloader:agent", "requires_auth": False}
+    hass.http.register_view(type("AgentView", (view_class(),), {**about, "get": get})())
 
 
 class Manager:
@@ -43,7 +58,7 @@ class Manager:
 
         for domain in await self._hass.async_add_executor_job(there):
             await self._hass.async_add_executor_job(self._find, domain)
-        self._hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, self._async_stop)
+        self._hass.bus.async_listen_once("homeassistant_close", self._async_stop)
 
     def _find(self, domain: str) -> host.Extension | None:
         """In a thread: the one for this domain, as it is on the disk now."""
@@ -99,7 +114,7 @@ class Manager:
         if (extension := self.extensions.pop(domain, None)) is not None:
             await extension.async_stop()
 
-    async def _async_stop(self, _event: Event) -> None:
+    async def _async_stop(self, _event: Any) -> None:
         # They have been told of this as well, and may still be closing what they have open.
         await asyncio.sleep(0)
         await asyncio.gather(*(e.async_settle() for e in self.extensions.values()))
@@ -118,6 +133,8 @@ class Manager:
             except MachineError as err:
                 return {**machine.as_dict(), "problem": str(err)}
 
+        from homeassistant.const import __version__
+
         run = self._hass.async_add_executor_job
         machines = await run(self.machines.all)
         bundle = await run(agent.make_bundle)
@@ -129,10 +146,12 @@ class Manager:
 
     def _url(self) -> str | None:
         """Where another machine in the house finds this Home Assistant."""
-        try:
-            return get_url(self._hass, allow_cloud=False, prefer_external=False)
-        except NoURLAvailableError:
-            return None
+        with part("machines"):
+            from homeassistant.helpers import network
+
+            with contextlib.suppress(network.NoURLAvailableError):
+                return network.get_url(self._hass, allow_cloud=False, prefer_external=False)
+        return None
 
     async def async_about(self) -> dict[str, dict[str, Any]]:
         """For the add-on's page."""

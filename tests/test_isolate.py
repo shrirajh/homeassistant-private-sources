@@ -119,7 +119,7 @@ async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
     assert (code / "__init__.py").read_text() == "VERSION = '1.0.0'"
     for name in ("__init__.py", "deep/part.py"):
         text = (seen / name).read_text()
-        assert "from custom_components.psm_reloader.isolation.host import stand_in" in text
+        assert "from custom_components.psm_reloader.isolation.stand_in import stand_in" in text
         assert "VERSION" not in text and "SAUCE" not in text
     assert (seen / "translations/en.json").exists() and (code / "translations/en.json").exists()
     manifest = json.loads((seen / "manifest.json").read_text())

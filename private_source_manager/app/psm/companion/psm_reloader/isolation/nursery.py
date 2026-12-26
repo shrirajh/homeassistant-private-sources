@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
-from . import confine, network
+from . import confine, network, parts
 
 _BOOT: Final = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); from isolation import nursery; nursery.run()"
@@ -94,7 +94,7 @@ def run() -> None:
     gc.disable()
     guest.prepare(list(COMMON))
     become_a_nursery()
-    control.send(b"{}")
+    control.send(json.dumps({"missing": parts.missing}).encode())
     #: With what each of them has of the network, if that is less than everything.
     children: dict[int, network.Group | None] = {}
     while True:
@@ -242,11 +242,12 @@ def settle_in(domain: str) -> None:
 
 def _differ() -> None:
     """Whatever makes unique identifiers must not go on from the same place in every copy."""
-    from homeassistant.util import ulid
-
     # Python looks after its own. This one is written in C and does not notice.
-    for _ in range(secrets.randbelow(1 << 18)):
-        ulid.ulid_now()
+    with contextlib.suppress(ImportError, AttributeError):
+        from homeassistant.util import ulid
+
+        for _ in range(secrets.randbelow(1 << 18)):
+            ulid.ulid_now()
 
 
 # ---------------------------------------------------------------- in Home Assistant --
@@ -341,8 +342,11 @@ class Nursery:
                 )  # fmt: skip
 
         self._process, self._control = await self._in_thread(start), ours
-        if not await asyncio.get_running_loop().sock_recv(ours, 1 << 16):
+        said = await asyncio.get_running_loop().sock_recv(ours, 1 << 16)
+        if not said:
             raise NurseryError("The process that loads Home Assistant's code has ended")
+        for name, why in json.loads(said)["missing"].items():
+            parts.lost(name, why)
 
     async def async_ask(
         self, do: str, *descriptors: int, begin: bool = False, **what: Any

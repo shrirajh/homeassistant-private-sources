@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import copy
 import functools
 import io
@@ -26,8 +27,7 @@ from collections import OrderedDict
 from typing import Any, Final
 
 import aiohttp
-from homeassistant.config_entries import ConfigEntries, ConfigEntry
-from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.config_entries import ConfigEntry
 
 from .link import Policy, is_remote, there
 from .shared import is_pure, is_simple, is_validator, remote_rule
@@ -87,26 +87,49 @@ _OF_ANY_ENTRY: Final = frozenset(
      "source", "state", "supports_options", "supports_reconfigure", "supports_remove_device",
      "supports_unload", "title", "unique_id", "version"}
 )  # fmt: skip
-_CHANGES_ENTRIES: Final = frozenset(
-    {"async_add", "async_add_subentry", "async_forward_entry_setups", "async_reload",
-     "async_remove", "async_remove_subentry", "async_schedule_reload", "async_set_disabled_by",
-     "async_setup", "async_unload", "async_unload_platforms", "async_update_entry",
-     "async_update_subentry"}
+#: What may be called of these, whatever has come since. Of the entries: which there are. All else
+#: is done to one of them, and goes by whose that is.
+_LOOKS_ENTRIES_UP: Final = frozenset(
+    {"async_domains", "async_entries", "async_entry_for_domain_unique_id", "async_entry_ids",
+     "async_get_entry", "async_get_known_entry", "async_has_entries", "async_loaded_entries"}
 )  # fmt: skip
-_CHANGES_THE_HOUSE: Final = frozenset(
-    {"async_load", "async_set_time_zone", "async_update", "set_time_zone"}
+_LOOKS_THE_HOUSE_UP: Final = frozenset(
+    {"as_dict", "cache_path", "distance", "is_allowed_external_url", "is_allowed_path", "path"}
 )
+_OF_THE_WEB_SERVER: Final = frozenset({"register_redirect"})
 #: What an extension wants of these two classes, and nothing that leads out of them.
-_ONLY: Final = {
-    "HomeAssistant": frozenset(
-        {"auth", "bus", "config", "config_entries", "http", "is_running", "is_stopping", "services",
-         "state", "states"}),
-    "Service": frozenset({"description_placeholders", "domain", "name", "schema",
-                          "supports_response"}),
-}  # fmt: skip
+_OF_THE_HOUSE: Final = frozenset(
+    {"auth", "bus", "config", "config_entries", "http", "is_running", "is_stopping", "services",
+     "state", "states"}
+)  # fmt: skip
+_OF_AN_ACTION: Final = frozenset(
+    {"description_placeholders", "domain", "name", "schema", "supports_response"}
+)
+#: Of anything that has to do with signing in: who somebody is, and what they may see. Whatever
+#: else there is of it, now or some day, is none of an extension's business.
+_OF_PEOPLE: Final = frozenset(
+    {"access_all_entities", "async_get_user", "async_get_users", "check_entity", "id", "is_active",
+     "is_admin", "is_owner", "local_only", "name", "permissions", "system_generated"}
+)  # fmt: skip
 
 
-_SIGN_INS: Final = frozenset({"AuthManager", "User"})
+def kinds(hass: Any) -> dict[str, type]:
+    """Home Assistant's classes that have rules of their own. Taken from the objects that there
+    are, for a rule that goes by a name is gone the day that Home Assistant has another one, and
+    nobody would notice. Raises if they are not what they are taken for."""
+    from homeassistant import core
+
+    found = {
+        "house": type(hass), "config": type(hass.config), "entries": type(hass.config_entries),
+        "services": type(hass.services),
+    }  # fmt: skip
+    for name, does in (("config", _LOOKS_THE_HOUSE_UP), ("entries", _LOOKS_ENTRIES_UP),
+                       ("services", {"async_call"})):  # fmt: skip
+        if not does & set(dir(found[name])):
+            raise LookupError(f"{found[name].__name__} is not what it was")
+    if (action := getattr(core, "Service", None)) is not None:
+        found["service"] = action
+    return found
 
 
 class Refusals:
@@ -134,40 +157,45 @@ class Refusals:
         self._found.clear()
 
 
-@functools.cache
-def integration_of(kind: type) -> str | None:
-    """The one that a class belongs to. None for Home Assistant itself, and for a library's."""
-    parts = kind.__module__.split(".")
+def _integration_in(module: str) -> str | None:
+    parts = module.split(".")
     if parts[:2] == ["homeassistant", "components"] and len(parts) > 2:
         return parts[2]
     return parts[1] if parts[0] == "custom_components" and len(parts) > 1 else None
+
+
+@functools.cache
+def integration_of(kind: type) -> str | None:
+    """The one that a class belongs to. None for Home Assistant itself, and for a library's."""
+    return _integration_in(kind.__module__)
 
 
 class Reach(Policy):
     """For one extension, going by what it has been allowed."""
 
     def __init__(
-        self, domain: str, access: dict[str, Any], refusals: Refusals, remote: tuple[str, ...] = ()
-    ) -> None:
+        self, domain: str, access: dict[str, Any], refusals: Refusals, remote: tuple[str, ...] = (),
+        kinds: dict[str, type] | None = None,
+    ) -> None:  # fmt: skip
+        self._kinds = known = kinds or {}
         self._domain, self._remote, self.refusals = domain, remote, refusals
         self._permissions = frozenset(access.get("permissions") or ())
         self._others = frozenset((access.get("shares") or {}).get("integrations") or ())
         #: Classes that have been looked at and are fine.
         self._fine: set[type] = set()
         self._everything = "core" in self._permissions
-        accounts = "accounts" in self._permissions
         super().__init__(
             modules=("homeassistant", "voluptuous", "probatio"),
             patch=self._everything,
-            refused_services=frozenset(
-                x for p in ("supervisor", "commands") if p not in self._permissions
-                for x in _BY_PERMISSION[p]
-            ),
-            # Who there is, and not how they sign in.
-            only={**_ONLY, **({} if accounts else {
-                "AuthManager": frozenset({"async_get_user", "async_get_users"})})},
-            hidden=frozenset() if accounts else frozenset(
-                {"User.credentials", "User.refresh_tokens"}),
+            only={
+                known[name].__name__: allowed
+                for name, allowed in (("house", _OF_THE_HOUSE), ("service", _OF_AN_ACTION))
+                if name in known
+            },
+        )
+        self._refused_actions = frozenset(
+            x for p in ("supervisor", "commands") if p not in self._permissions
+            for x in _BY_PERMISSION[p]
         )  # fmt: skip
 
     def quiet(self) -> Reach:
@@ -203,19 +231,30 @@ class Reach(Policy):
             raise self._refuse(f"a {kind.__name__} of Home Assistant's")
         if is_remote(owner):
             raise self._refuse("what is in the process of another extension")
+        if isinstance(owner, (types.FunctionType, types.MethodType)):
+            return self._touch_function(owner)
         if library not in (*_FINE_LIBRARIES, "custom_components") and not (
             self._others or self._permissions & {"accounts", "core", "secrets", "supervisor"}
         ):
             raise self._refuse(f"a {library} {kind.__name__} of Home Assistant's")
         self._fine.add(kind)
 
+    def _touch_function(self, function: Any) -> None:
+        """One that it has got hold of somehow. Another integration's is that one's to call."""
+        whose = _integration_in(function.__module__ or "")
+        if whose is not None and whose not in BUILDING_BLOCKS and not self._allowed(whose):
+            raise self._refuse(f"{function.__qualname__} of {whose}", integration=whose)
+
     def attribute(self, owner: Any, name: str, *, change: bool = False) -> None:
         if not change:
             there(owner, name)
+        signs_in = type(owner).__module__.startswith("homeassistant.auth")
         try:
             super().attribute(owner, name, change=change)
+            if signs_in and "accounts" not in self._permissions and name not in _OF_PEOPLE:
+                raise PermissionError(name)
         except PermissionError as err:
-            by = "core" if change else "accounts" if type(owner).__name__ in _SIGN_INS else None
+            by = "core" if change else "accounts" if signs_in else None
             what = f"{type(owner).__name__}.{name}"
             raise self._refuse(what, **({"permission": by} if by else {})) from err
         if isinstance(owner, types.ModuleType):
@@ -267,7 +306,7 @@ class Reach(Policy):
             if not self._allowed(by):
                 raise self._refuse(f"what is kept as {kept_as}", integration=by)
         elif not (
-            isinstance(value, EntityComponent)
+            _is_component(value)
             or type(value).__module__.startswith(("homeassistant.helpers.", "asyncio."))
             or whose in BUILDING_BLOCKS
             or (whose is not None and self._allowed(whose))
@@ -304,29 +343,67 @@ class Reach(Policy):
             raise self._refuse(f"having a {cls.__name__} made")
 
     def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None:
-        try:
-            super().call(owner, name, args, more)
-        except PermissionError as err:
-            domain = str(args[0] if args else more.get("domain", "")).lower()
-            by = "commands" if domain in _BY_PERMISSION["commands"] else "supervisor"
-            raise self._refuse(f"actions of {domain}", permission=by) from err
+        if isinstance(owner, ConfigEntry) and name.startswith("async_on_"):
+            args[:] = [_unless_gone(a) for a in args]
+        if self._is_a("services", owner) and "call" in name:
+            for said in (*args[:2], *(more.get(n) for n in ("domain", "service"))):
+                domain = str(said).lower().partition(".")[0]
+                if domain in self._refused_actions:
+                    commands = domain in _BY_PERMISSION["commands"]
+                    by = "commands" if commands else "supervisor"
+                    raise self._refuse(f"actions of {domain}", permission=by)
         if self._everything:
             return
-        if isinstance(owner, ConfigEntries) and name in _CHANGES_ENTRIES:
-            which = args[0] if args else more.get("entry", more.get("entry_id"))
-            if not isinstance(which, ConfigEntry):
-                which = owner.async_get_entry(str(which))
-            if which is not None and not self._allowed(which.domain):
-                raise self._refuse(
-                    f"changing the settings of {which.domain}", integration=which.domain
-                )
-        of = type(owner).__name__
-        if of == "Config" and name in _CHANGES_THE_HOUSE and (
+        if self._is_a("entries", owner) and name not in _LOOKS_ENTRIES_UP:
+            self._change_of_entry(owner, name, args, more)
+        if self._is_a("config", owner) and name not in _LOOKS_THE_HOUSE_UP and (
             "configuration" not in self._permissions
         ):  # fmt: skip
             raise self._refuse("changing Home Assistant's own settings", permission="configuration")
-        if of == "HomeAssistantHTTP" and "static" in name:
-            raise self._refuse("having Home Assistant serve files, for it serves them itself")
+        if integration_of(type(owner)) == "http" and name not in _OF_THE_WEB_SERVER:
+            what = "having Home Assistant serve files, for it serves them itself"
+            raise self._refuse(what if "static" in name else f"{name} of its web server")
+
+    def _is_a(self, kind: str, owner: Any) -> bool:
+        return kind in self._kinds and isinstance(owner, self._kinds[kind])
+
+    def _change_of_entry(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None:
+        for said in (*args, *more.values()):
+            entry = said if isinstance(said, ConfigEntry) else None
+            if isinstance(said, str):
+                entry = owner.async_get_entry(said)
+                if entry is None and len(args) + len(more) == 1:
+                    return  # there is none, and Home Assistant will say so
+            if entry is not None:
+                if self._allowed(entry.domain):
+                    return
+                raise self._refuse(
+                    f"changing the settings of {entry.domain}", integration=entry.domain
+                )
+        raise self._refuse(f"{type(owner).__name__}.{name}")
+
+
+def _unless_gone(function: Any) -> Any:
+    """Something of the extension's that Home Assistant calls when an entry is unloaded. By then its
+    process may have ended, and that is no reason not to unload it."""
+    link = getattr(function, "_psm_link", None)
+    if link is None or not callable(function):
+        return function
+
+    @functools.wraps(function)
+    def told(*args: Any) -> Any:
+        return None if link.closed else function(*args)
+
+    return told
+
+
+def _is_component(value: Any) -> bool:
+    """Where Home Assistant has all entities of a kind."""
+    with contextlib.suppress(ImportError):
+        from homeassistant.helpers.entity_component import EntityComponent
+
+        return isinstance(value, EntityComponent)
+    return False
 
 
 @functools.cache

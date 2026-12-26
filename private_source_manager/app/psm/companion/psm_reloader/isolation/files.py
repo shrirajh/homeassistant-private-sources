@@ -5,14 +5,13 @@ does not see that directory. It gets its own files out of it here, and nobody el
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Final
 
-import homeassistant.components
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.storage import STORAGE_DIR
-from homeassistant.util.file import write_utf8_file, write_utf8_file_atomic
+import homeassistant
 
 from .objects import Refusals
 
@@ -21,13 +20,11 @@ _CORES: Final = frozenset({"auth", "auth_module", "auth_provider", "core", "home
 
 
 class Files:
-    def __init__(
-        self, hass: HomeAssistant, domain: str, access: dict[str, Any], refusals: Refusals
-    ) -> None:
+    def __init__(self, hass: Any, domain: str, access: dict[str, Any], refusals: Refusals) -> None:
         self._hass, self._domain, self._refusals = hass, domain, refusals
         #: Of others, by name.
         self._also = frozenset((access.get("shares") or {}).get("storage") or ())
-        self._folder = Path(hass.config.path(STORAGE_DIR))
+        self._folder = Path(hass.config.path(".storage"))
 
     def _whose(self, key: str) -> str | None:
         """The integration that keeps something under this name, going by how they are named."""
@@ -36,7 +33,7 @@ class Files:
             name = "".join(parts[:some])
             if name == self._domain or name in _CORES:
                 return name
-            for folder in (*homeassistant.components.__path__,
+            for folder in (Path(homeassistant.__file__).with_name("components"),
                            self._hass.config.path("custom_components")):  # fmt: skip
                 if Path(folder, name, "manifest.json").is_file():
                     return name
@@ -67,8 +64,19 @@ class Files:
         def write() -> None:
             path = self._path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
-            how: Any = write_utf8_file_atomic if atomic else write_utf8_file
-            how(str(path), data, private, mode=mode)
+            # Always as a whole, or it would be neither the old nor the new after a power cut.
+            fresh, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+            try:
+                with open(fresh, mode, encoding=None if "b" in mode else "utf-8") as file:
+                    file.write(data)
+                    if atomic:
+                        file.flush()
+                        os.fsync(fresh)
+                os.chmod(name, 0o600 if private else 0o644)
+                os.replace(name, path)
+            except BaseException:
+                os.unlink(name)
+                raise
 
         await self._hass.async_add_executor_job(write)
 

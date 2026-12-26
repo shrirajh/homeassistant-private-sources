@@ -14,7 +14,8 @@ from typing import Any, Final
 
 import aiohttp
 from aiohttp import web
-from homeassistant.helpers.http import HomeAssistantView
+
+from .parts import part
 
 #: Between the two servers only. Taken out of whatever comes from outside.
 _SECRET: Final = "X-PSM-Secret"  # noqa: S105 - the name of the header
@@ -79,7 +80,8 @@ class Front:
             "url": urls[0], "extra_urls": urls[1:], "name": name, "requires_auth": requires_auth,
             "cors_allowed": cors, **dict.fromkeys(new, passed_on),
         }  # fmt: skip
-        self._hass.http.register_view(type("IsolatedView", (HomeAssistantView,), body))
+        with part("web"):
+            self._hass.http.register_view(type("IsolatedView", (view_class(),), body))
 
     async def _pass(self, request: web.Request) -> web.StreamResponse:
         headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP}
@@ -137,11 +139,20 @@ class Front:
             return here
 
 
+def view_class() -> type:
+    """What Home Assistant has its views made of, wherever that is."""
+    try:
+        from homeassistant.helpers.http import HomeAssistantView
+    except ImportError:
+        from homeassistant.components.http import HomeAssistantView
+    return HomeAssistantView
+
+
 _CACHED: Final = {"Cache-Control": "public, max-age=2678400"}  # as Home Assistant has it
 
 
-class _Files(HomeAssistantView):
-    """A file, or all those below a folder."""
+class _Files:
+    """A file, or all those below a folder. To be made a view of."""
 
     requires_auth = False
     path: Path
@@ -209,7 +220,7 @@ class Back:
             headers = dict(_CACHED) if one.cache_headers else {}
             if await self._hass.async_add_executor_job(path.is_dir):
                 url = f"{url}/{{path:.+}}"
-            view = type("Files", (_Files,), {"url": url, "name": f"files:{url}"})()
+            view = type("Files", (_Files, view_class()), {"url": url, "name": f"files:{url}"})()
             view.path, view.headers = path, headers
             self.register_view(view)
 

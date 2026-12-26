@@ -177,11 +177,9 @@ class Policy:
     def __init__(
         self, *, modules: tuple[str, ...] = (), without: tuple[str, ...] = (), patch: bool = False,
         hidden: frozenset[str] = frozenset(), only: dict[str, frozenset[str]] | None = None,
-        refused_services: frozenset[str] = frozenset(),
     ) -> None:  # fmt: skip
         #: Parts of ``modules`` that are not to be had after all.
         self._without = without
-        self._refused_services = refused_services
         #: Classes of which nothing but these attributes is to be had.
         self._only = only or {}
         self._modules = modules
@@ -231,10 +229,7 @@ class Policy:
         """A class that the guest names, and hands to something of the host's."""
 
     def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None:
-        if self._refused_services and name in ("async_call", "call"):
-            domain = str(args[0] if args else more.get("domain", "")).lower()
-            if type(owner).__name__ == "ServiceRegistry" and domain in self._refused_services:
-                raise PermissionError(f"This extension has no permission for actions of {domain}")
+        """A method of something of the host's. May put something else in place of ``args``."""
 
 
 def there(owner: Any, name: str) -> None:

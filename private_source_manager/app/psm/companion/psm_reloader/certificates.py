@@ -23,8 +23,9 @@ import subprocess
 from pathlib import Path
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import ssl as ha_ssl
+
+from .isolation.parts import part
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -120,16 +121,20 @@ async def async_apply(hass: HomeAssistant, domain: str) -> dict[str, str]:
                 everywhere &= any(hashlib.sha256(der).hexdigest() == name for der in held)
             if everywhere:
                 trusted[name] = pem
-                ir.async_delete_issue(hass, domain, _ISSUE + name)
             else:
                 _LOGGER.error("Home Assistant does not trust certificate %s", name)
-                ir.async_create_issue(
-                    hass,
-                    domain,
-                    _ISSUE + name,
-                    is_fixable=False,
-                    severity=ir.IssueSeverity.ERROR,
-                    translation_key="certificate_not_trusted",
-                    translation_placeholders={"fingerprint": name},
-                )
+            with part("issues"):
+                _tell(hass, domain, name, everywhere)
         return trusted
+
+
+def _tell(hass: HomeAssistant, domain: str, name: str, trusted: bool) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    if trusted:
+        ir.async_delete_issue(hass, domain, _ISSUE + name)
+        return
+    ir.async_create_issue(
+        hass, domain, _ISSUE + name, is_fixable=False, severity=ir.IssueSeverity.ERROR,
+        translation_key="certificate_not_trusted", translation_placeholders={"fingerprint": name},
+    )  # fmt: skip

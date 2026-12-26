@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import faulthandler
 import functools
@@ -23,10 +24,13 @@ import socket
 import sys
 import threading
 import types
+from collections.abc import Callable
 from typing import Any
 
+from . import kept
 from .link import Link, _kind_of, find_markers
 from .notice import Notices
+from .parts import missing, part
 from .radio import give_a_backend
 from .shared import importable, nameable, remote_rule, teach
 from .shared import public as _public
@@ -74,7 +78,8 @@ class _Finder:
             finally:
                 _loading.depth -= 1
             if name == "bleak":
-                give_a_backend(module, lambda: runtime.radio)
+                with part("bluetooth"):
+                    give_a_backend(module, lambda: runtime.radio)
             if remote is not None:
                 _replace(module, remote)
             for value in vars(module).values():
@@ -138,7 +143,10 @@ def _bridge_signals() -> None:
     Those from elsewhere come in, and it is told of ours, without anybody waiting."""
     from homeassistant.helpers import dispatcher
 
-    connect, send = dispatcher.async_dispatcher_connect, dispatcher.async_dispatcher_send_internal
+    # The one that all others come to, if it is still there.
+    inner = "async_dispatcher_send_internal"
+    name = inner if hasattr(dispatcher, inner) else "async_dispatcher_send"
+    connect, send = dispatcher.async_dispatcher_connect, getattr(dispatcher, name)
     listening: dict[Any, int] = {}
 
     def connect_here(hass: Any, signal: Any, target: Any) -> Any:
@@ -166,39 +174,7 @@ def _bridge_signals() -> None:
 
     connect_here._hass_callback = send_here._hass_callback = True
     dispatcher.async_dispatcher_connect = connect_here
-    dispatcher.async_dispatcher_send_internal = send_here
-
-
-def _bridge_files() -> None:
-    """What ``helpers.storage`` keeps is with everybody's credentials, in a directory that is not
-    to be seen from here. So Home Assistant reads and writes it, once it knows whose it is."""
-    from homeassistant.exceptions import HomeAssistantError
-    from homeassistant.helpers import storage
-    from homeassistant.util.json import JSON_DECODE_EXCEPTIONS, json_loads
-
-    class Io(storage._FileStoreIO):
-        async def async_load(self) -> Any:
-            found = await runtime.files.async_load(self._key)
-            try:
-                return {} if found is None else json_loads(found)
-            except JSON_DECODE_EXCEPTIONS as err:  # said in the way that has it put aside
-                raise HomeAssistantError(f"Error while loading {self.path}: {err}") from err
-
-        async def async_write(self, mode: str, json_data: str | bytes) -> None:
-            await runtime.files.async_write(
-                self._key, self._private, self._atomic_writes, mode, json_data
-            )
-
-        async def async_move_corrupt(self, postfix: str) -> str:
-            return await runtime.files.async_move_corrupt(self._key, postfix)
-
-        async def async_remove(self) -> None:
-            await runtime.files.async_remove(self._key)
-
-        def async_invalidate_cache(self) -> None: ...
-
-    Io.__name__ = Io.__qualname__ = "_FileStoreIO"
-    storage._FileStoreIO = Io
+    setattr(dispatcher, name, send_here)
 
 
 class _Data(dict):
@@ -282,9 +258,9 @@ class _States:
 
     @property
     def __class__(self) -> type:
-        from homeassistant.core import StateMachine
+        from homeassistant import core
 
-        return StateMachine
+        return getattr(core, "StateMachine", _States)
 
     def _here(self) -> dict[str, Any] | None:
         if self._all is None:
@@ -339,6 +315,55 @@ class _States:
 
 
 @functools.cache
+def _make_hass(there: Any, config_dir: str) -> Any:
+    """This process's loop, and everything else from the main one."""
+    from homeassistant.core import HomeAssistant
+
+    class GuestHass(HomeAssistant):
+        @property
+        def state(self) -> Any:
+            return there.state
+
+        @state.setter
+        def state(self, value: Any) -> None: ...
+
+        @property
+        def is_running(self) -> bool:
+            return there.is_running
+
+        @property
+        def is_stopping(self) -> bool:
+            return there.is_stopping
+
+    return GuestHass(config_dir)
+
+
+def _kept_here() -> frozenset[str]:
+    """What Home Assistant's own helpers keep in ``hass.data`` that belongs to a process: its
+    connections, and what they have found out. By whatever names they keep it under."""
+    names = {"storage_manager", "dispatcher", "passive_update_processor"}
+    for helper in ("aiohttp_client", "httpx_client"):
+        module = sys.modules.get(f"homeassistant.helpers.{helper}")
+        names |= {str(v) for k, v in vars(module or types).items()
+                  if k.isupper() and isinstance(v, str)}  # fmt: skip
+    return frozenset(names)
+
+
+def _current(module: str, name: str) -> contextvars.ContextVar:
+    """What Home Assistant says it is busy with. If it has another name for that, then whoever
+    asks finds nothing, and we have something to say it to."""
+    found = getattr(sys.modules.get(module), name, None)
+    return found if found is not None else contextvars.ContextVar(name, default=None)
+
+
+def _written(write: Callable[[Any], None]) -> Callable[[Any], None]:
+    def async_write_ha_state(self: Any) -> None:
+        write(self)
+
+    async_write_ha_state._hass_callback = True  # type: ignore[attr-defined]
+    return async_write_ha_state
+
+
 def _is_glue(cls: type) -> bool:
     """Whether a class of Home Assistant's ties an entity to something of the extension's, as those
     for coordinators do. Such a one cannot be made without that, and belongs on this side."""
@@ -357,6 +382,15 @@ def _is_asked_for(name: str, base: type) -> bool:
     return not name.startswith("_") or (hasattr(base, name) and not name.startswith("__"))
 
 
+def _say_where(entity: Any, name: str) -> None:
+    """Home Assistant notes how far an entity has come, and goes by that when it is told of a
+    change. Here we are told, so this is only for who looks."""
+    from homeassistant.helpers import entity as known
+
+    if (state := getattr(getattr(known, "EntityPlatformState", None), name, None)) is not None:
+        entity._platform_state = state
+
+
 class Runtime:
     """What the main process asks of this one, apart from the extension itself."""
 
@@ -370,61 +404,49 @@ class Runtime:
     async def async_begin(
         self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
         files: Any, radio: Any, data: Any, mirror: Any, missed: Any,
-    ) -> None:  # fmt: skip
-        await self.async_set_time_zone(there.config.time_zone)
+    ) -> dict[str, str]:  # fmt: skip
+        """Answers with what does not work in here, and why."""
+        with part("time"):
+            await self.async_set_time_zone(there.config.time_zone)
         if self._notices is not None:
             self._notices.begin(lambda path, write: self.link.tell(missed, path, write))
         self.signals, self.files, self.radio = signals, files, radio
-        from homeassistant import config_entries, core
-        from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
-
-        class GuestHass(core.HomeAssistant):
-            """This process's loop, and everything else from the main one."""
-
-            @property
-            def state(self) -> Any:
-                return there.state
-
-            @state.setter
-            def state(self, value: Any) -> None: ...
-
-            @property
-            def is_running(self) -> bool:
-                return there.is_running
-
-            @property
-            def is_stopping(self) -> bool:
-                return there.is_stopping
-
         logging.getLogger().addHandler(_Report(self.link, logged))
-        self.hass = hass = GuestHass(config_dir)
-        private = {str(v) for m in (aiohttp_client, httpx_client) for k, v in vars(m).items()
-                   if k.startswith("DATA_") and isinstance(v, str)}  # fmt: skip
-        hass.data = _Data(
-            self.domain,
-            data,
-            frozenset(private | {"storage_manager", "dispatcher", "passive_update_processor"}),
-        )
+        self.hass = hass = _make_hass(there, config_dir)
+        hass.data = _Data(self.domain, data, _kept_here())
         for name in ("bus", "services", "config", "config_entries"):
             setattr(hass, name, getattr(there, name))
-        hass.states = _States(self.link, there.states, mirror)
+        hass.states = there.states
+        with part("states"):
+            hass.states = _States(self.link, there.states, mirror)
         if there.http is not None:
-            from .web import Back
+            with part("web"):
+                from .web import Back
 
-            hass.http = Back(hass, front, there.http)
-            await hass.http.async_listen(web_at)
+                back = Back(hass, front, there.http)
+                await back.async_listen(web_at)
+                hass.http = back
         type(hass).auth = property(lambda _self: there.auth)
         teach(self.link, hass)
-        frame.async_setup(hass)
+        with contextlib.suppress(ImportError, AttributeError):  # only for who uses what is old
+            from homeassistant.helpers import frame
 
-        self._current_entry = config_entries.current_entry
-        from homeassistant.helpers import entity_platform
-
-        self._current_platform = entity_platform.current_platform
+            frame.async_setup(hass)
+        self._current_entry = _current("homeassistant.config_entries", "current_entry")
+        self._current_platform = _current(
+            "homeassistant.helpers.entity_platform", "current_platform"
+        )
         self._unwatched = {}
-        self.link.adapter(lambda v: isinstance(v, entity.Entity), "entity", self._describe_entity)
+        with part("entities"):
+            from homeassistant.helpers.entity import Entity
+
+            self.link.adapter(lambda v: isinstance(v, Entity), "entity", self._describe_entity)
+            # The one that everybody calls, and the one that all of its kind come to.
+            Entity.async_write_ha_state = _written(self._write)
+            if hasattr(Entity, "_async_write_ha_state"):
+                Entity._async_write_ha_state = lambda of: self._write(of)
         self.link.adapter(_is_provider, "provider", self._describe_provider)
-        entity.Entity._async_write_ha_state = lambda of: self._write(of)
+        return missing
 
     def set_levels(self, levels: dict[str, int]) -> None:
         """How much is logged is decided in the main process, and may change at any time."""
@@ -441,11 +463,12 @@ class Runtime:
 
     def trust(self, authorities: list[str]) -> None:
         """Contexts are made while Home Assistant's code is loaded, and connections share them."""
-        from homeassistant.util import ssl
+        with part("certificates"):
+            from homeassistant.util import ssl
 
-        alpn = {v for k, v in vars(ssl).items() if k.startswith("SSL_ALPN_")}
-        for context in (ssl._client_context(c, a) for c in ssl.SSLCipherList for a in alpn):
-            context.load_verify_locations(cadata="\n".join(authorities))
+            alpn = {v for k, v in vars(ssl).items() if k.startswith("SSL_ALPN_")}
+            for context in (ssl.client_context(c, a) for c in ssl.SSLCipherList for a in alpn):
+                context.load_verify_locations(cadata="\n".join(authorities))
 
     # --- the extension's modules -----------------------------------------------------
 
@@ -472,28 +495,44 @@ class Runtime:
         """What Bluetooth devices said last is saved for the next start. In Home Assistant it is by
         everybody together, and there each would have to be there and answer. So each its own."""
         heard = sys.modules.get("homeassistant.components.bluetooth.passive_update_processor")
-        if heard is not None and heard.PASSIVE_UPDATE_PROCESSOR not in self.hass.data:
-            heard.STORAGE_KEY = f"{self.domain}.{heard.PASSIVE_UPDATE_PROCESSOR}"
-            await heard.async_setup(self.hass)
+        if heard is None:
+            return
+        with part("bluetooth"):
+            if heard.PASSIVE_UPDATE_PROCESSOR not in self.hass.data:
+                heard.STORAGE_KEY = f"{self.domain}.{heard.PASSIVE_UPDATE_PROCESSOR}"
+                await heard.async_setup(self.hass)
 
     # --- being set up ------------------------------------------------------------------
 
-    def _describe_flow(self) -> dict[str, Any]:
-        from homeassistant.config_entries import HANDLERS, ConfigFlow
+    def _flow_kind(self) -> Any:
+        """The one that the extension has. Home Assistant keeps a list, and if it is not to be
+        found, then it is the one in that module that no other is made of."""
+        from homeassistant import config_entries
 
-        kind = HANDLERS[self.domain]
+        if (kind := getattr(config_entries, "HANDLERS", {}).get(self.domain)) is not None:
+            return kind
+        package = f"custom_components.{self.domain}"
+        kinds = [v for v in vars(sys.modules[f"{package}.config_flow"]).values()
+                 if isinstance(v, type) and issubclass(v, config_entries.ConfigFlow)
+                 and v.__module__.startswith(package)]  # fmt: skip
+        return next(k for k in kinds if not any(o is not k and issubclass(o, k) for o in kinds))
+
+    def _describe_flow(self) -> dict[str, Any]:
+        from homeassistant.config_entries import ConfigFlow
+
+        kind = self._flow_kind()
+        usual = getattr(ConfigFlow, "async_get_options_flow", None)
         return {
-            "name": kind.__name__, "version": kind.VERSION, "minor": kind.MINOR_VERSION,
+            "name": kind.__name__, "version": kind.VERSION,
+            "minor": getattr(kind, "MINOR_VERSION", 1),
             "steps": [n for n in dir(kind) if n.startswith("async_step_")
                       and getattr(kind, n) is not getattr(ConfigFlow, n, None)],
-            "options": kind.async_get_options_flow is not ConfigFlow.async_get_options_flow,
+            "options": getattr(kind, "async_get_options_flow", usual) is not usual,
         }  # fmt: skip
 
     async def async_flow(self, entry: Any) -> Any:
         """A new flow: to add an entry, or for the options of one there is."""
-        from homeassistant.config_entries import HANDLERS
-
-        kind = HANDLERS[self.domain]
+        kind = self._flow_kind()
         return kind() if entry is None else kind.async_get_options_flow(entry)
 
     def flow_steps(self, flow: Any) -> list[str]:
@@ -612,6 +651,10 @@ class Runtime:
                 cls = named
             fields = {f.name: getattr(about, f.name) for f in dataclasses.fields(cls._dataclass)}
             return cls.__module__, cls.__qualname__, fields
+        for cls in type(about).__mro__:  # or they are like any other
+            if importable(cls.__module__) and dataclasses.is_dataclass(cls):
+                fields = {f.name: getattr(about, f.name) for f in dataclasses.fields(cls)}
+                return cls.__module__, cls.__qualname__, fields
         raise TypeError(f"{type(about).__name__} is not a description Home Assistant knows")
 
     def _write(self, entity: Any) -> None:
@@ -623,25 +666,23 @@ class Runtime:
     async def async_added(
         self, entity: Any, there: Any, entity_id: str, platform: Any, registered: Any
     ) -> None:
-        from homeassistant.helpers.entity import EntityPlatformState
-
         entity.hass, entity.entity_id, entity.platform = self.hass, entity_id, platform
-        entity.platform_data = platform.platform_data
+        with contextlib.suppress(AttributeError):
+            entity.platform_data = platform.platform_data
         entity.registry_entry = registered
         entity._psm_there = there
-        entity._platform_state = EntityPlatformState.ADDING
+        _say_where(entity, "ADDING")
         entity._verified_state_writable = True
         await entity.async_added_to_hass()
-        entity._platform_state = EntityPlatformState.ADDED
+        _say_where(entity, "ADDED")
         self._write(entity)
 
     async def async_removed(self, entity: Any) -> None:
-        from homeassistant.helpers.entity import EntityPlatformState
-
         await entity.async_will_remove_from_hass()
-        entity._call_on_remove_callbacks()
+        with part("cleaning up"):
+            entity._call_on_remove_callbacks()
         entity._psm_there = None
-        entity._platform_state = EntityPlatformState.REMOVED
+        _say_where(entity, "REMOVED")
 
     async def async_method(self, entity: Any, name: str, args: tuple, kwargs: dict) -> Any:
         """Something of an entity's, on the loop or off it as Home Assistant would have it."""
@@ -671,9 +712,11 @@ def prepare(modules: list[str]) -> None:
     """Before there is an extension: load what it will want of Home Assistant's code."""
     sys.meta_path.insert(0, _Finder())
     # Before anything imports what these replace.
-    know_stand_ins()
-    _bridge_signals()
-    _bridge_files()
+    with part("writing"):
+        know_stand_ins()
+    with part("signals"):
+        _bridge_signals()
+    kept.go_through(lambda: runtime.files)
     load(modules)
 
 

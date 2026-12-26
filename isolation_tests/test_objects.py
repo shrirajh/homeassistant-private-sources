@@ -266,3 +266,32 @@ async def test_a_process_can_only_report_so_much(hass, tmp_path, other) -> None:
         extension._missed(f"/config/{i}", False)
         extension._missed(b"not text", False)
     assert len(extension._reported) == 200
+
+
+def test_functions_of_others_are_theirs_to_call() -> None:
+    """However it has got hold of one: Home Assistant's classes change, and with them the ways."""
+    reach = Reach("tryout", {"shares": {"integrations": ["friend"]}}, Refusals())
+
+    def named(module: str) -> types.FunctionType:
+        def function() -> None: ...
+
+        function.__module__ = module
+        return function
+
+    for fine in ("custom_components.friend.hub", "custom_components.tryout", "homeassistant.core",
+                 "homeassistant.components.sensor", "voluptuous.schema"):  # fmt: skip
+        reach.touch(named(fine))
+    for theirs in ("custom_components.stranger", "homeassistant.components.sun_chaser.hub"):
+        with pytest.raises(PermissionError, match="has no permission"):
+            reach.touch(named(theirs))
+
+
+def test_of_people_there_is_who_they_are() -> None:
+    """And nothing that has come since, in whatever class of Home Assistant's that is."""
+    somebody = an_object("homeassistant.auth.people", id="x", is_admin=True, passkeys=["secret"])
+    reach = Reach("tryout", {}, Refusals())
+    reach.attribute(somebody, "id"), reach.attribute(somebody, "is_admin")
+    with pytest.raises(PermissionError):
+        reach.attribute(somebody, "passkeys")
+    assert reach.refusals.all()[0]["allowed_by"] == {"permission": "accounts"}
+    Reach("tryout", {"permissions": ["accounts"]}, Refusals()).attribute(somebody, "passkeys")

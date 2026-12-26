@@ -25,7 +25,7 @@ SINCE: Final = (1, 3, 0)
 
 STAND_IN: Final = '''"""Stands in for this integration, which runs in a process of its own."""
 
-from {helper}.isolation.host import stand_in
+from {helper}.isolation.stand_in import stand_in
 
 stand_in(globals())
 '''

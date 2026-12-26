@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import enum
 from collections.abc import Callable
 from typing import Any, Final
 
 from .link import Link
+from .parts import part
 from .radio import is_heard, make_heard, take_heard
 
 #: Packages whose classes are the same on both sides, and so are not references but names.
@@ -158,49 +160,76 @@ _SIMPLE_KINDS: Final = frozenset(
 )
 
 
-def _spare(link: Link) -> None:
+def _spare(link: Link, entries: bool) -> None:
     """What would otherwise be asked for again and again, going by what extensions do."""
-    from homeassistant.components.websocket_api.connection import ActiveConnection
-    from homeassistant.config_entries import ConfigEntry
-    from homeassistant.helpers.entity_platform import EntityPlatform
+    with part("speed"):
+        from homeassistant.config_entries import ConfigEntry
+        from homeassistant.helpers.entity_platform import EntityPlatform
 
-    link.facts(ConfigEntry, "entry_id", "domain", "data", "options", "title", "unique_id")
-    link.facts(EntityPlatform, "domain", "platform_name")
-    link.facts(ActiveConnection, "user")
-    link.one_way(ActiveConnection, "send_message", "send_result", "send_error", "send_event")
+        # What is sent along is not asked for, so it has to be known when it changes.
+        changes = ("data", "options", "title", "unique_id") if entries else ()
+        link.facts(ConfigEntry, "entry_id", "domain", *changes)
+        link.facts(EntityPlatform, "domain", "platform_name")
+    with part("speed"):
+        from homeassistant.components.websocket_api.connection import ActiveConnection
+
+        link.facts(ActiveConnection, "user")
+        link.one_way(ActiveConnection, "send_message", "send_result", "send_error", "send_event")
 
 
-def teach(link: Link, hass: Any) -> None:
-    """Which of Home Assistant's objects travel by value: those that never change."""
-    from homeassistant.core import Context, Event, ServiceCall, State
-    from homeassistant.util.hass_dict import HassEntryKey, HassKey
-
+def teach(link: Link, hass: Any, *, entries: bool = False) -> None:
+    """Which of Home Assistant's objects travel by value: those that never change. If one of them
+    cannot any more, it is asked for what is in it, as all others are."""
     link.singletons["hass"] = hass
-    link.record(
-        Context,
-        lambda c: (c.user_id, c.parent_id, c.id),
-        lambda user, parent, ident: Context(user, parent, ident),
-    )
-    link.record(
-        State,
-        lambda s: (s.entity_id, s.state, dict(s.attributes), s.last_changed, s.last_reported,
-                   s.last_updated, s.context),
-        lambda *a: State(*a, validate_entity_id=False),
-    )  # fmt: skip
-    link.record(
-        Event,
-        lambda e: (e.event_type, dict(e.data), e.origin, e.time_fired_timestamp, e.context),
-        Event,
-    )
-    link.record(
-        ServiceCall,
-        lambda c: (c.hass, c.domain, c.service, dict(c.data), c.context, c.return_response),
-        ServiceCall,
-    )
+    for name, how in _records().items():
+        with part("speed"):
+            _copied(link, name, *how)
     if link._host:
-        _spare(link)
+        _spare(link, entries)
     link.kind("validator", is_validator, _take_validator, _make_validator)
     link.kind("listing", _is_listing, _take_listing, _make_listing)
     link.kind("heard", is_heard, take_heard, make_heard)
-    for key in (HassKey, HassEntryKey):
-        link.record(key, lambda k: (str(k),), key)
+    with contextlib.suppress(ImportError, AttributeError):  # they are words, and go as such
+        from homeassistant.util.hass_dict import HassEntryKey, HassKey
+
+        for key in (HassKey, HassEntryKey):
+            link.record(key, lambda k: (str(k),), key)
+
+
+def _records() -> dict[str, tuple[Callable, Callable, Callable]]:
+    """Classes of Home Assistant's core: what to take of one, how to make one of that again, and
+    one to try it with."""
+    from homeassistant import core
+
+    return {
+        "Context": (
+            lambda c: (c.user_id, c.parent_id, c.id),
+            lambda user, parent, ident: core.Context(user, parent, ident),
+            lambda: core.Context("user", "parent", "ident"),
+        ),
+        "State": (
+            lambda s: (s.entity_id, s.state, dict(s.attributes), s.last_changed, s.last_reported,
+                       s.last_updated, s.context),
+            lambda *a: core.State(*a, validate_entity_id=False),
+            lambda: core.State("a.b", "c", {"d": 1}),
+        ),
+        "Event": (
+            lambda e: (e.event_type, dict(e.data), e.origin, e.time_fired_timestamp, e.context),
+            lambda *a: core.Event(*a),
+            lambda: core.Event("a", {"b": 1}),
+        ),
+        "ServiceCall": (
+            lambda c: (c.hass, c.domain, c.service, dict(c.data), c.context, c.return_response),
+            lambda *a: core.ServiceCall(*a),
+            lambda: core.ServiceCall(None, "a", "b", {"c": 1}),
+        ),
+    }  # fmt: skip
+
+
+def _copied(link: Link, name: str, take: Callable, make: Callable, one: Callable) -> None:
+    from homeassistant import core
+
+    parts = take(one())
+    if take(make(*parts)) != parts:
+        raise ValueError(f"a copy of a {name} is not the same")
+    link.record(getattr(core, name), take, make)

@@ -239,7 +239,7 @@ async def about(hass: HomeAssistant, **data) -> dict:
 
 
 def helper():
-    return sys.modules["custom_components.psm_reloader"]
+    return sys.modules["custom_components.psm_reloader.reload"]
 
 
 async def test_it_starts_with_home_assistant_and_ends_with_it(hass, add_on) -> None:
@@ -383,6 +383,9 @@ async def test_without_what_it_needs_the_helper_does_the_rest(hass, monkeypatch,
     assert "cannot run in processes of their own" in caplog.text
     assert hass.data["psm_reloader"]["manager"] is None
     assert await helper()._renew_isolated(hass, "tryout") is None
+    assert sys.modules["custom_components.psm_reloader.isolation.parts"].missing.keys() == {
+        "isolation"
+    }
     await asyncio.sleep(0)
 
 

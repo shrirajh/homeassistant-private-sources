@@ -24,6 +24,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -237,3 +238,26 @@ class FreezeWatch:
                     file.write(f"\n{RECOVERED} after about {after:.0f} s.\n")
             except OSError as err:
                 _LOGGER.warning("Could not add to %s: %s", report, err)
+
+
+async def async_watch(hass: Any, entry: Any, name: str) -> None:
+    """From now on until ``entry`` is unloaded. Tells of those that nobody has been told of."""
+    from homeassistant.components import persistent_notification
+    from homeassistant.core import callback
+
+    folder = Path(hass.config.path(name))
+    for report, summary in await hass.async_add_executor_job(unfinished, folder):
+        persistent_notification.async_create(
+            hass,
+            f"{summary}\n\nIt did not recover before Home Assistant was started again. "
+            f"The full report is in `{name}/{report}`.",
+            title="Home Assistant froze",
+            notification_id=f"psm_reloader_{report}",
+        )
+
+    watch = FreezeWatch(hass.loop, folder)
+    watch.start()
+    entry.async_on_unload(watch.stop)
+    # The loop is about to end then, which is not a freeze.
+    stop = hass.bus.async_listen("homeassistant_stop", callback(lambda _event: watch.stop()))
+    entry.async_on_unload(stop)

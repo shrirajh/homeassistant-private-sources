@@ -18,31 +18,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
-from homeassistant.config_entries import (
-    SIGNAL_CONFIG_ENTRY_CHANGED,
-    ConfigEntry,
-    ConfigEntryState,
-    ConfigFlow,
-    OptionsFlow,
-)
-from homeassistant.const import (
-    EVENT_CORE_CONFIG_UPDATE,
-    EVENT_STATE_CHANGED,
-    EVENT_STATE_REPORTED,
-)
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import dispatcher, entity_platform
 
 from . import access as allowed
-from . import network
+from . import network, parts
 from .files import Files
 from .link import GuestLost, Link, _find
 from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
 from .names import Names, servers
 from .nursery import Nursery, NurseryError, Worker, memory
-from .objects import Reach, Refusals
+from .objects import Reach, Refusals, kinds
 from .radio import Radio
 from .shared import importable, teach
 from .web import Front
@@ -150,9 +138,17 @@ class Extension:
         self.ended: dict[str, Any] | None = None
         self.stopping = False
         _extensions[domain] = self
-        self._stop_watching = dispatcher.async_dispatcher_connect(
-            hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._watch_entry
-        )
+        self._stop_watching: Callable[[], None] = lambda: None
+        #: Whether what is known of its entries can be sent along, for it is told of changes.
+        self._told_of_entries = False
+        with contextlib.suppress(ImportError):
+            from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED
+            from homeassistant.helpers import dispatcher
+
+            self._stop_watching = dispatcher.async_dispatcher_connect(
+                hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._watch_entry
+            )
+            self._told_of_entries = True
 
     # --- the process -------------------------------------------------------------------
 
@@ -183,7 +179,7 @@ class Extension:
         self.refusals.clear()
         self._reported.clear()
         remote = (*self._remote, *allowed.remote(self.access))
-        reach = Reach(self.domain, self.access, self.refusals, remote)
+        reach = Reach(self.domain, self.access, self.refusals, remote, kinds(self.hass))
         link = Link(
             ours, host=True, policy=reach, deadline=self._deadline,
             importable=importable, lost=self._lost,
@@ -193,27 +189,7 @@ class Extension:
         self.link = link
         try:
             async with asyncio.timeout(STARTING):
-                runtime = await link.fetch_async("isolation.guest", "runtime")
-                self._levels = {}
-                self._tell_levels(runtime)
-                await runtime.async_begin(
-                    self.hass,
-                    self.hass.config.config_dir,
-                    *self._web(web_at),
-                    _logged,
-                    self._signals,
-                    Files(self.hass, self.domain, self.access, self.refusals),
-                    Radio(self.hass),
-                    _Data(self.hass, reach),
-                    self._mirror,
-                    self._missed,
-                )
-                if _authorities:
-                    runtime.trust(list(_authorities))
-                link.undo.add(
-                    self.hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, self._configured)
-                )
-                teach(link, self.hass)
+                runtime = await self._async_begin(link, reach, web_at)
                 self._loaded.clear()
                 if self._setup is not None:
                     await self._call(runtime, *self._setup)
@@ -225,6 +201,40 @@ class Extension:
         self._ping(link)
         where = f"on {self.machine}" if self.machine else f"in process {process.pid}"
         _LOGGER.info("%s runs %s", self.domain, where)
+        return runtime
+
+    async def _async_begin(self, link: Link, reach: Reach, web_at: str | None) -> Any:
+        """Before anything of the extension's. What goes wrong here has nothing to do with it, and
+        will go wrong for all of them."""
+        try:
+            runtime = await link.fetch_async("isolation.guest", "runtime")
+            self._levels = {}
+            self._tell_levels(runtime)
+            missing = await runtime.async_begin(
+                self.hass,
+                self.hass.config.config_dir,
+                *self._web(web_at),
+                _logged,
+                self._signals,
+                Files(self.hass, self.domain, self.access, self.refusals),
+                Radio(self.hass),
+                _Data(self.hass, reach),
+                self._mirror,
+                self._missed,
+            )
+            if _authorities:
+                runtime.trust(list(_authorities))
+            link.undo.add(self.hass.bus.async_listen("core_config_updated", self._configured))
+            teach(link, self.hass, entries=self._told_of_entries)
+        except (GuestLost, TimeoutError):
+            raise
+        except Exception as err:
+            parts.lost("isolation", err)
+            link.close(f"It could not be begun: {type(err).__name__}")
+            raise GuestLost(link.closed) from err
+        for name, why in dict(missing).items():
+            parts.lost(str(name), str(why))
+        parts.found("isolation")
         return runtime
 
     async def _async_reach(self) -> dict[str, Any] | None:
@@ -318,6 +328,7 @@ class Extension:
         except NurseryError as err:
             ours.close()
             self._says.close()
+            parts.lost("isolation", err)
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
 
     async def _async_there(self, machine: str) -> tuple[socket.socket, RemoteWorker, str]:
@@ -364,22 +375,22 @@ class Extension:
         link = self.link
 
         @callback
-        def changed(event: Event) -> None:
+        def changed(event: Any) -> None:
             link.tell_news("state", event.data["entity_id"], event.data["new_state"])
 
         @callback
-        def reported(event: Event) -> None:
+        def reported(event: Any) -> None:
             link.tell_news("reported", event.data["entity_id"], event.data["last_reported"])
 
         link.tell_news("states", self.hass.states.async_all())
         for kind, tell, more in (
-            (EVENT_STATE_CHANGED, changed, {}),
-            (EVENT_STATE_REPORTED, reported, {"event_filter": callback(lambda _data: True)}),
+            ("state_changed", changed, {}),
+            ("state_reported", reported, {"event_filter": callback(lambda _data: True)}),
         ):
             link.undo.add(self.hass.bus.async_listen(kind, tell, **more))
 
     @callback
-    def _configured(self, event: Event) -> None:
+    def _configured(self, event: Any) -> None:
         if self.runtime is not None and (zone := event.data.get("time_zone")):
             self.hass.async_create_background_task(
                 self.runtime.async_set_time_zone(zone), f"psm-time-zone-{self.domain}"
@@ -436,10 +447,10 @@ class Extension:
                 undo()
         for ident, by in self._entries.items():
             entry = self.hass.config_entries.async_get_entry(ident)
-            if by is link and entry is not None and entry._on_unload:
-                # Nobody is there any more to be told of the unloading.
-                entry._on_unload[:] = [f for f in entry._on_unload
-                                       if getattr(f, "_psm_link", None) is not link]  # fmt: skip
+            if by is link and entry is not None and (undone := getattr(entry, "_on_unload", None)):
+                # Nobody is there any more to be told of the unloading. If this list is called
+                # something else, they are called for nothing, and find that out (objects.py).
+                undone[:] = [f for f in undone if getattr(f, "_psm_link", None) is not link]
         if process is not None:
             ending = self.hass.async_create_background_task(
                 self._end(process, says, why, self.stopping), f"psm-end-{self.domain}"
@@ -450,9 +461,10 @@ class Extension:
             return
 
         self.ended = {"why": why, "at": time.time()}
-        for platform in entity_platform.async_get_platforms(self.hass, self.domain):
-            for entity in list(platform.entities.values()):
-                entity.async_write_ha_state()  # which now says that it is unavailable
+        with parts.part("entities"):
+            for platform in _platforms(self.hass, self.domain):
+                for entity in list(platform.entities.values()):
+                    entity.async_write_ha_state()  # which now says that it is unavailable
         self._deaths = 1 if well else self._deaths + 1
         lost = [i for i, by in self._entries.items() if by is link]
         if self.machine is not None:
@@ -571,9 +583,7 @@ class Extension:
             await runtime.async_load(module)
             self._loaded.add(module)
         entry = next((a for a in args if isinstance(a, ConfigEntry)), None)
-        return await runtime.async_call(
-            module, name, entry, entity_platform.current_platform.get(), args
-        )
+        return await runtime.async_call(module, name, entry, _current_platform(), args)
 
     async def async_call(self, module: str, name: str, args: tuple) -> Any:
         """One of the functions Home Assistant looks for in an integration."""
@@ -587,7 +597,7 @@ class Extension:
             # Set up by a process that is no more, and what it had is gone with it. What is left
             # are the entities in here.
             self._entries.pop(entry.entry_id, None)
-            mine = [p for p in entity_platform.async_get_platforms(self.hass, self.domain)
+            mine = [p for p in _platforms(self.hass, self.domain)
                     if p.config_entry is entry]  # fmt: skip
             return await self.hass.config_entries.async_unload_platforms(
                 entry, {p.domain for p in mine}
@@ -616,13 +626,15 @@ class Extension:
         for step in about["steps"]:
             body[step] = _step(step)
         if about["options"]:
+            with parts.part("dialogs"):
+                options = _options_class()
 
-            def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-                made = _IsolatedOptions()
-                made._psm_extension, made._psm_entry = self, config_entry
-                return made
+                def async_get_options_flow(config_entry: ConfigEntry) -> Any:
+                    made = options()
+                    made._psm_extension, made._psm_entry = self, config_entry
+                    return made
 
-            body["async_get_options_flow"] = staticmethod(callback(async_get_options_flow))
+                body["async_get_options_flow"] = staticmethod(callback(async_get_options_flow))
         return type(ConfigFlow)(about["name"], (ConfigFlow,), body, domain=self.domain)
 
     def _provider(self, original: Any, about: dict[str, Any]) -> Any:
@@ -676,17 +688,39 @@ def _step(name: str) -> Any:
     return step
 
 
-class _IsolatedOptions(OptionsFlow):
-    """Which steps there are is not known before the first, so whatever is asked for is one."""
+@functools.cache
+def _options_class() -> type:
+    from homeassistant.config_entries import OptionsFlow
 
-    _psm_extension: Extension
-    _psm_original: Any = None
-    _psm_entry: ConfigEntry
+    class IsolatedOptions(OptionsFlow):
+        """Which steps there are is not known before the first, so whatever is asked for is
+        one."""
 
-    def __getattr__(self, name: str) -> Any:
-        if name.startswith("async_step_"):
-            return lambda *args: _take_step(self, name, args)
-        raise AttributeError(name)
+        _psm_extension: Extension
+        _psm_original: Any = None
+        _psm_entry: ConfigEntry
+
+        def __getattr__(self, name: str) -> Any:
+            if name.startswith("async_step_"):
+                return lambda *args: _take_step(self, name, args)
+            raise AttributeError(name)
+
+    return IsolatedOptions
+
+
+def _platforms(hass: Any, domain: str) -> list[Any]:
+    """Where Home Assistant has the entities of an integration."""
+    from homeassistant.helpers import entity_platform
+
+    return list(entity_platform.async_get_platforms(hass, domain))
+
+
+def _current_platform() -> Any:
+    try:
+        from homeassistant.helpers.entity_platform import current_platform
+    except ImportError:
+        return None  # whoever asks for that finds nothing
+    return current_platform.get()
 
 
 #: Handed a request of the main process's web server, which is of no use in another. Home
@@ -735,7 +769,10 @@ class _Signals:
                 relay(*args)
 
         self.disconnect(signal)
-        self._connected[signal] = dispatcher.async_dispatcher_connect(self._hass, signal, heard)
+        with parts.part("signals"):
+            from homeassistant.helpers import dispatcher
+
+            self._connected[signal] = dispatcher.async_dispatcher_connect(self._hass, signal, heard)
 
     def disconnect(self, signal: Any) -> None:
         if (stop := self._connected.pop(signal, None)) is not None:
@@ -744,7 +781,10 @@ class _Signals:
     def send(self, signal: Any, *args: Any) -> None:
         self._its_own = True
         try:
-            dispatcher.async_dispatcher_send(self._hass, signal, *args)
+            with parts.part("signals"):
+                from homeassistant.helpers import dispatcher
+
+                dispatcher.async_dispatcher_send(self._hass, signal, *args)
         finally:
             self._its_own = False
 
