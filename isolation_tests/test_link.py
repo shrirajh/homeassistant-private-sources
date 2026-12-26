@@ -9,6 +9,7 @@ import statistics
 import zoneinfo
 from types import SimpleNamespace
 
+import guest_code
 import pytest
 from isolation import link as link_module
 from isolation.link import GuestLost, Link, Policy
@@ -173,6 +174,15 @@ async def test_awaiting_and_cancelling_go_across(guest) -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     await until(lambda: world.colour == "cancelled")  # it had its say on the way out
+
+
+async def test_streams_are_gone_through_from_either_side(guest) -> None:
+    it, items = guest(policy=Policy(modules=("collections",))), [1, "two", {"three": 3}]
+    opened, shelf, generated = await it("streams", items)
+    for stream in (opened, shelf, shelf, generated):
+        assert [item async for item in stream] == items
+    assert await opened.__aiter__().__anext__() == 1, "written out, as some do"
+    assert await it("gone_through", guest_code.streams(items)) == [items] * 3
 
 
 async def test_other_threads_of_the_guest_may_ask_too(guest) -> None:

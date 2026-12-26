@@ -19,7 +19,7 @@ pytest.importorskip("homeassistant")
 from homeassistant.config_entries import ConfigEntryState
 from isolation import agent
 from isolation.machines import MachineError, Machines
-from test_manager import about, add_entry, add_on, hass, helper  # noqa: F401
+from test_manager import GRANTED, about, add_entry, add_on, hass, helper  # noqa: F401
 
 from conftest import HELPER, certificate, until
 
@@ -289,3 +289,28 @@ def test_all_of_it_is_one_file(tmp_path) -> None:
         capture_output=True, text=True, check=False,
     )  # fmt: skip
     assert "invalid literal for int" in done.stderr, "it got as far as the port"
+
+
+async def test_it_has_what_it_may_know_there(hass, add_on, paired, there, tmp_path) -> None:  # noqa: F811
+    """And what it was refused over there is written down here."""
+    (tmp_path / "secrets.yaml").write_text("wifi: hunter2\ngate: 1234\n")
+
+    async def said(access: dict) -> dict:
+        add_on.install("1.0.0", machine="Garage", access=access)
+        code = tmp_path / "psm_isolated/tryout/custom_components/tryout/__init__.py"
+        code.write_text(GRANTED)
+        if hass.config_entries.async_entries("tryout"):
+            await helper().async_reload_integration(hass, "tryout")
+        else:
+            await add_entry(hass)
+        return dict(hass.states.get("tryout.said").attributes)
+
+    got = await said({"shares": {"secrets": ["gate"], "own_folder": True}})
+    assert got["secrets"] == {"gate": 1234} and got["its file"] == "+"
+    kept = (there.data / "extensions/tryout/config/secrets.yaml").read_text()
+    assert "hunter2" not in kept
+
+    got = await said({})
+    assert got["secrets"] == "FileNotFoundError" and got["its file"] == "++"
+    [extension] = hass.data["psm_reloader"]["manager"].extensions.values()
+    await until(lambda: "secrets.yaml" in {one["what"] for one in extension.refusals.all()})

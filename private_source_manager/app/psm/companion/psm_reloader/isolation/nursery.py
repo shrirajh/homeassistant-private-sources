@@ -217,7 +217,7 @@ def _grow_up(
     os.close(tell)
     os.environ.update(environment)
     settle_in(domain)
-    guest.work(socket.socket(fileno=link), domain, code, wanted)
+    guest.work(socket.socket(fileno=link), domain, code, wanted, limits)
     os._exit(0)
 
 

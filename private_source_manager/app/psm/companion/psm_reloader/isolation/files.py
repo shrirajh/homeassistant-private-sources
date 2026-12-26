@@ -14,15 +14,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.util.file import write_utf8_file, write_utf8_file_atomic
 
+from .objects import Refusals
+
 #: Of Home Assistant itself, and not named after one of its integrations.
 _CORES: Final = frozenset({"auth", "auth_module", "auth_provider", "core", "homeassistant"})
 
 
 class Files:
     def __init__(
-        self, hass: HomeAssistant, domain: str, also: frozenset[str] = frozenset()
+        self, hass: HomeAssistant, domain: str, access: dict[str, Any], refusals: Refusals
     ) -> None:
-        self._hass, self._domain, self._also = hass, domain, also
+        self._hass, self._domain, self._refusals = hass, domain, refusals
+        #: Of others, by name.
+        self._also = frozenset((access.get("shares") or {}).get("storage") or ())
         self._folder = Path(hass.config.path(STORAGE_DIR))
 
     def _whose(self, key: str) -> str | None:
@@ -44,6 +48,7 @@ class Files:
             raise PermissionError(f"{key} is not a name for something to keep")
         whose = self._whose(key)
         if whose not in (None, self._domain) and key not in self._also:
+            self._refusals.add(f"what {whose} has stored as {key}", {"storage": key})
             raise PermissionError(f"What is kept as {key} belongs to {whose}, not {self._domain}")
         return path
 

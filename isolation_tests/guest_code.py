@@ -265,3 +265,43 @@ def raw(data):
 
 
 raw._hass_callback = True
+
+
+class Opened:
+    """Only ready to be gone through once somebody has begun."""
+
+    def __init__(self, items):
+        self._items, self._left = items, None
+
+    def __aiter__(self):
+        self._left = iter(self._items)
+        return self
+
+    async def __anext__(self):
+        for item in self._left:
+            return item
+        raise StopAsyncIteration
+
+
+class Shelf:
+    """Something else does the going through, as many times as it is asked to."""
+
+    def __init__(self, items):
+        self._items = items
+
+    async def __aiter__(self):
+        for item in self._items:
+            yield item
+
+
+async def generated(items):
+    for item in items:
+        yield item
+
+
+def streams(items):
+    return [Opened(items), Shelf(items), generated(items)]
+
+
+async def gone_through(streams):
+    return [[item async for item in stream] for stream in streams]

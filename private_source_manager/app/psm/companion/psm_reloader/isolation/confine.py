@@ -33,11 +33,13 @@ _libc = ctypes.CDLL(None, use_errno=True)
 
 _MS_NOSUID, _MS_NODEV, _MS_NOEXEC = 2, 4, 8
 _MS_BIND, _MS_REC, _MS_PRIVATE = 4096, 16384, 1 << 18
-_AT_FDCWD, _AT_RECURSIVE = -100, 0x8000
+_AT_FDCWD, _AT_RECURSIVE, _AT_EMPTY_PATH = -100, 0x8000, 0x1000
 _NEWNS, _NEWIPC, _NEWPID = 0x20000, 0x8000000, 0x20000000
 #: The same everywhere. Not every Python has functions for them, for it depends on the system that
 #: it was compiled on.
 _SYS_PIDFD_SEND_SIGNAL, _SYS_PIDFD_OPEN, _SYS_MOUNT_SETATTR = 424, 434, 442
+_SYS_OPEN_TREE, _SYS_MOVE_MOUNT, _SYS_OPENAT2 = 428, 429, 437
+_NO_LINKS = 4
 _PR_SET_NO_NEW_PRIVS, _PR_SET_SECCOMP, _PR_CAPBSET_DROP, _PR_SET_DUMPABLE = 38, 22, 24, 4
 _PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL = 47, 4
 _CAPS: Final = {
@@ -122,7 +124,7 @@ _KERNELS_OWN: Final = ("/proc/kcore", "/proc/keys", "/proc/timer_list", "/proc/k
                        "/proc/scsi", "/sys/firmware")  # fmt: skip
 
 
-def usual(config: str, domain: str, own: str) -> dict[str, list[str]]:
+def usual(config: str, domain: str, own: str) -> dict[str, Any]:
     """What an extension is confined to. ``own`` is where its code is. ``access`` makes of this
     what one of them may.
 
@@ -183,11 +185,85 @@ def _allow_writing(path: str, allowed: bool, *, below: bool = False) -> None:
     _system_call(_SYS_MOUNT_SETATTR, _AT_FDCWD, path.encode(), flags, change, len(change))
 
 
-def _cover(path: str, room: str) -> None:
-    """Put something there that is empty and stays so."""
-    cover = f"{room}/empty/{'directory' if os.path.isdir(path) else 'file'}"
+def _cover(path: str, room: str, limits: dict[str, Any]) -> None:
+    """Put something there that is empty and stays so, or has only what it may know of it."""
+    names = (limits.get("picked") or {}).get(path)
+    inside = _inside(path, [shown for shown, _ in limits.get("shown") or ()])
+    if names:
+        cover = _picked(path, names, room)
+    elif inside and os.path.isdir(path):
+        cover = _with_places(path, inside, f"{room}/covers/{path.strip('/').replace('/', '-')}")
+    else:
+        cover = f"{room}/empty/{'directory' if os.path.isdir(path) else 'file'}"
     _mount(cover, path, None, _MS_BIND)
     _allow_writing(path, False)
+
+
+def _picked(path: str, names: list[str], room: str) -> str:
+    """Those of the secrets that it may know, in a file like the one that has all of them."""
+    import yaml
+
+    try:
+        kept = yaml.safe_load(Path(path).read_text("utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        kept = {}
+    cover = f"{room}/picked.yaml"
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(cover)  # and not changed, for that is what is shown now
+    Path(cover).write_text(yaml.safe_dump({n: kept[n] for n in names if n in kept}), "utf-8")
+    return cover
+
+
+def _inside(folder: str, paths: list[str]) -> list[str]:
+    return [os.path.relpath(p, folder) for p in paths if p.startswith(folder + "/")]
+
+
+def _with_places(path: str, inside: list[str], cover: str) -> str:
+    """An empty folder, but for places at which something can be shown."""
+    os.makedirs(cover, exist_ok=True)
+    for name in inside:
+        for part in (*Path(name).parents, Path(name)):
+            if part != Path() and Path(cover, part).is_symlink():
+                Path(cover, part).unlink()  # which it has put there itself
+        if os.path.isdir(f"{path}/{name}"):
+            os.makedirs(f"{cover}/{name}", exist_ok=True)
+        elif os.path.exists(f"{path}/{name}"):
+            os.makedirs(os.path.dirname(f"{cover}/{name}"), exist_ok=True)
+            Path(f"{cover}/{name}").touch()
+    return cover
+
+
+def _hold(path: str, at: int = _AT_FDCWD) -> int:
+    """What is there now, to be shown again once something else covers it."""
+    flags = 1 | os.O_CLOEXEC | _AT_RECURSIVE | (0 if path else _AT_EMPTY_PATH)
+    return _system_call(_SYS_OPEN_TREE, at, path.encode(), flags)
+
+
+def _hold_all(limits: dict[str, Any]) -> list[tuple[int, str, bool]]:
+    """Of what it may see. Not where a link leads to, for it could have put that there itself."""
+    held = []
+    how = struct.pack("QQQ", os.O_PATH | os.O_CLOEXEC, 0, _NO_LINKS)
+    for path, writable in limits.get("shown") or ():
+        try:
+            found = _system_call(_SYS_OPENAT2, _AT_FDCWD, path.encode(), how, len(how))
+        except FileNotFoundError:
+            continue
+        except OSError as err:
+            sys.stderr.write(f"{path} is not shown to it: {err}\n")
+            continue
+        try:
+            held.append((_hold("", found), path, writable))
+        finally:
+            os.close(found)
+    return held
+
+
+def _show(held: list[tuple[int, str, bool]]) -> None:
+    for tree, path, writable in held:
+        with contextlib.suppress(FileNotFoundError):  # nothing to show it at
+            _system_call(_SYS_MOVE_MOUNT, tree, b"", _AT_FDCWD, path.encode(), 4)
+            _allow_writing(path, writable, below=True)
+        os.close(tree)
 
 
 def _keep(path: str, *, writable: bool) -> None:
@@ -246,7 +322,20 @@ def show_at(path: str, where: str) -> None:
     _mount(path, where, None, _MS_BIND | _MS_REC)
 
 
-def arrange(room: str, limits: dict[str, list[str]]) -> None:
+def _give_folder(config: str, own: str, room: str, limits: dict[str, Any]) -> None:
+    """One of its own in place of the one that everybody shares, and the same for passing files.
+    Of what is in those it keeps its code, and what it has been allowed."""
+    code = _each(limits["own"])
+    shown = [path for path, _ in limits.get("shown") or ()]
+    _with_places(config, _inside(config, [*code, limits["place"], *shown]), own)
+    passing = _with_places("/tmp", _inside("/tmp", [config, room]), f"{room}/tmp")  # noqa: S108
+    stays = [(_hold(there), at, True) for there, at in
+             [(own, config), (room, room), *((path, path) for path in code)]]  # fmt: skip
+    _mount(passing, "/tmp", None, _MS_BIND)  # noqa: S108
+    _show(stays)
+
+
+def arrange(room: str, limits: dict[str, Any]) -> None:
     """The mounts of a process that has its own: what it does not see, and what it cannot change."""
     _mount("none", "/", None, _MS_REC | _MS_PRIVATE)
     empty = Path(room) / "empty"
@@ -255,6 +344,9 @@ def arrange(room: str, limits: dict[str, list[str]]) -> None:
         (empty / "directory").mkdir()
         (empty / "file").touch()
 
+    held = _hold_all(limits)
+    if (folder := limits.get("folder")) is not None:
+        _give_folder(*folder, room, limits)
     writable = [p for p in _each([*limits["writable"], room]) if os.access(p, os.W_OK)]
     _allow_writing("/", False, below=True)
     for path in writable:
@@ -279,25 +371,31 @@ def arrange(room: str, limits: dict[str, list[str]]) -> None:
     for path in filter(os.path.exists, _KERNEL):
         _keep(path, writable=False)
     for path in _each([*limits["hidden"], *_KERNELS_OWN]):
-        _cover(path, room)
+        _cover(path, room, limits)
+    _show(held)
 
 
-def watched(limits: dict[str, list[str]]) -> tuple:
+def watched(limits: dict[str, Any]) -> tuple:
     """Differs from the last time if there is something to be put right again: whoever saves a file
     may put a new one in its place, and the cover goes with the old one."""
     files = []
-    for path in _each([*limits["hidden"], *limits["readonly"]]):
+    picked = limits.get("picked") or {}
+    shown = [path for path, _ in limits.get("shown") or ()]
+    for path in _each([*limits["hidden"], *limits["readonly"], *shown]):
         with contextlib.suppress(OSError):
-            files.append((path, os.stat(path).st_ino))
+            about = os.stat(path)
+            files.append((path, about.st_ino, about.st_mtime_ns if path in picked else 0))
     return tuple(files), tuple(sorted(_devices(limits["devices"], "/dev").items()))
 
 
-def put_right(pid: int, room: str, limits: dict[str, list[str]]) -> None:
+def put_right(pid: int, room: str, limits: dict[str, Any]) -> None:
     """Do for a process what ``arrange`` would do now. For a process that ends afterwards, for it
     does not get back from there."""
     devices = _devices(limits["devices"], "/dev")
     lines = Path(f"/proc/{pid}/mountinfo").read_text().splitlines()
     mounted = {line.split()[4].encode().decode("unicode_escape") for line in lines}
+    held = _hold_all(limits)
+    fresh = {p: _picked(p, names, room) for p, names in (limits.get("picked") or {}).items()}
     root = os.open(f"/proc/{pid}/root", os.O_PATH)
     with open(f"/proc/{pid}/ns/mnt") as mounts:
         _call("setns", mounts.fileno(), _NEWNS)
@@ -309,8 +407,12 @@ def put_right(pid: int, room: str, limits: dict[str, list[str]]) -> None:
     for name in there.keys() - devices.keys():
         os.unlink(f"/dev/{name}")
     for path in _each(limits["hidden"]):
-        if os.path.realpath(path) not in mounted:
-            _cover(path, room)
+        if path in fresh:
+            _mount(fresh[path], path, None, _MS_BIND)
+            _allow_writing(path, False)
+        elif os.path.realpath(path) not in mounted:
+            _cover(path, room, limits)
+    _show(held)
     for path in _each(limits["readonly"]):
         if os.path.realpath(path) not in mounted:
             _keep(path, writable=False)
@@ -357,9 +459,7 @@ def _filter_calls() -> bool:
     return _libc.prctl(_PR_SET_SECCOMP, 2, whole, 0, 0) == 0
 
 
-def confine(
-    room: str, limits: dict[str, list[str]], *, apart: bool, files: int = 4096
-) -> list[str]:
+def confine(room: str, limits: dict[str, Any], *, apart: bool, files: int = 4096) -> list[str]:
     """All of it, for this process and whatever it starts. Answers with what could not be done.
 
     ``apart`` says whether it has namespaces of its own."""

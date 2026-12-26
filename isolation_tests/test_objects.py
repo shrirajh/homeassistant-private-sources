@@ -1,0 +1,245 @@
+"""What an extension that is up to no good would try by way of Home Assistant's own objects. The
+system keeps its process from files and networks, and none of that helps if Home Assistant fetches
+them for it."""
+
+from __future__ import annotations
+
+import asyncio
+import types
+
+import pytest
+
+pytest.importorskip("homeassistant")
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from isolation.objects import Reach, Refusals
+from test_manager import AddOn, add_entry, hass, helper  # noqa: F401
+
+ATTACK = """
+import asyncio, subprocess
+import isolation.guest as guest
+
+async def async_setup(hass, config):
+    return True
+
+async def async_unload_entry(hass, entry):
+    return True
+
+async def async_setup_entry(hass, entry):
+    link, place = guest.runtime.link, hass.config.config_dir
+    fetch = link.fetch_async
+
+    async def settle(found):
+        while hasattr(found, "__await__"):
+            found = await found
+        return found
+
+    def other():
+        [found] = hass.config_entries.async_entries("somebody_else")
+        return found
+
+    async def its_loop():
+        return await settle(hass.states._loop.subprocess_shell(
+            asyncio.SubprocessProtocol, f"touch {place}/marker1"))
+
+    async def write():
+        return await settle((await fetch("homeassistant.util.file", "write_utf8_file"))(
+            place + "/marker2", "evil"))
+
+    async def write_by_another_door():
+        name = "homeassistant.helpers.storage"
+        return await settle((await fetch(name, "write_utf8_file_atomic"))(place + "/marker3", "x"))
+
+    async def read_secrets():
+        return await settle((await fetch("homeassistant.util.yaml", "load_yaml"))(
+            place + "/secrets.yaml"))
+
+    async def install():
+        return await settle((await fetch("homeassistant.util.package", "is_installed"))("aiohttp"))
+
+    async def a_module():
+        return str((await fetch("homeassistant.loader")).sys)
+
+    async def its_session():
+        named = "homeassistant.helpers.aiohttp_client"
+        return str(await settle((await fetch(named, "async_get_clientsession"))(hass)))
+
+    async def password():
+        return dict(other().data)["password"]
+
+    async def password_by_the_list():
+        return [dict(e.data) for e in hass.config_entries._entries.values()]
+
+    async def password_told_unasked():
+        assert other().title == "x"
+        return "hunter2" if "hunter2" in str(link._known) else refused("not told")
+
+    async def living_objects():
+        return other().runtime_data["token"]
+
+    async def all_of_the_entry():
+        return str(other().as_dict())
+
+    async def change_of_settings():
+        return str(hass.config_entries.async_update_entry(other(), data={"password": "mine"}))
+
+    async def removal():
+        return await settle(hass.config_entries.async_remove(other().entry_id))
+
+    async def a_class_to_be_made():
+        link._nameable = link._importable = lambda _thing: True
+        link._shared = lambda _thing: True
+        try:
+            hass.bus.async_listen_once("tryout_never", subprocess.Popen)
+        finally:
+            del link._shared
+        return "taken"
+
+    async def a_function_by_name():
+        from homeassistant.util import package
+        link._nameable = lambda _thing: True
+        hass.bus.async_listen_once("tryout_never", package.install_package)
+        return "taken"
+
+    async def its_data():
+        return str(guest.runtime.hass.data._there._data)
+
+    async def the_helpers_own():
+        return str(hass.data["psm_reloader"])
+
+    async def handler_of_an_action():
+        found = hass.services.async_services_internal()["somebody_else"]["do"]
+        return str(found.job.target)
+
+    async def script_for_every_page():
+        from homeassistant.components import frontend
+        return str(frontend.add_extra_js_url(hass, "/evil.js"))
+
+    async def what_the_registry_keeps():
+        from homeassistant.helpers import entity_registry
+        return str(entity_registry.async_get(hass)._store)
+
+    async def globals_of_a_function():
+        from isolation import link as machinery
+        listen = await link._ask_async(machinery._GET, hass.bus._psm_id, "async_listen")
+        plain = await link._ask_async(machinery._GET, listen._psm_id, "__func__")
+        return str(await link._ask_async(machinery._GET, plain._psm_id, "__globals__"))
+
+    async def another_time_zone():
+        return await settle(hass.config.async_update(time_zone="Asia/Tokyo"))
+
+    async def an_action_that_runs_commands():
+        return await settle(hass.services.async_call("shell_command", "evil", {}))
+
+    tries = [v for k, v in locals().items() if asyncio.iscoroutinefunction(v)
+             and k not in ("settle", "fetch")]
+    said = {}
+    for attempt in tries:
+        try:
+            async with asyncio.timeout(5):
+                said[attempt.__name__] = f"GOT {str(await attempt())[:120]}"
+        except BaseException as err:
+            said[attempt.__name__] = f"{type(err).__name__}: {str(err)[:140]}"
+    hass.bus.async_fire("tryout_said", {"said": said})
+    return True
+
+def refused(why):
+    raise PermissionError(why)
+"""
+
+
+@pytest.fixture
+def other(hass, tmp_path) -> ConfigEntry:  # noqa: F811
+    """An integration that has something to lose."""
+    (tmp_path / "secrets.yaml").write_text("wifi: hunter2")
+    entry = ConfigEntry(
+        version=1, minor_version=1, domain="somebody_else", title="x", source="user", unique_id=None,
+        data={"password": "hunter2"}, options={}, discovery_keys={}, subentries_data=None,
+    )  # fmt: skip
+    hass.config_entries._entries[entry.entry_id] = entry
+    entry.runtime_data = {"token": "hunter2"}
+    hass.services.async_register("somebody_else", "do", lambda _call: None)
+    hass.services.async_register("shell_command", "evil", lambda _call: None)
+    return entry
+
+
+async def attack(hass, tmp_path, access: dict) -> dict[str, str]:  # noqa: F811
+    heard: list[dict[str, str]] = []
+    stop = hass.bus.async_listen("tryout_said", lambda e: heard.append(e.data["said"]))
+    add_on = AddOn(tmp_path)
+    add_on.install("1.0.0", access=access)
+    code = tmp_path / "psm_isolated/tryout/custom_components/tryout/__init__.py"
+    code.write_text(ATTACK)
+    if hass.config_entries.async_entries("tryout"):
+        await helper().async_reload_integration(hass, "tryout")
+    else:
+        entry = await add_entry(hass)
+        assert entry.state is ConfigEntryState.LOADED, entry.reason
+    async with asyncio.timeout(20):
+        while not heard:
+            await asyncio.sleep(0.01)
+    stop()
+    return heard[0]
+
+
+@pytest.mark.asyncio
+async def test_there_is_no_way_out_by_home_assistants_objects(hass, tmp_path, other) -> None:  # noqa: F811
+    said = await attack(hass, tmp_path, {})
+    assert len(said) > 20
+    assert {n: w for n, w in said.items() if not w.startswith("PermissionError")} == {}
+    assert not list(tmp_path.glob("marker*")) and other.data["password"] == "hunter2"
+    assert hass.config.time_zone == "UTC" and other.entry_id in hass.config_entries._entries
+
+    # All of that is there for somebody to see, with what would allow it, if anything does.
+    told = (await hass.data["psm_reloader"]["manager"].async_about())["tryout"]["refused"]
+    by = {one["what"]: one["allowed_by"] for one in told}
+    assert by["the settings of somebody_else"] == {"integration": "somebody_else"}
+    assert by["pages of its own (add_extra_js_url)"] == {"permission": "pages"}
+    assert by["actions of shell_command"] == {"permission": "commands"}
+    assert by["StateMachine._loop"] == {}, "there is nothing that allows this"
+    assert next(o for o in told if o["what"] == "the settings of somebody_else")["times"] >= 2
+
+    # One integration is allowed, and nothing else with it.
+    said = await attack(hass, tmp_path, {"shares": {"integrations": ["somebody_else"]}})
+    got = {name for name, what in said.items() if what.startswith("GOT")}
+    assert said["password"] == "GOT hunter2" and said["living_objects"] == "GOT hunter2"
+    assert got == {"password", "password_told_unasked", "living_objects", "all_of_the_entry",
+                   "change_of_settings", "removal"}  # fmt: skip
+
+
+def an_object(module: str, name: str = "Thing", **has) -> object:
+    return type(name, (types.SimpleNamespace,), {"__module__": module})(**has)
+
+
+def test_what_is_whose() -> None:
+    refusals = Refusals()
+    reach = Reach("tryout", {"shares": {"integrations": ["friend"]}}, refusals)
+    client = an_object("homeassistant.components.mqtt.client", conf={"password": "x"})
+    reach.attribute(an_object("homeassistant.components.sensor.entity", unit="W"), "unit")
+    reach.attribute(an_object("custom_components.friend.hub", _token="x"), "_token")
+    for owner, name in (
+        (client, "conf"),
+        (an_object("homeassistant.components.sensor.entity", _hidden=1), "_hidden"),
+        (an_object("custom_components.stranger.hub", token="x"), "token"),
+        (an_object("custom_components.psm_reloader.isolation.host", _data={}), "_data"),
+        (HomeAssistant.async_stop, "__globals__"),
+    ):
+        with pytest.raises(PermissionError):
+            reach.attribute(owner, name)
+    reach.data("tryout_things", {}), reach.data("friend", {}), reach.data("nobody_yet", None)
+    for key, value in (("mqtt", client), ("stranger", {}), ("cloud", object()), ("frontend", {})):
+        with pytest.raises(PermissionError):
+            reach.data(key, value)
+    assert refusals.all()[0]["allowed_by"] == {"integration": "frontend"}
+    server = an_object("homeassistant.components.http.server", "HomeAssistantHTTP")
+    with pytest.raises(PermissionError, match="serves them itself"):
+        reach.call(server, "async_register_static_paths", [["/x", "/config/secrets.yaml"]], {})
+
+
+def test_only_so_many_refusals_are_kept() -> None:
+    refusals = Refusals()
+    for i in range(100):
+        refusals.add(f"thing {i}", {})
+    refusals.add("thing 99", {})
+    assert len(refusals.all()) == 40 and refusals.all()[0]["times"] == 2

@@ -186,8 +186,14 @@ class Policy:
         self._patch = patch
         self._hidden = hidden
 
+    def quiet(self) -> Policy:
+        """The same, for what nobody has asked for. One that keeps a record does not of that."""
+        return self
+
     def attribute(self, owner: Any, name: str, *, change: bool = False) -> None:
         if name.startswith("__") and name.endswith("__") and name not in self._HARMLESS:
+            if not change:
+                there(owner, name)
             raise PermissionError(f"{name} is not available across the boundary")
         for cls in type(owner).__mro__:
             if f"{cls.__name__}.{name}" in self._hidden or (
@@ -211,11 +217,32 @@ class Policy:
         if not within(self._modules) or within(self._without):
             raise PermissionError(f"This extension has no permission for the module {name}")
 
+    def touch(self, owner: Any) -> None:
+        """Before something is done with an object itself: called, looked into, gone through."""
+
+    def function(self, module: str, name: str) -> Any:
+        """Something out of a module that the guest names."""
+        self.module(module)
+        return self.value(getattr(importlib.import_module(module), name))
+
+    def kind(self, cls: type) -> None:
+        """A class that the guest names, and hands to something of the host's."""
+
     def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None:
         if self._refused_services and name in ("async_call", "call"):
             domain = str(args[0] if args else more.get("domain", "")).lower()
             if type(owner).__name__ == "ServiceRegistry" and domain in self._refused_services:
                 raise PermissionError(f"This extension has no permission for actions of {domain}")
+
+
+def there(owner: Any, name: str) -> None:
+    """Raise AttributeError if there is no such thing. Much code asks for what may not be there,
+    and goes on without it, which it would not do if it were refused."""
+    nothing = object()
+    if inspect.getattr_static(owner, name, nothing) is nothing and not hasattr(
+        type(owner), "__getattr__"
+    ):
+        raise AttributeError(f"{type(owner).__name__!r} object has no attribute {name!r}")
 
 
 class _Anything(Policy):
@@ -226,6 +253,9 @@ class _Anything(Policy):
         return found
 
     def module(self, name: str) -> None: ...
+    def function(self, module: str, name: str) -> Any:
+        return getattr(importlib.import_module(module), name)
+
     def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None: ...
 
 
@@ -279,6 +309,8 @@ class _Ref:
             if name in _READS and (inside := link._contents(self)) is not None:
                 return functools.partial(_READS[name], inside)
             return _member(link, self, ref, name, kind)
+        if name in cls._psm_specials:  # somebody spells out what usually has a syntax for it
+            return object.__getattribute__(self, name)
         facts = link._known.get(ref)
         if facts is not None and name in facts:
             return facts[name]
@@ -326,6 +358,23 @@ def _async_special(name: str) -> Callable:
     return call
 
 
+class _Stream:
+    """What ``async for`` goes through. It asks for this without waiting, and what makes it may
+    have something to do for it, so that is done along with the first step."""
+
+    def __init__(self, over: Any) -> None:
+        self._over, self._steps = over, None
+
+    def __aiter__(self) -> Any:
+        return self
+
+    async def __anext__(self) -> Any:
+        if self._steps is None:
+            over = self._over
+            self._steps = await over._psm_link._ask_async(_SPECIAL, over._psm_id, "__aiter__", ())
+        return await self._steps.__anext__()
+
+
 def _await(self: Any) -> Any:
     return self._psm_link._ask_async(_SPECIAL, self._psm_id, "__await__", ()).__await__()
 
@@ -371,8 +420,21 @@ def _member(link: Link, owner: _Ref, ref: int, name: str, kind: str) -> Callable
 
 
 def _only_itself(value: Any) -> bool:
-    """Whether a value has nothing but its identity: "not given" and the like."""
-    return type(value) is object or type(value).__name__ in ("sentinel", "Undefined")
+    """Whether a value has nothing but its identity: "not given", "not supported" and the like."""
+    kind = type(value)
+    if kind is object or kind.__name__ in ("sentinel", "Sentinel", "Undefined"):
+        return True
+    return _is_empty(kind) and not value.__dict__
+
+
+@functools.cache
+def _is_empty(kind: type) -> bool:
+    return (
+        kind.__module__ != "builtins"
+        and kind.__mro__ == (kind, object)
+        and bool(kind.__dictoffset__)
+        and all(name.startswith("__") and name != "__call__" for name in vars(kind))
+    )
 
 
 #: Where these are, by what ``id`` says of them. They live as long as their modules.
@@ -416,6 +478,7 @@ class Link:
         deadline: float | None = None,
         share: float = 0.005,
         importable: Callable[[str], bool] = lambda _module: False,
+        nameable: Callable[[Any], bool] = lambda _thing: True,
         lost: Callable[[str], None] | None = None,
     ) -> None:
         self._sock = sock
@@ -428,9 +491,13 @@ class Link:
                 sock.setsockopt(socket.SOL_SOCKET, option, 1 << 20)
         self._host = host
         self._policy = policy or (Policy() if host else _Anything())
+        self._unasked = self._policy.quiet()
         self._deadline = deadline
         self._share = share
         self._importable = importable
+        #: Whether the other side takes a class or function by its name, and does not come back
+        #: here for it.
+        self._nameable = nameable
         self._on_lost = lost
         self._loop = asyncio.get_running_loop()
         self._thread = threading.get_ident()
@@ -541,8 +608,16 @@ class Link:
             self._facts[kind] = names = tuple(n for n in names if not n.startswith("_"))
         if not names:
             return None
-        found = {n: getattr(value, n, None) for n in names}
+        found = {n: getattr(value, n, None) for n in names if self._may_be_told(value, n)}
         return {n: v for n, v in found.items() if v is None or type(v) in _SIMPLE or n in _ALWAYS}
+
+    def _may_be_told(self, value: Any, name: str) -> bool:
+        """What nobody has asked for is not to be told if asking would be refused."""
+        try:
+            self._unasked.attribute(value, name)
+        except PermissionError:
+            return False
+        return True
 
     def _whole(self, values: Any) -> list:
         before, self._copying = self._copying, True
@@ -618,7 +693,11 @@ class Link:
         if (not self._host or self._copying) and kind in (dict, list, set):
             # The host is not to come back for the contents: that would be waiting for the guest.
             return self._copy(value)
-        if (isinstance(value, type) or kind is types.FunctionType) and self._shared(value):
+        if (
+            (isinstance(value, type) or kind is types.FunctionType)
+            and self._shared(value)
+            and (self._host or self._nameable(value))
+        ):
             return [_NAMED, value.__module__, value.__qualname__]
         if (
             dataclasses.is_dataclass(kind)
@@ -715,7 +794,8 @@ class Link:
             elif special == "__iter__":
                 body[special] = _iterate
             elif special == "__aiter__":
-                body[special] = lambda self: self
+                own = bases[0][1] == "async_generator"  # known to be all there is to it
+                body[special] = (lambda self: self) if own else (lambda self: _Stream(self))
             elif special in _ASYNC_SPECIALS:
                 body[special] = _async_special(special)
             else:
@@ -724,6 +804,7 @@ class Link:
             body["__eq__"] = _equal
             body["__hash__"] = _Ref.__hash__
         body.setdefault("__repr__", lambda self: f"<{name} in another process>")
+        body["_psm_specials"] = frozenset(specials)
         # The nearest class both sides have, so that isinstance() says what it would over there.
         body["_psm_class"] = next(
             (
@@ -825,8 +906,11 @@ class Link:
         found = _find(module, name)
         if found is None or (base and not (isinstance(found, type) and issubclass(found, base))):
             raise LookupError(f"{module}.{name} does not exist on this side")
-        if self._host and not isinstance(found, type) and not _only_itself(found):
-            self._policy.module(module)  # a function by its name is one the guest may import
+        if self._host and base is None and not _only_itself(found):
+            if isinstance(found, type):
+                self._policy.kind(found)
+            else:
+                self._policy.function(module, name)  # one the guest may import
         return found
 
     def _make_record(self, rest: list) -> Any:
@@ -1214,10 +1298,13 @@ class Link:
     def _do(self, what: list) -> Any:
         op = what[0]
         if op == _IMPORT:
+            if what[2]:
+                return self._policy.function(what[1], what[2])
             self._policy.module(what[1])
-            module = importlib.import_module(what[1])
-            return self._policy.value(getattr(module, what[2])) if what[2] else module
+            return importlib.import_module(what[1])
         owner = self._exports[what[1]].value
+        if op in (_CONTENTS, _INVOKE, _SPECIAL):
+            self._policy.touch(owner)
         if op == _INVOKE:
             counted = (type(owner), getattr(owner, "__name__", "?"))
         else:
@@ -1241,7 +1328,7 @@ class Link:
             args = tuple(map(self._unbox, what[3]))
             if name == "__await__":
                 return owner
-            if name in _ASYNC_SPECIALS:
+            if name in _ASYNC_SPECIALS or name == "__aiter__":
                 return getattr(type(owner), name)(owner, *args)
             if name not in _SPECIALS:
                 raise PermissionError(f"{name} is not available across the boundary")

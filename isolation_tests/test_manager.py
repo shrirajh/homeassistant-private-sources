@@ -351,7 +351,7 @@ async def test_what_it_may_do_is_up_to_the_user_and_can_change(hass, add_on) -> 
     add_on.install("1.0.0")
     await add_entry(hass)
     found = await about(hass, **asks)
-    assert "no permission for the module homeassistant.components.hassio" in found["module"]
+    assert "no permission for get_info of hassio" in found["module"]
     assert "no permission for actions of shell_command" in found["action"]
     assert "no permission for what is kept as cloud" in found["data"]
     assert (await about(hass, action="light"))["action"] == "ServiceNotFound", "others are asked"
@@ -384,3 +384,133 @@ async def test_without_what_it_needs_the_helper_does_the_rest(hass, monkeypatch,
     assert hass.data["psm_reloader"]["manager"] is None
     assert await helper()._renew_isolated(hass, "tryout") is None
     await asyncio.sleep(0)
+
+
+GRANTED = """
+import asyncio
+import os
+import sqlite3
+from pathlib import Path
+
+from homeassistant.helpers.storage import Store
+from homeassistant.util.yaml import load_yaml
+
+
+async def async_setup_entry(hass, entry):
+    config, said = Path(hass.config.config_dir), {}
+
+    async def attempt(name, what):
+        try:
+            found = what()
+            said[name] = await found if asyncio.iscoroutine(found) else found
+        except Exception as err:
+            said[name] = type(err).__name__
+
+    def add(path):
+        with open(path, "a") as file:
+            file.write("+")
+        return Path(path).read_text()
+
+    await attempt("letter", lambda: (config / "letters/one.txt").read_text())
+    await attempt("letter changed", lambda: add(config / "letters/one.txt"))
+    await attempt("other letter", lambda: (config / "letters/two.txt").read_text())
+    await attempt("key", lambda: (config / ".storage/keys/lamp").read_text())
+    await attempt("key changed", lambda: add(config / ".storage/keys/lamp"))
+    await attempt("everything stored", lambda: sorted(os.listdir(config / ".storage")))
+    await attempt("sign in", lambda: (config / ".storage/auth").read_text())
+    await attempt("secrets", lambda: dict(load_yaml(str(config / "secrets.yaml")) or {}))
+    await attempt("a link", lambda: (config / "innocent.txt").read_text())
+    await attempt("another's store", Store(hass, 1, "timer_list").async_load)
+    await attempt("another's other store", Store(hass, 1, "person").async_load)
+    await attempt("its file", lambda: add(config / "tryout.db"))
+    await attempt("a list", lambda: sorted(p.name for p in config.iterdir()))
+    await attempt("orders", lambda: add(config / "configuration.yaml"))
+    await attempt("a device", lambda: os.close(os.open("/dev/ttyUSB7", os.O_RDWR)))
+    await attempt("history", lambda: sqlite3.connect(config / "home-assistant_v2.db").close())
+    await attempt("own code", lambda: sorted(os.listdir(Path(__file__).parent))[0])
+    hass.states.async_set("tryout.said", "x", said)
+    return True
+
+
+async def async_unload_entry(hass, entry):
+    return True
+"""
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="only root can give a process its own view of files")
+async def test_it_may_have_some_of_what_is_kept_from_it(hass, add_on, tmp_path) -> None:
+    (tmp_path / "letters").mkdir()
+    (tmp_path / ".storage/keys").mkdir(parents=True)
+    for name, text in {
+        "letters/one.txt": "one", "letters/two.txt": "two", ".storage/keys/lamp": "lamp",
+        ".storage/auth": "sign in", "secrets.yaml": "wifi: hunter2\ngate: 1234\n",
+        ".storage/timer_list": json.dumps({"version": 1, "key": "timer_list", "data": {"a": 1}}),
+        ".storage/person": json.dumps({"version": 1, "key": "person", "data": {}}),
+        "configuration.yaml": "a: 1\n", "tryout.db": "data", "home-assistant_v2.db": "history",
+    }.items():  # fmt: skip
+        (tmp_path / name).write_text(text)
+    (tmp_path / "innocent.txt").symlink_to(".storage/auth")
+
+    async def said(access: dict) -> dict:
+        add_on.install("1.0.0", access=access)
+        code = tmp_path / "psm_isolated/tryout/custom_components/tryout/__init__.py"
+        code.write_text(GRANTED)
+        if hass.config_entries.async_entries("tryout"):
+            await helper().async_reload_integration(hass, "tryout")
+        else:
+            entry = await add_entry(hass)
+            assert entry.state is ConfigEntryState.LOADED, entry.reason
+        return dict(hass.states.get("tryout.said").attributes)
+
+    async def refused() -> dict:
+        about = (await hass.data["psm_reloader"]["manager"].async_about())["tryout"]
+        return {one["what"]: one["allowed_by"] for one in about["refused"]}
+
+    # Nothing that is kept from everybody, and it is written down with what would allow it.
+    got = await said({})
+    assert (got["letter"], got["its file"]) == ("one", "data+")
+    assert got["everything stored"] == [] and got["secrets"] == {}
+    for name in ("key", "sign in", "a link", "another's store", "orders", "a device"):
+        assert got[name] in ("FileNotFoundError", "PermissionError", "OSError"), (name, got[name])
+    await until(lambda: len(_refusals(hass)) >= 7)
+    by = await refused()
+    assert by[".storage/keys/lamp"] == {"file": ".storage/keys/lamp"}
+    assert by["writing to .storage/keys/lamp"] == {"file": ".storage/keys/lamp", "write": True}
+    assert by[".storage"] == {"permission": "secrets"}
+    assert by["secrets.yaml"] == {"secret": "*"}
+    assert by["writing to configuration.yaml"] == {"file": "configuration.yaml", "write": True}
+    assert by["what timer_list has stored as timer_list"] == {"storage": "timer_list"}
+    assert "/dev/ttyUSB7" not in by, "there is none"
+    assert not any("tryout" in what or "letters" in what for what in by)
+
+    # Some of it, and nothing that is next to it.
+    some = {"files": [{"path": ".storage/keys"}, {"path": "innocent.txt"},
+                      {"path": "configuration.yaml", "write": True}],
+            "secrets": ["gate", "no_such"], "storage": ["timer_list"]}  # fmt: skip
+    got = await said({"shares": some})
+    assert (got["key"], got["key changed"]) == ("lamp", "OSError")
+    assert got["everything stored"] == ["keys"] and got["sign in"] == "FileNotFoundError"
+    assert got["secrets"] == {"gate": 1234}
+    assert got["another's store"] == {"a": 1} and got["another's other store"] == "PermissionError"
+    assert got["orders"].startswith("a: 1") and "sign in" not in got["a link"]
+    assert (tmp_path / ".storage/keys/lamp").read_text() == "lamp"
+    assert (tmp_path / "configuration.yaml").read_text() == "a: 1\n+"
+
+    # A folder of its own: its files go with it, and nobody else's are there.
+    mine = {"own_folder": True, "files": [{"path": "letters/one.txt", "write": True}]}
+    got = await said({"shares": mine})
+    assert got["letter changed"] == "one+++" and got["other letter"] == "FileNotFoundError"
+    assert got["its file"] == "data+++" and not (tmp_path / "tryout.db").exists()
+    assert got["a list"] == ["custom_components", "letters", "psm_isolated", "tryout.db"]
+    assert got["own code"] and got["secrets"] == "FileNotFoundError"
+    await until(lambda: "letters/two.txt" in _refusals(hass))
+    assert (await refused())["letters/two.txt"] == {"file": "letters/two.txt"}
+
+    # And they are back where everybody looks for them once it has none any more.
+    got = await said({})
+    assert got["its file"] == "data++++" == (tmp_path / "tryout.db").read_text()
+
+
+def _refusals(hass) -> set[str]:
+    [extension] = hass.data["psm_reloader"]["manager"].extensions.values()
+    return {one["what"] for one in extension.refusals.all()}

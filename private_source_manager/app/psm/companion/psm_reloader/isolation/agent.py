@@ -394,6 +394,7 @@ class Agent:
         self, visitor: ssl.SSLSocket, tell: int, code: bytes, *, domain: str, config: str,
         access: dict[str, Any], wanted: list[str], requirements: list[str], home_assistant: str,
         authorities: list[str] | None = None, time_zone: str = "UTC",
+        known: dict[str, Any] | None = None,
     ) -> None:  # fmt: skip
         """Become the process of an extension. Does not return."""
         from homeassistant.const import __version__
@@ -448,12 +449,14 @@ class Agent:
         pid = int(os.read(told, 20))
         os.close(told)
         os.close(telling)
+        write_secrets(own / "config" / "secrets.yaml", known or {})
         # Under the names that everything has at home, for they are told to Home Assistant as well.
         Path(config).mkdir(parents=True, exist_ok=True)
         confine.show_at(str(own / "config"), config)
         os.dup2(said, 2)
         limits = allowed.limits(access, config, domain, f"{config}/{inside}/custom_components/"
                                                         f"{domain}")  # fmt: skip
+        limits.pop("folder", None)  # it has one of its own as it is
         limits["hidden"] += [str(self._data / n) for n in ("agent.key", "pairing", "ended", "kept")]
         limits["hidden"] += [str(p) for p in own.parent.iterdir() if p != own]
         self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))
@@ -465,7 +468,7 @@ class Agent:
         visitor.settimeout(None)
         sys.path.insert(0, str(packages))
         nursery.settle_in(domain)
-        guest.work(visitor, domain, f"{config}/{inside}", wanted)
+        guest.work(visitor, domain, f"{config}/{inside}", wanted, limits)
         os._exit(0)
 
 
@@ -473,6 +476,16 @@ def _checked(name: str) -> str:
     if not name.replace("-", "").isalnum():
         raise ValueError("not a name")
     return name
+
+
+def write_secrets(path: Path, known: dict[str, Any]) -> None:
+    """What it may know of those of the house. Not through a link that it has put there."""
+    import yaml
+
+    path.unlink(missing_ok=True)
+    if known:
+        with open(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
+            yaml.safe_dump(known, file)
 
 
 def _trusting(room: Path, authorities: list[str]) -> dict[str, str]:

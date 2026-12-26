@@ -25,60 +25,17 @@ import types
 from typing import Any
 
 from .link import Link, _kind_of, find_markers
+from .notice import Notices
 from .radio import give_a_backend
-from .shared import importable, teach
-
-# Classes are the same everywhere and are used here, for extensions make subclasses of them.
-# Functions of these modules have to do with what Home Assistant knows, and run where it is.
-_REMOTE_HELPERS = frozenset(
-    {"area_registry", "category_registry", "condition", "device_registry", "discovery",
-     "discovery_flow", "entity_registry", "floor_registry", "instance_id",
-     "issue_registry", "label_registry", "llm", "network", "recorder", "restore_state", "script",
-     "service", "start", "system_info", "template", "translation", "trigger"}
-)  # fmt: skip
-#: Of a module that is otherwise fine here, the functions that watch what happens over there.
-_REMOTE_FUNCTIONS = {
-    "homeassistant.loader": lambda n: n.startswith(("async_get_", "async_suggest_")),
-    "homeassistant.setup": lambda n: n.startswith("async_"),
-    "homeassistant.helpers.event": lambda n: (
-        n.startswith("async_track_")
-        and not n.startswith(("async_track_time", "async_track_point", "async_track_utc"))
-    ),
-}
-#: Functions that only prepare something of the extension's own.
-_LOCAL = ("homeassistant.components.bluetooth.passive_update_processor",
-          "homeassistant.components.http.ban",
-          "homeassistant.components.http.data_validator",
-          "homeassistant.components.http.decorators",
-          "homeassistant.components.websocket_api.decorators",
-          "homeassistant.components.websocket_api.messages")  # fmt: skip
-
+from .shared import importable, nameable, remote_rule, teach
+from .shared import public as _public
 
 #: What this one extension wants from the main process besides.
 _wanted: frozenset[str] = frozenset()
 
 
-def _public(name: str) -> bool:
-    return not name.startswith("_")
-
-
 def _is_remote(module: str) -> Any:
-    if module in _wanted:
-        return _public
-    if module in _LOCAL or module.startswith("custom_components"):
-        return None
-    if module in _REMOTE_FUNCTIONS:
-        return _REMOTE_FUNCTIONS[module]
-    parts = module.split(".")
-    if parts[:2] == ["homeassistant", "components"] and len(parts) > 2:
-        return _public
-    if (
-        parts[:2] == ["homeassistant", "helpers"]
-        and len(parts) == 3
-        and parts[2] in _REMOTE_HELPERS
-    ):
-        return _public
-    return None
+    return _public if module in _wanted else remote_rule(module)
 
 
 #: What extensions make one of and hand over, for Home Assistant to call later.
@@ -139,7 +96,10 @@ def _stub(module: str, name: str, local: types.FunctionType) -> types.FunctionTy
     def original() -> Any:
         nonlocal there
         if there is None:
-            there = runtime.link.fetch(module, name)
+            try:
+                there = runtime.link.fetch(module, name)
+            except LookupError:
+                return local  # Home Assistant does not use that, so it knows nothing we do not
         return there
 
     if _kind_of(local) == "c":
@@ -388,8 +348,8 @@ def _is_asked_for(name: str, base: type) -> bool:
 class Runtime:
     """What the main process asks of this one, apart from the extension itself."""
 
-    def __init__(self, link: Link, domain: str) -> None:
-        self.link, self.domain = link, domain
+    def __init__(self, link: Link, domain: str, notices: Notices | None) -> None:
+        self.link, self.domain, self._notices = link, domain, notices
         self.hass: Any = None
         self.signals: Any = None
         self.files: Any = None
@@ -397,9 +357,11 @@ class Runtime:
 
     async def async_begin(
         self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
-        files: Any, radio: Any, data: Any, mirror: Any,
+        files: Any, radio: Any, data: Any, mirror: Any, missed: Any,
     ) -> None:  # fmt: skip
         await self.async_set_time_zone(there.config.time_zone)
+        if self._notices is not None:
+            self._notices.begin(lambda path, write: self.link.tell(missed, path, write))
         self.signals, self.files, self.radio = signals, files, radio
         from homeassistant import config_entries, core
         from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
@@ -713,9 +675,12 @@ def _compile(code: str) -> None:
     os.waitpid(child, 0)
 
 
-def work(connection: socket.socket, domain: str, code: str, wanted: list[str]) -> None:
+def work(
+    connection: socket.socket, domain: str, code: str, wanted: list[str], limits: dict | None = None
+) -> None:  # fmt: skip
     """Be the process of this extension, until Home Assistant is gone or has had enough of it."""
     global runtime, _wanted
+    notices = Notices(limits) if limits is not None else None
     # From C, so that it also works when Python no longer gets a turn.
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     _compile(f"{code}/custom_components/{domain}")
@@ -733,8 +698,9 @@ def work(connection: socket.socket, domain: str, code: str, wanted: list[str]) -
     async def main() -> None:
         global runtime
         over = asyncio.Event()
-        link = Link(connection, host=False, importable=importable, lost=lambda _why: over.set())
-        runtime = Runtime(link, domain)
+        link = Link(connection, host=False, importable=importable, nameable=nameable,
+                lost=lambda _why: over.set())  # fmt: skip
+        runtime = Runtime(link, domain, notices)
         await over.wait()
 
     asyncio.run(main())

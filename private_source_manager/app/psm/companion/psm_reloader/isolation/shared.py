@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+import enum
+from collections.abc import Callable
+from typing import Any, Final
 
 from .link import Link
 from .radio import is_heard, make_heard, take_heard
@@ -11,13 +13,15 @@ from .radio import is_heard, make_heard, take_heard
 PACKAGES = frozenset(
     {"homeassistant", "voluptuous", "probatio", "aiohttp", "asyncio", "collections", "datetime",
      "concurrent", "http", "json", "ssl", "socket", "yarl", "webrtc_models", "bleak",
-     "bleak_retry_connector", "habluetooth", "home_assistant_bluetooth"}
+     "bleak_retry_connector", "habluetooth", "home_assistant_bluetooth", "voluptuous_openapi",
+     "hassil", "zeroconf", "multidict", "annotatedyaml", "awesomeversion", "zoneinfo", "uuid",
+     "ipaddress", "decimal"}
 )  # fmt: skip
 
 _VALIDATORS = ("voluptuous", "probatio")
 
 
-def _is_validator(cls: type) -> bool:
+def is_validator(cls: type) -> bool:
     return cls.__module__.partition(".")[0] in _VALIDATORS
 
 
@@ -81,6 +85,79 @@ def importable(module: str) -> bool:
     return module.partition(".")[0] in PACKAGES
 
 
+# Classes are the same everywhere and are used here, for extensions make subclasses of them.
+# Functions of these modules have to do with what Home Assistant knows, and run where it is.
+_REMOTE_HELPERS: Final = frozenset(
+    {"area_registry", "category_registry", "condition", "device_registry", "discovery",
+     "discovery_flow", "entity_registry", "floor_registry", "instance_id",
+     "issue_registry", "label_registry", "llm", "network", "recorder", "restore_state", "script",
+     "service", "start", "system_info", "template", "translation", "trigger"}
+)  # fmt: skip
+#: Of a module that is otherwise fine here, the functions that watch what happens over there.
+_REMOTE_FUNCTIONS: Final = {
+    "homeassistant.loader": lambda n: n.startswith(("async_get_", "async_suggest_")),
+    "homeassistant.setup": lambda n: n.startswith("async_"),
+    "homeassistant.helpers.event": lambda n: (
+        n.startswith("async_track_")
+        and not n.startswith(("async_track_time", "async_track_point", "async_track_utc"))
+    ),
+}
+#: Functions that only prepare something of the extension's own.
+_LOCAL: Final = ("homeassistant.components.bluetooth.passive_update_processor",
+          "homeassistant.components.http.ban",
+          "homeassistant.components.http.data_validator",
+          "homeassistant.components.http.decorators",
+          "homeassistant.components.websocket_api.decorators",
+          "homeassistant.components.websocket_api.messages")  # fmt: skip
+#: Those that work something out from what they are given, and know nothing.
+_PURE: Final = frozenset(
+    {"homeassistant.helpers.config_validation", "homeassistant.helpers.selector",
+     "homeassistant.util", "homeassistant.util.color", "homeassistant.util.dt",
+     "homeassistant.util.percentage", "homeassistant.util.ulid",
+     "homeassistant.util.unit_conversion", "homeassistant.util.uuid"}
+)  # fmt: skip
+
+
+def public(name: str) -> bool:
+    return not name.startswith("_")
+
+
+def remote_rule(module: str) -> Callable[[str], bool] | None:
+    """Which functions of a module of Home Assistant's run there when an extension calls them. None
+    if they may as well run where the extension is."""
+    if module in _LOCAL or module.startswith("custom_components"):
+        return None
+    if module in _REMOTE_FUNCTIONS:
+        return _REMOTE_FUNCTIONS[module]
+    parts = module.split(".")
+    if parts[:2] == ["homeassistant", "components"] and len(parts) > 2:
+        return public
+    helper = parts[2] if parts[:2] == ["homeassistant", "helpers"] and len(parts) == 3 else None
+    return public if helper in _REMOTE_HELPERS else None
+
+
+def is_pure(module: str) -> bool:
+    return module in _PURE or module.partition(".")[0] in _VALIDATORS
+
+
+def nameable(thing: Any) -> bool:
+    """Whether Home Assistant takes this by its name, and makes use of its own. If not, it gets to
+    call the one here."""
+    if isinstance(thing, type):
+        return is_simple(thing) or is_validator(thing)
+    return is_pure(thing.__module__)
+
+
+def is_simple(kind: type) -> bool:
+    """A class of which having an instance made is no danger to anybody."""
+    return kind in _SIMPLE_KINDS or issubclass(kind, (enum.Enum, BaseException))
+
+
+_SIMPLE_KINDS: Final = frozenset(
+    {bool, bytes, complex, dict, float, frozenset, int, list, object, set, str, tuple, type(None)}
+)
+
+
 def _spare(link: Link) -> None:
     """What would otherwise be asked for again and again, going by what extensions do."""
     from homeassistant.components.websocket_api.connection import ActiveConnection
@@ -122,7 +199,7 @@ def teach(link: Link, hass: Any) -> None:
     )
     if link._host:
         _spare(link)
-    link.kind("validator", _is_validator, _take_validator, _make_validator)
+    link.kind("validator", is_validator, _take_validator, _make_validator)
     link.kind("listing", _is_listing, _take_listing, _make_listing)
     link.kind("heard", is_heard, take_heard, make_heard)
     for key in (HassKey, HassEntryKey):

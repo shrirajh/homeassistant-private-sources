@@ -42,6 +42,7 @@ from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
 from .names import Names, servers
 from .nursery import Nursery, NurseryError, Worker, memory
+from .objects import Reach, Refusals
 from .radio import Radio
 from .shared import importable, teach
 from .web import Front
@@ -140,6 +141,8 @@ class Extension:
         self._levels: dict[str, int] = {}
         self._well_since = 0.0
         self._deaths = 0
+        #: What it wanted and was not given, since it was started.
+        self.refusals = Refusals()
         #: Why the last one ended that was not asked to, and when.
         self.ended: dict[str, Any] | None = None
         self.stopping = False
@@ -174,8 +177,11 @@ class Extension:
         if process.missing:
             missing = "; ".join(process.missing)
             _LOGGER.warning("%s is not fully confined: %s", self.domain, missing)
+        self.refusals.clear()
+        remote = (*self._remote, *allowed.remote(self.access))
+        reach = Reach(self.domain, self.access, self.refusals, remote)
         link = Link(
-            ours, host=True, policy=allowed.policy(self.access), deadline=self._deadline,
+            ours, host=True, policy=reach, deadline=self._deadline,
             importable=importable, lost=self._lost,
         )  # fmt: skip
         link.adapts("entity", self._entity)
@@ -192,10 +198,11 @@ class Extension:
                     *self._web(web_at),
                     _logged,
                     self._signals,
-                    Files(self.hass, self.domain),
+                    Files(self.hass, self.domain, self.access, self.refusals),
                     Radio(self.hass),
-                    _Data(self.hass, allowed.data_of_others(self.access)),
+                    _Data(self.hass, reach),
                     self._mirror,
+                    self._missed,
                 )
                 if _authorities:
                     runtime.trust(list(_authorities))
@@ -242,15 +249,34 @@ class Extension:
         elif table is not None:
             table.forget(address)
 
+    @callback
+    def _missed(self, path: str, write: bool) -> None:
+        """Its process says that it was about to open something that it will not get."""
+
+        def is_there() -> bool:
+            if self.machine is not None or os.path.lexists(path):
+                return True
+            # One that it was about to make. Not a device, for those are there or not.
+            return write and path[:5] != "/dev/" and os.path.isdir(os.path.dirname(path))
+
+        async def note() -> None:
+            if await self.hass.async_add_executor_job(is_there):
+                config = self.hass.config.config_dir
+                what, by = allowed.allows(str(path)[:300], bool(write), config)
+                self.refusals.add(what, by)
+
+        self.hass.async_create_background_task(note(), f"psm-missed-{self.domain}")
+
     def state(self) -> dict[str, Any]:
         """The memory it has, and where it wanted to connect to and was not let. Not on the loop,
         for this looks at the system's tables, or asks another machine."""
-        process = self.process
+        process, refused = self.process, self.refusals.all()
         if isinstance(process, RemoteWorker):
-            return process.state()
+            return {**process.state(), "refused": refused}
         table = process.table if process is not None else None
         return {
             "memory": memory(process.pid) if process is not None else None,
+            "refused": refused,
             "turned_away": {
                 "names": dict(self.names.turned_away) if self.names is not None else {},
                 "addresses": sorted(set(table.turned_away())) if table is not None else [],
@@ -263,6 +289,9 @@ class Extension:
         def prepare() -> tuple[dict, dict[str, str]]:
             room = self._make_room()
             own = str(self.code / "custom_components" / self.domain)
+            config = self.hass.config.config_dir
+            others = [p.name for p in Path(config, "custom_components").glob("*")]
+            allowed.settle_folder(self.access, config, self.domain, others)
             limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
             self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
             return limits, allowed.environment(self.access) | self._environment(Path(room))
@@ -284,20 +313,21 @@ class Extension:
     async def _async_there(self, machine: str) -> tuple[socket.socket, RemoteWorker, str]:
         """On another machine. Under the same path as here, so that both mean the same files."""
 
-        def find() -> tuple[Machine, str, list[str]]:
+        def find() -> tuple[Machine, str, list[str], dict[str, Any]]:
             config = Path(self.hass.config.config_dir)
-            return Machines(config).get(machine), self._make_room(), self._authorities()
+            known = allowed.secrets(self.access, config)
+            return Machines(config).get(machine), self._make_room(), self._authorities(), known
 
         self._says = None
         self._answer_no_more()
         try:
-            there, room, authorities = await self.hass.async_add_executor_job(find)
+            there, room, authorities, known = await self.hass.async_add_executor_job(find)
             connection, worker, web_at = await async_remote_worker(
                 there, self.hass.async_add_executor_job, domain=self.domain,
                 config=self.hass.config.config_dir, code=self.code, access=self.access,
                 wanted=[*self._remote, *allowed.remote(self.access)], room=room,
                 authorities=authorities,
-                time_zone=os.environ.get("TZ") or self.hass.config.time_zone,
+                time_zone=os.environ.get("TZ") or self.hass.config.time_zone, known=known,
             )  # fmt: skip
         except MachineError as err:
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
@@ -657,14 +687,11 @@ _NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
 class _Data:
     """``hass.data``, by the entry. All at once would mean every integration's, and their code."""
 
-    def __init__(self, hass: HomeAssistant, refused: tuple[str, ...]) -> None:
-        self._data, self._refused = hass.data, refused
+    def __init__(self, hass: HomeAssistant, reach: Reach) -> None:
+        self._data, self._reach = hass.data, reach
 
     def _look(self, key: Any) -> dict:
-        """An extension may have something to do with any other one, bar those with a way to
-        everything."""
-        if any(str(key) == r or str(key).startswith((r + "_", r + ".")) for r in self._refused):
-            raise PermissionError(f"This extension has no permission for what is kept as {key}")
+        self._reach.data(key, self._data.get(key))
         return self._data
 
     def has(self, key: Any) -> bool:

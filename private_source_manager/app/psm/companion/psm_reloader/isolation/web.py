@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
+from pathlib import Path
 from typing import Any, Final
 
 import aiohttp
 from aiohttp import web
+from homeassistant.helpers.http import HomeAssistantView
 
 #: Between the two servers only. Taken out of whatever comes from outside.
 _SECRET: Final = "X-PSM-Secret"  # noqa: S105 - the name of the header
@@ -63,8 +65,6 @@ class Front:
     ) -> None:
         """Answer at these addresses. Those there already are left alone: a second route for the
         same one would never be reached."""
-        from homeassistant.helpers.http import HomeAssistantView
-
         new = [
             m for m in methods if m in _METHODS and any((u, m) not in self._routes for u in urls)
         ]
@@ -137,6 +137,27 @@ class Front:
             return here
 
 
+_CACHED: Final = {"Cache-Control": "public, max-age=2678400"}  # as Home Assistant has it
+
+
+class _Files(HomeAssistantView):
+    """A file, or all those below a folder."""
+
+    requires_auth = False
+    path: Path
+    headers: dict[str, str]
+
+    async def get(self, _request: web.Request, path: str = "") -> web.StreamResponse:
+        found = (self.path / path).resolve() if path else self.path
+        if path and not found.is_relative_to(self.path.resolve()):
+            raise web.HTTPForbidden
+        if not found.is_file():
+            raise web.HTTPNotFound
+        return web.FileResponse(found, headers=self.headers)
+
+    head = get
+
+
 class Back:
     """In the worker: what ``hass.http`` is there."""
 
@@ -181,6 +202,17 @@ class Back:
             [m for m in _METHODS if hasattr(view, m)],
         )  # fmt: skip
 
+    async def async_register_static_paths(self, configs: list[Any]) -> None:
+        """Files, which are read here and not by Home Assistant, for that could read any."""
+        for one in configs:
+            url, path = one.url_path.rstrip("/") or "/", Path(one.path)
+            headers = dict(_CACHED) if one.cache_headers else {}
+            if await self._hass.async_add_executor_job(path.is_dir):
+                url = f"{url}/{{path:.+}}"
+            view = type("Files", (_Files,), {"url": url, "name": f"files:{url}"})()
+            view.path, view.headers = path, headers
+            self.register_view(view)
+
     def __getattr__(self, name: str) -> Any:
-        """Anything else is Home Assistant's: files it can serve by itself, and what it knows."""
+        """Anything else is Home Assistant's to know."""
         return getattr(self._there, name)
