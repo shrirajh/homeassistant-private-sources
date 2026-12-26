@@ -413,3 +413,26 @@ async def test_it_speaks_for_itself_only(hass) -> None:  # noqa: F811
         assert reach.call(None, function, [hass, "tryout", "x"], dict(more)) is None
         with pytest.raises(PermissionError):
             reach.call(None, function, [hass, "psm_reloader", "x"], dict(more))
+
+
+@pytest.mark.parametrize(
+    ("access", "name"),
+    [
+        ({}, None),
+        ({"see": {"ha": "all"}}, None),
+        ({"see": {"ha": "list", "rules": [["allow", "type", "person"]]}}, "Alex"),
+        ({"see": {"ha": "list", "rules": [["allow", "entity", "person.alex"]]}}, "Alex"),
+        ({"permissions": ["accounts"]}, "Alex"),
+    ],
+)
+async def test_a_user_has_the_name_of_somebody_that_it_sees(house, access, name) -> None:  # noqa: F811
+    from homeassistant.auth.models import User
+
+    alex, other = (User(name=n, perm_lookup=None) for n in ("Alex", "Somebody"))
+    house.states.async_set("person.alex", "home", {"user_id": alex.id})
+    reach = reaching(house, access)
+    assert reach.shown(alex, "name", alex.name) == name
+    assert reach.shown(other, "name", other.name) == (
+        "Somebody" if "permissions" in access else None
+    )
+    assert reach.shown(alex, "id", alex.id) == alex.id
