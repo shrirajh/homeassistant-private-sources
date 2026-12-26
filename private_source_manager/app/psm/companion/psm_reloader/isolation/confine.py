@@ -123,21 +123,23 @@ _KERNELS_OWN: Final = ("/proc/kcore", "/proc/keys", "/proc/timer_list", "/proc/k
 
 
 def usual(config: str, domain: str, own: str) -> dict[str, list[str]]:
-    """What an ordinary extension is confined to. ``own`` is where its code is.
+    """What an extension is confined to. ``own`` is where its code is. ``access`` makes of this
+    what one of them may.
 
     Patterns, looked at each time, for files come and go."""
     return {
         "writable": [config, "/media", "/share", "/tmp", "/var/tmp"],  # noqa: S108
         "readonly": [f"{config}/custom_components", f"{config}/deps", f"{config}/python_scripts",
-                     f"{config}/psm_*", *_orders(Path(config), domain)],
+                     f"{config}/psm_*"],
+        "orders": _orders(Path(config), domain),
         "own": [own],
-        "hidden": [f"{config}/.storage", f"{config}/.cloud", f"{config}/secrets.yaml*",
-                   f"{config}/home-assistant_v2.db*", f"{config}/backups", "/backup",
-                   *_private_keys(),
+        "place": f"{config}/custom_components/{domain}",
+        "secrets": [f"{config}/.storage", f"{config}/.cloud", f"{config}/secrets.yaml*",
+                    f"{config}/home-assistant_v2.db*", f"{config}/backups", "/backup",
+                    *_private_keys()],
+        "hidden": [
                    # Ways to the Supervisor, and to the machine underneath.
                    "/run/s6", "/run/os", "/run/dbus", "/run/supervisor", "/run/docker.sock"],
-        "devices": ["tty[A-Z]*", "serial", "video*", "media*", "dri", "snd", "i2c-*", "gpiochip*",
-                    "spidev*"],
         # Files on a network drive may be anybody's. What is out of bounds is so by the mounts.
         "keep": ["chown", "dac_override", "fowner", "net_bind_service"],
     }  # fmt: skip
@@ -260,6 +262,10 @@ def arrange(room: str, limits: dict[str, list[str]]) -> None:
         _keep(path, writable=False)
     for path in _each(limits["own"]):
         _keep(path, writable=True)
+        # Some know their folder by where Home Assistant has it, and stand-ins are of no use here.
+        if os.path.isdir(usual := limits["place"]) and usual != path:
+            _mount(path, usual, None, _MS_BIND)
+            _allow_writing(usual, True)
 
     _arrange_devices(limits["devices"])
     _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)

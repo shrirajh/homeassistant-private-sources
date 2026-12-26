@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import signal
@@ -17,7 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "private_source_manager/app/psm/companion/psm_reloader"
-sys.path[:0] = [str(HELPER), str(Path(__file__).parent)]
+sys.path[:0] = [str(HELPER), str(HELPER.parents[2]), str(Path(__file__).parent)]
 
 from isolation.link import Link, Policy  # noqa: E402
 
@@ -155,7 +156,7 @@ async def guest():
 @pytest.fixture
 def code(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     """What a manager would have installed: the extension aside, and a stand-in in its place."""
-    from isolation import host
+    from psm.isolate import write_stand_in
 
     domain = request.module.DOMAIN
     code = tmp_path / "isolated" / "custom_components" / domain
@@ -164,9 +165,14 @@ def code(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
         code,
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    host.write_stand_in(code, tmp_path / "custom_components" / domain, helper="")
+    write_stand_in(code, tmp_path / "custom_components" / domain, helper="")
     for path in (tmp_path / "custom_components").rglob("*.py"):
         path.write_text(path.read_text().replace("from .isolation", "from isolation"))
+    # Here it is the test that does what the helper would do.
+    manifest = tmp_path / "custom_components" / domain / "manifest.json"
+    about = json.loads(manifest.read_text())
+    about["dependencies"].remove("psm_reloader")
+    manifest.write_text(json.dumps(about))
     return code.parents[1]
 
 

@@ -1,0 +1,262 @@
+"""Integrations that are installed to run in processes of their own: files, switch and record."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from psm.content import Targets
+from psm.credentials import CredentialStore
+from psm.db import Database
+from psm.gitops import Git
+from psm.hass import HomeAssistant, HomeAssistantError
+from psm.helper import Helper
+from psm.installer import Installer
+from psm.keystore import LocalKeystore
+from psm.repos import RepositoryStore
+from psm.vault import Vault
+
+_GIT_ENV = {
+    **os.environ,
+    **{f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
+       for what, value in (("NAME", "Test"), ("EMAIL", "test@example.invalid"))},
+}  # fmt: skip
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=_GIT_ENV)
+
+
+class FakeHass(HomeAssistant):
+    def __init__(self, running: str | None = "1.3.0") -> None:
+        super().__init__("token")
+        self.running, self.reloads, self.stopped = running, [], []
+        self.refuses: str | None = None
+
+    async def helper_info(self) -> dict | None:
+        return {"version": self.running, "active": True} if self.running else None
+
+    async def reload_integration(self, domain: str) -> dict[str, Any]:
+        self.reloads.append(domain)
+        if self.refuses:
+            raise HomeAssistantError(self.refuses, code="restart_required")
+        return {"domain": domain}
+
+    async def stop_integration(self, domain: str) -> None:
+        self.stopped.append(domain)
+
+
+@pytest.fixture
+def targets(tmp_path: Path) -> Targets:
+    return Targets(ha_config_dir=tmp_path / "homeassistant", addons_dir=tmp_path / "addons")
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    repo = tmp_path / "source"
+    demo = repo / "custom_components" / "demo"
+    (demo / "translations").mkdir(parents=True)
+    (demo / "deep").mkdir()
+    (demo / "manifest.json").write_text(
+        '{"domain": "demo", "version": "1", "dependencies": ["http"], "requirements": ["x==1"]}',
+        encoding="utf-8",
+    )
+    (demo / "__init__.py").write_text("VERSION = '1.0.0'", encoding="utf-8")
+    (demo / "deep" / "part.py").write_text("SECRET_SAUCE = 1", encoding="utf-8")
+    (demo / "translations" / "en.json").write_text("{}", encoding="utf-8")
+    (repo / "hacs.json").write_text('{"persistent_directory": "keep"}', encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    release(repo, "v1.0.0")
+    return repo
+
+
+def release(repo: Path, tag: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", tag)
+    _git(repo, "tag", tag)
+
+
+@pytest.fixture
+def hass() -> FakeHass:
+    return FakeHass()
+
+
+@pytest.fixture
+def store(tmp_path: Path, targets: Targets, hass: FakeHass) -> RepositoryStore:
+    (tmp_path / "keystore").mkdir()
+    db = Database(tmp_path / "psm.db")
+    vault = Vault(db, LocalKeystore(tmp_path / "keystore"))
+    vault.start()
+    helper = Helper(hass, targets)
+    helper.install_files()
+    return RepositoryStore(
+        db, CredentialStore(db, vault), Git(tmp_path / "cache", tmp_path / "known_hosts"),
+        Installer(db, targets), hass, targets, helper=helper,
+    )  # fmt: skip
+
+
+def places(targets: Targets) -> tuple[Path, Path]:
+    config = targets.ha_config_dir
+    return config / "custom_components/demo", config / "psm_isolated/demo/custom_components/demo"
+
+
+async def test_its_code_is_apart_and_stand_ins_are_where_it_would_be(
+    store: RepositoryStore, targets: Targets, source: Path, hass: FakeHass
+) -> None:
+    repo = await store.add(source.as_uri())
+    assert repo.isolated, "unless switched off"
+    result = await store.install(repo.id)
+    seen, code = places(targets)
+
+    assert (code / "__init__.py").read_text() == "VERSION = '1.0.0'"
+    for name in ("__init__.py", "deep/part.py"):
+        text = (seen / name).read_text()
+        assert "from custom_components.psm_reloader.isolation.host import stand_in" in text
+        assert "VERSION" not in text and "SAUCE" not in text
+    assert (seen / "translations/en.json").exists() and (code / "translations/en.json").exists()
+    manifest = json.loads((seen / "manifest.json").read_text())
+    assert manifest["dependencies"] == ["http", "psm_reloader"], "that one is there first"
+    assert manifest["requirements"] == ["x==1"], "Home Assistant installs them as ever"
+    assert "psm_reloader" not in (code / "manifest.json").read_text()
+    settings = json.loads((targets.ha_config_dir / "psm_isolated/demo/isolation.json").read_text())
+    assert settings == {"domain": "demo", "access": {}}
+
+    assert hass.reloads == ["demo"] and result.reloaded, "without the repository's permission"
+    repo = store.get(repo.id)
+    assert (repo.isolation_active, repo.isolation_note) == (True, None)
+    assert not list(targets.ha_config_dir.rglob(".psm-*")), "nothing half done is left"
+
+
+async def test_it_can_be_switched_off_and_on_and_keeps_what_is_its_own(
+    store: RepositoryStore, targets: Targets, source: Path
+) -> None:
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    seen, code = places(targets)
+    (code / "keep").mkdir()
+    (code / "keep" / "data").write_text("precious")
+
+    store.update_settings(repo.id, isolated=False)
+    assert store.get(repo.id).isolation_active, "until it is installed again"
+    await store.install(repo.id, ref="v1.0.0")
+    assert (seen / "__init__.py").read_text() == "VERSION = '1.0.0'"
+    assert (seen / "keep" / "data").read_text() == "precious"
+    assert not (targets.ha_config_dir / "psm_isolated" / "demo").exists()
+    assert store.get(repo.id).isolation_active is False
+
+    (seen / "keep" / "data").write_text("more precious")
+    store.update_settings(repo.id, isolated=True)
+    await store.install(repo.id, ref="v1.0.0")
+    assert (code / "keep" / "data").read_text() == "more precious"
+    release(source, "v1.1.0")
+    await store.install(repo.id)
+    assert (code / "keep" / "data").read_text() == "more precious"
+
+
+async def test_without_a_helper_that_can_it_is_installed_as_ever_and_says_so(
+    store: RepositoryStore, targets: Targets, source: Path, hass: FakeHass
+) -> None:
+    manifest = targets.ha_config_dir / "custom_components/psm_reloader/manifest.json"
+    manifest.write_text(manifest.read_text().replace('"1.3.0"', '"1.2.0"'))
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    seen, code = places(targets)
+    assert (seen / "__init__.py").read_text() == "VERSION = '1.0.0'" and not code.exists()
+    repo = store.get(repo.id)
+    assert repo.isolated and not repo.isolation_active and "helper" in repo.isolation_note
+    assert hass.reloads == [], "that would have needed the repository's permission"
+
+
+async def test_a_new_helper_that_does_not_run_yet_needs_a_restart(
+    store: RepositoryStore, source: Path, hass: FakeHass
+) -> None:
+    hass.running = "1.2.0"
+    repo = await store.add(source.as_uri())
+    result = await store.install(repo.id)
+    assert store.get(repo.id).isolation_active and hass.reloads == []
+    assert not result.reloaded and "restart Home Assistant once" in result.reload_note
+
+
+async def test_what_it_may_do_is_written_down_and_applies_at_once(
+    store: RepositoryStore, targets: Targets, source: Path, hass: FakeHass
+) -> None:
+    repo = await store.add(source.as_uri())
+    assert await store.set_access(repo.id, {"permissions": ["secrets"]}) is None
+    assert hass.reloads == [], "it is not there yet"
+    await store.install(repo.id)
+    path = targets.ha_config_dir / "psm_isolated/demo/isolation.json"
+    assert json.loads(path.read_text())["access"] == {"permissions": ["secrets"]}
+    assert await store.set_access(repo.id, {"devices": []}) is None
+    assert json.loads(path.read_text())["access"] == {"devices": []}
+    assert hass.reloads == ["demo", "demo"]
+    hass.refuses = "busy"
+    assert "busy" in await store.set_access(repo.id, {})
+
+
+async def test_removing_it_leaves_nothing_but_what_it_has_written(
+    store: RepositoryStore, targets: Targets, source: Path, hass: FakeHass
+) -> None:
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    seen, code = places(targets)
+    (code / "__pycache__").mkdir()
+    (code / "__pycache__" / "x.pyc").write_text("")
+    assert (await store.uninstall(repo.id)).clean
+    assert not seen.exists() and not (targets.ha_config_dir / "psm_isolated" / "demo").exists()
+    assert hass.stopped == ["demo"] and not store.get(repo.id).isolation_active
+
+    await store.install(repo.id)
+    (code / "written.db").write_text("its own")
+    await store.uninstall(repo.id)
+    left = [p for p in (targets.ha_config_dir / "psm_isolated").rglob("*") if p.is_file()]
+    assert [p.name for p in left] == ["written.db"]
+
+
+async def test_if_one_folder_cannot_be_replaced_neither_is(
+    store: RepositoryStore, targets: Targets, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    seen, code = places(targets)
+    before = {p: p.read_bytes() for root in (seen, code) for p in root.rglob("*") if p.is_file()}
+    (source / "custom_components/demo/__init__.py").write_text("VERSION = '2'", encoding="utf-8")
+    release(source, "v2.0.0")
+
+    replace = os.replace
+
+    def fails(source_path: Path, target: Path) -> None:
+        if target == seen and Path(source_path).name.startswith(".psm-new"):
+            raise OSError("no")
+        replace(source_path, target)
+
+    monkeypatch.setattr("psm.installer.os.replace", fails)
+    with pytest.raises(OSError, match="no"):
+        await store.install(repo.id)
+    after = {p: p.read_bytes() for root in (seen, code) for p in root.rglob("*") if p.is_file()}
+    assert after == before
+
+
+def test_what_is_installed_already_stays_as_it_is(tmp_path: Path) -> None:
+    db = Database(tmp_path / "old.db")
+    for column in ("isolated", "isolation_active", "isolation_note", "access"):
+        db.execute(f"ALTER TABLE repos DROP COLUMN {column}")
+    for name, ref in (("there", "abc"), ("listed", None)):
+        db.execute(
+            "INSERT INTO repos (id, url, host, owner, name, category, installed_ref) "
+            "VALUES (?, ?, 'h', 'o', 'n', 'integration', ?)", (name, name, ref),
+        )  # fmt: skip
+    db.close()
+    db = Database(tmp_path / "old.db")
+    found = {r["id"]: r["isolated"] for r in db.all("SELECT id, isolated FROM repos")}
+    assert found == {"there": 0, "listed": 1}
+    with sqlite3.connect(tmp_path / "old.db") as other:
+        other.execute("UPDATE repos SET isolated = 1")
+    other.close()
+    db.close()
+    assert {r["isolated"] for r in Database(tmp_path / "old.db").all("SELECT * FROM repos")} == {1}

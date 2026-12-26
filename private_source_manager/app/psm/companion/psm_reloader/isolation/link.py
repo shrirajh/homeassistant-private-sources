@@ -173,9 +173,13 @@ class Policy:
     _HARMLESS = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
 
     def __init__(
-        self, *, modules: tuple[str, ...] = (), patch: bool = False,
+        self, *, modules: tuple[str, ...] = (), without: tuple[str, ...] = (), patch: bool = False,
         hidden: frozenset[str] = frozenset(), only: dict[str, frozenset[str]] | None = None,
+        refused_services: frozenset[str] = frozenset(),
     ) -> None:  # fmt: skip
+        #: Parts of ``modules`` that are not to be had after all.
+        self._without = without
+        self._refused_services = refused_services
         #: Classes of which nothing but these attributes is to be had.
         self._only = only or {}
         self._modules = modules
@@ -201,8 +205,17 @@ class Policy:
         return found
 
     def module(self, name: str) -> None:
-        if not any(name == m or name.startswith(m + ".") for m in self._modules):
+        def within(some: tuple[str, ...]) -> bool:
+            return any(name == m or name.startswith(m + ".") for m in some)
+
+        if not within(self._modules) or within(self._without):
             raise PermissionError(f"This extension has no permission for the module {name}")
+
+    def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None:
+        if self._refused_services and name in ("async_call", "call"):
+            domain = str(args[0] if args else more.get("domain", "")).lower()
+            if type(owner).__name__ == "ServiceRegistry" and domain in self._refused_services:
+                raise PermissionError(f"This extension has no permission for actions of {domain}")
 
 
 class _Anything(Policy):
@@ -213,6 +226,7 @@ class _Anything(Policy):
         return found
 
     def module(self, name: str) -> None: ...
+    def call(self, owner: Any, name: str, args: list, more: dict[str, Any]) -> None: ...
 
 
 # ------------------------------------------------------------------------ proxies --
@@ -1206,6 +1220,8 @@ class Link:
             self._heard_along(what, 4)
             args = [self._unbox(a) for a in what[2]]
             more = {k: self._unbox(v) for k, v in what[3].items()}
+            if isinstance(owner, types.MethodType):
+                self._policy.call(owner.__self__, owner.__name__, args, more)
             return self._undoable(owner(*args, **more), args, more)
         name = what[2]
         if op == _SPECIAL:
@@ -1227,6 +1243,7 @@ class Link:
             method = self._policy.value(getattr(owner, name))
             args = [self._unbox(a) for a in what[3]]
             more = {k: self._unbox(v) for k, v in what[4].items()}
+            self._policy.call(owner, name, args, more)
             return self._undoable(method(*args, **more), args, more)
         if op == _SET_:
             return setattr(owner, name, self._unbox(what[3]))

@@ -6,9 +6,10 @@ asks this helper, over an admin-only websocket command, to reload it: unload its
 forget the old code (Python modules, the loader's caches and cached translations), and set the
 entries up again, which imports the new code.
 
-Only for integrations whose repository opts in (psm.json: {"hot_reload": true}): everything they
-start must be undone by unloading their config entries. If any step fails the helper says so and a
-restart does the rest.
+For integrations whose repository opts in (psm.json: {"hot_reload": true}), as everything they start
+must be undone by unloading their config entries. If any step fails the helper says so and a restart
+does the rest. And for all those that run in a process of their own (see isolation), for with the
+process everything is gone that they have started. Those processes are this helper's to run.
 
 It also watches for freezes, and writes down which integration was running (see freeze.py), and has
 Home Assistant trust the certificate authorities that the add-on keeps (see certificates.py)."""
@@ -21,7 +22,7 @@ import logging
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from homeassistant import loader
@@ -29,13 +30,22 @@ from homeassistant.components import persistent_notification, websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.translation import async_invalidate_translations
 
+from .certificates import FOLDER as CERTIFICATES
 from .certificates import async_apply as async_apply_certificates
+from .certificates import environment as certificates_for
 from .freeze import FreezeWatch, unfinished
 
+if TYPE_CHECKING:
+    from homeassistant.helpers.typing import ConfigType
+
+    from .isolation.manager import Manager
+
 DOMAIN = "psm_reloader"
-VERSION = "1.2.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+VERSION = "1.3.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
 
 FREEZES = "psm_freezes"  # in the configuration directory
 
@@ -46,18 +56,39 @@ class ReloadError(Exception):
     """The integration could not be reloaded in place; a restart is needed."""
 
 
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Before any integration that runs in a process of its own, for they all depend on this."""
+    for command in (ws_info, ws_reload, ws_stop, ws_certificates):
+        websocket_api.async_register_command(hass, command)
+    state = hass.data.setdefault(DOMAIN, {})
+    state.update(lock=asyncio.Lock(), manager=None)
+    try:
+        from .isolation.manager import Manager
+    except ImportError:
+        _LOGGER.exception("Extensions cannot run in processes of their own")
+        return True
+    folder = Path(hass.config.path(CERTIFICATES))
+    state["manager"] = manager = Manager(hass, lambda room: certificates_for(folder, room))
+    await manager.async_load()
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Before anything else in here: others are starting too, and may want to connect.
-    await async_apply_certificates(hass, DOMAIN)
-    state = hass.data.setdefault(DOMAIN, {})
-    if not state.get("registered"):
-        websocket_api.async_register_command(hass, ws_info)
-        websocket_api.async_register_command(hass, ws_reload)
-        websocket_api.async_register_command(hass, ws_certificates)
-        state.update(registered=True, lock=asyncio.Lock())
-    state["active"] = True
+    await _trust(hass)
+    hass.data[DOMAIN]["active"] = True
     await _watch_for_freezes(hass, entry)
     return True
+
+
+async def _trust(hass: HomeAssistant) -> list[str]:
+    """Here, and in the processes of extensions."""
+    trusted = await async_apply_certificates(hass, DOMAIN)
+    if hass.data[DOMAIN]["manager"] is not None:
+        from .isolation.host import async_trust
+
+        async_trust(list(trusted.values()))
+    return list(trusted)
 
 
 async def _watch_for_freezes(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -90,12 +121,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 @websocket_api.websocket_command({vol.Required("type"): "psm_reloader/info"})
 @websocket_api.require_admin
-@callback
-def ws_info(
+@websocket_api.async_response
+async def ws_info(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     state = hass.data.get(DOMAIN, {})
-    connection.send_result(msg["id"], {"version": VERSION, "active": bool(state.get("active"))})
+    manager: Manager | None = state.get("manager")
+    connection.send_result(
+        msg["id"],
+        {
+            "version": VERSION,
+            "active": bool(state.get("active")),
+            "isolated": await manager.async_about() if manager else {},
+        },
+    )
 
 
 @websocket_api.websocket_command(
@@ -130,7 +169,21 @@ async def ws_certificates(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Trust what the add-on keeps now, and say which of them are."""
-    connection.send_result(msg["id"], {"trusted": await async_apply_certificates(hass, DOMAIN)})
+    connection.send_result(msg["id"], {"trusted": await _trust(hass)})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "psm_reloader/stop", vol.Required("domain"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_stop(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """End the process of an integration that is not there any more."""
+    if (manager := hass.data[DOMAIN].get("manager")) is not None:
+        await manager.async_drop(msg["domain"])
+    connection.send_result(msg["id"])
 
 
 async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str, Any]:
@@ -149,6 +202,12 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
             raise ReloadError(f"{domain} isn't installed") from err
     if integration.is_built_in:
         raise ReloadError(f"{domain} is part of Home Assistant itself")
+    if (entries := await _renew_isolated(hass, domain)) is not None:
+        new = await loader.async_get_integration(hass, domain)
+        return {
+            "domain": domain, "version": str(new.version) if new.version else None,
+            "entries": entries, "isolated": True,
+        }  # fmt: skip
 
     loaded = [
         e for e in hass.config_entries.async_entries(domain) if e.state is ConfigEntryState.LOADED
@@ -187,6 +246,18 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
         "version": str(new.version) if new.version else None,
         "entries": len(loaded),
     }
+
+
+async def _renew_isolated(hass: HomeAssistant, domain: str) -> int | None:
+    """If it runs in a process of its own, give it another one."""
+    if (manager := hass.data.get(DOMAIN, {}).get("manager")) is None:
+        return None
+    from .isolation.manager import NeedsRestartError
+
+    try:
+        return await manager.async_renew(domain, lambda: _forget(hass, domain))
+    except NeedsRestartError as err:
+        raise ReloadError(str(err)) from err
 
 
 def _drop_bytecode(path: Path) -> None:

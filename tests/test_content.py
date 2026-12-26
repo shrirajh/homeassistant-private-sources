@@ -97,7 +97,7 @@ def test_plan_integration(tmp_path: Path, targets: Targets) -> None:
     result = plan(Category.INTEGRATION, staging, "demo-repo", HacsManifest(), targets)
 
     assert result.domain == "demo"
-    assert result.swap_root == targets.ha_config_dir / "custom_components" / "demo"
+    assert result.swap_roots == (targets.ha_config_dir / "custom_components" / "demo",)
     assert sorted(d.name for d in result.destinations) == ["manifest.json", "sensor.py"]
     assert not any("README" in str(d) for d in result.destinations)
 
@@ -113,7 +113,7 @@ def test_plan_integration_content_in_root(tmp_path: Path, targets: Targets) -> N
     )
 
     assert result.domain == "rooted"
-    assert result.swap_root == targets.ha_config_dir / "custom_components" / "rooted"
+    assert result.swap_roots == (targets.ha_config_dir / "custom_components" / "rooted",)
 
 
 def test_plan_integration_zip_release_archive(tmp_path: Path, targets: Targets) -> None:
@@ -126,8 +126,8 @@ def test_plan_integration_zip_release_archive(tmp_path: Path, targets: Targets) 
     result = plan(Category.INTEGRATION, staging, "repo", HacsManifest(zip_release=True), targets)
 
     assert result.domain == "zipped"
-    assert result.swap_root == targets.ha_config_dir / "custom_components" / "zipped"
-    assert sorted(str(d.relative_to(result.swap_root)) for d in result.destinations) == [
+    assert result.swap_roots == (targets.ha_config_dir / "custom_components" / "zipped",)
+    assert sorted(str(d.relative_to(result.swap_roots[0])) for d in result.destinations) == [
         "__init__.py",
         "manifest.json",
         str(Path("translations/en.json")),
@@ -162,7 +162,7 @@ def test_plan_plugin_from_dist(tmp_path: Path, targets: Targets) -> None:
     result = plan(Category.PLUGIN, staging, "my-card", HacsManifest(), targets)
 
     root = targets.ha_config_dir / "www" / "community" / "my-card"
-    assert result.swap_root == root
+    assert result.swap_roots == (root,)
     assert result.resource_url == "/local/community/my-card/my-card.js"
     assert sorted(d.name for d in result.destinations) == ["extra.css", "my-card.js"]
 
@@ -204,7 +204,7 @@ def test_plan_theme(tmp_path: Path, targets: Targets) -> None:
 
     result = plan(Category.THEME, staging, "repo", HacsManifest(), targets)
 
-    assert result.swap_root is None
+    assert result.swap_roots == ()
     assert result.destinations == [targets.ha_config_dir / "themes" / "dark.yaml"]
 
 
@@ -222,7 +222,7 @@ def test_plan_appdaemon(tmp_path: Path, targets: Targets) -> None:
     result = plan(Category.APPDAEMON, staging, "repo", HacsManifest(), targets)
 
     root = targets.ha_config_dir / "appdaemon" / "apps" / "myapp"
-    assert result.swap_root == root
+    assert result.swap_roots == (root,)
     assert result.destinations == [root / "main.py"]
 
 
@@ -235,5 +235,5 @@ def test_plan_addon(tmp_path: Path, targets: Targets) -> None:
     result = plan(Category.ADDON, staging, "my-addon", targets=targets, manifest=HacsManifest())
 
     assert result.addon_slug == "my-addon"
-    assert result.swap_root == targets.addons_dir / "my-addon"
+    assert result.swap_roots == (targets.addons_dir / "my-addon",)
     assert len(result.destinations) == 3

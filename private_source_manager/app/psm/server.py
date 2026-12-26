@@ -110,13 +110,14 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[GIT] = git
     app[HASS] = hass
     app[INSTALLER] = installer
-    repos = RepositoryStore(db, credentials, git, installer, hass, targets, hosts)
+    helper = Helper(hass, targets)
+    repos = RepositoryStore(db, credentials, git, installer, hass, targets, hosts, helper=helper)
     updater = Updater(repos, credentials, vault, hass, settings)
 
     app[HOSTS] = hosts
     app[REPOS] = repos
     app[UPDATER] = updater
-    app[HELPER] = Helper(hass, targets)
+    app[HELPER] = helper
     app[CERTIFICATES] = Certificates(hass, targets)
 
     background: list[asyncio.Task[None]] = []

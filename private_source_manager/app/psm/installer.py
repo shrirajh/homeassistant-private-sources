@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .content import Plan, Targets
 from .db import Database
+from .isolate import FOLDER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +61,7 @@ def _protected_directories(targets: Targets) -> set[Path]:
             config / "python_scripts",
             config / "appdaemon",
             config / "appdaemon" / "apps",
+            config / FOLDER,
             targets.addons_dir,
         )
     }
@@ -71,7 +73,7 @@ class Installer:
         self._protected = _protected_directories(targets)
 
     def apply(self, repo_id: str, plan: Plan) -> InstallResult:
-        if plan.swap_root is not None:
+        if plan.swap_roots:
             self._swap(plan)
         else:
             self._write_each(plan)
@@ -130,39 +132,46 @@ class Installer:
         ]
 
     def _swap(self, plan: Plan) -> None:
-        """Build the new tree beside the old one, then exchange them with two renames."""
-        root = plan.swap_root
-        parent = root.parent
-        parent.mkdir(parents=True, exist_ok=True)
-
-        staging = parent / f".psm-new-{uuid4().hex}"
-        backup = parent / f".psm-old-{uuid4().hex}"
+        """Build the new trees beside the old ones, then exchange each with two renames. If one of
+        them fails, those before it are put back."""
+        trees = []
         try:
-            for source, dest in plan.files:
-                target = staging / dest.relative_to(root)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+            for root in plan.swap_roots:
+                root.parent.mkdir(parents=True, exist_ok=True)
+                staging = root.parent / f".psm-new-{uuid4().hex}"
+                trees.append((root, staging, root.parent / f".psm-old-{uuid4().hex}"))
+                for source, dest in plan.files:
+                    if dest.is_relative_to(root):
+                        target = staging / dest.relative_to(root)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(source, target)
+                self._preserve(root, staging, plan)
 
-            self._preserve(root, staging, plan.persistent_directory)
-
-            had_previous = root.exists()
-            if had_previous:
-                os.replace(root, backup)
+            begun = []
             try:
-                os.replace(staging, root)
+                for root, staging, backup in trees:
+                    if root.exists():
+                        os.replace(root, backup)
+                    begun.append((root, backup))
+                    os.replace(staging, root)
             except OSError:
-                if had_previous:
-                    os.replace(backup, root)
+                for root, backup in reversed(begun):
+                    shutil.rmtree(root, ignore_errors=True)
+                    if backup.exists():
+                        os.replace(backup, root)
                 raise
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
-            shutil.rmtree(backup, ignore_errors=True)
+            for _, staging, backup in trees:
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(backup, ignore_errors=True)
 
-    def _preserve(self, root: Path, staging: Path, relative: str | None) -> None:
+    def _preserve(self, root: Path, staging: Path, plan: Plan) -> None:
+        relative = plan.persistent_directory
         if not relative:
             return
-        source = root / relative
-        if not source.is_dir():
+        places = [place / relative for place in plan.keep_from.get(root, (root,))]
+        source = next((p for p in places if p.is_dir()), None)
+        if source is None:
             return
         target = staging / relative
         shutil.rmtree(target, ignore_errors=True)

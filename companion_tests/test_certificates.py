@@ -68,7 +68,9 @@ async def test_a_connection_that_failed_works_from_then_on(hass, private) -> Non
                 assert await answer.text() == "hello"
     module = await certificates(hass)
     assert len(module.contexts()) >= 12
-    assert await module.async_apply(hass, "psm_reloader") == [fingerprint(root)], "again is fine"
+    assert list(await module.async_apply(hass, "psm_reloader")) == [fingerprint(root)], (
+        "again is fine"
+    )
 
 
 async def test_one_that_did_not_get_in_is_reported(hass, monkeypatch) -> None:  # noqa: F811
@@ -83,12 +85,12 @@ async def test_one_that_did_not_get_in_is_reported(hass, monkeypatch) -> None:  
 
     real = module.contexts
     monkeypatch.setattr(module, "contexts", changed)
-    assert await module.async_apply(hass, "psm_reloader") == []
+    assert await module.async_apply(hass, "psm_reloader") == {}
     registry = issue_registry.async_get(hass)
     assert registry.async_get_issue("psm_reloader", name).severity == "error"
 
     monkeypatch.setattr(module, "contexts", real)
-    assert await module.async_apply(hass, "psm_reloader") == [fingerprint(root)]
+    assert list(await module.async_apply(hass, "psm_reloader")) == [fingerprint(root)]
     assert registry.async_get_issue("psm_reloader", name) is None
 
 

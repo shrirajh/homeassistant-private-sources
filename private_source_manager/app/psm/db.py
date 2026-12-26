@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS repos (
     auto_update       INTEGER NOT NULL DEFAULT 0,
     hot_reload        INTEGER NOT NULL DEFAULT 1,
     min_age_days      INTEGER,
+    isolated          INTEGER NOT NULL DEFAULT 1,
+    isolation_active  INTEGER NOT NULL DEFAULT 0,
+    isolation_note    TEXT,
+    access            TEXT,
     held_back_version TEXT,
     held_back_ref     TEXT,
     held_back_until   TEXT,
@@ -125,6 +129,10 @@ _ADDED_REPO_COLUMNS: tuple[tuple[str, str], ...] = (
     ("held_back_ref", "TEXT"),
     ("held_back_until", "TEXT"),
     ("last_observed", "TEXT"),
+    ("isolated", "INTEGER NOT NULL DEFAULT 1"),
+    ("isolation_active", "INTEGER NOT NULL DEFAULT 0"),
+    ("isolation_note", "TEXT"),
+    ("access", "TEXT"),
 )
 
 
@@ -144,6 +152,9 @@ class Database:
         for name, definition in _ADDED_REPO_COLUMNS:
             if name not in columns:
                 self._conn.execute(f"ALTER TABLE repos ADD COLUMN {name} {definition}")
+                if name == "isolated":
+                    # An update is not to change how something runs that is there already.
+                    self._conn.execute("UPDATE repos SET isolated = 0 WHERE installed_ref NOTNULL")
 
     def close(self) -> None:
         self._conn.close()

@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import isolate
 from .content import Targets
 from .hass import HomeAssistant, HomeAssistantError
 
@@ -31,6 +32,13 @@ def _version(manifest: Path) -> str | None:
         return None
 
 
+def _isolates(version: str | None) -> bool:
+    try:
+        return tuple(map(int, (version or "").split("."))) >= isolate.SINCE
+    except ValueError:
+        return False
+
+
 class Helper:
     def __init__(self, hass: HomeAssistant, targets: Targets) -> None:
         self._hass = hass
@@ -43,6 +51,19 @@ class Helper:
     @property
     def installed_version(self) -> str | None:
         return _version(self._target / "manifest.json")
+
+    @property
+    def isolates(self) -> bool:
+        """Whether the one in Home Assistant's folder can run integrations in processes."""
+        return _isolates(self.installed_version)
+
+    async def runs_them(self) -> bool:
+        """And whether that is the one that is running."""
+        try:
+            return _isolates(await self._running_version())
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not ask the helper: %s", err)
+            return False
 
     def install_files(self) -> None:
         """Copy the bundled helper into custom_components, replacing an older copy in one step."""

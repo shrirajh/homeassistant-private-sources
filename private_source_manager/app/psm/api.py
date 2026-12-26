@@ -382,6 +382,7 @@ async def patch_repo(request: web.Request) -> web.Response:
         ref_kind=ref_kind or None,
         auto_update=_optional_bool(payload, "auto_update"),
         hot_reload=_optional_bool(payload, "hot_reload"),
+        isolated=_optional_bool(payload, "isolated"),
         category=_category(payload.get("category")),
         clear_pin=bool(payload.get("clear_pin", False)),
         **optional,

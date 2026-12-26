@@ -28,9 +28,9 @@ from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import dispatcher, entity_platform
 
-from . import confine
+from . import access as allowed
 from .files import Files
-from .link import GuestLost, Link, Policy, _find
+from .link import GuestLost, Link, _find
 from .nursery import Nursery, NurseryError, Worker
 from .radio import Radio
 from .shared import importable, teach
@@ -52,6 +52,8 @@ PAUSES: Final = (0.0, 5.0, 30.0)
 WELL: Final = 60.0
 
 _extensions: dict[str, Extension] = {}
+#: Knows about those that have come since, if somebody looks after them all.
+_find_extension: Callable[[str], Extension | None] | None = None
 _nursery: Nursery | None = None
 #: Certificate authorities that all of them are to trust besides the usual ones.
 _authorities: list[str] = []
@@ -87,27 +89,19 @@ class Extension:
     """One extension: its process, whenever it has one."""
 
     def __init__(
-        self, hass: HomeAssistant, domain: str, code: Path, *, policy: Policy | None = None,
+        self, hass: HomeAssistant, domain: str, code: Path, *, access: dict[str, Any] | None = None,
         remote: tuple[str, ...] = (), deadline: float = DEADLINE, silence: float = SILENCE,
         ping_every: float = PING_EVERY,
         environment: Callable[[Path], dict[str, str]] = lambda _room: {},
-        limits: dict[str, list[str]] | None = None,
     ) -> None:  # fmt: skip
-        #: What the system keeps it from. See ``confine.usual``, which is what it is otherwise.
-        self._limits = limits
-        #: Modules whose functions it wants to run in Home Assistant, though its own would do for
-        #: most: one that looks into Home Assistant's TLS context, rather than having one.
+        #: What the user lets it do. See ``access``. Another one counts from the next process on.
+        self.access = access or {}
+        #: Modules whose functions are to run in Home Assistant, besides those it has access for.
         self._remote = remote
         #: What the process finds in its environment besides ours. May leave files in the
         #: directory it is given.
         self._environment = environment
         self.hass, self.domain, self.code = hass, domain, code
-        self._policy = policy or Policy(
-            modules=("homeassistant", "voluptuous", "probatio"),
-            # Who there is, and not how they sign in.
-            only={"AuthManager": frozenset({"async_get_user", "async_get_users"})},
-            hidden=frozenset({"User.credentials", "User.refresh_tokens"}),
-        )
         self._front: Front | None = None
         self._signals = _Signals(hass)
         self._room: tempfile.TemporaryDirectory | None = None
@@ -127,6 +121,8 @@ class Extension:
         self._levels: dict[str, int] = {}
         self._well_since = 0.0
         self._deaths = 0
+        #: Why the last one ended that was not asked to, and when.
+        self.ended: dict[str, Any] | None = None
         self.stopping = False
         _extensions[domain] = self
         self._stop_watching = dispatcher.async_dispatcher_connect(
@@ -156,16 +152,18 @@ class Extension:
             if self._room is None:
                 self._room = tempfile.TemporaryDirectory(prefix="psm-")
             own = str(self.code / "custom_components" / self.domain)
-            limits = self._limits or confine.usual(self.hass.config.config_dir, self.domain, own)
+            limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
             self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
-            return limits, self._environment(Path(self._room.name))
+            given = allowed.environment(self.access) | self._environment(Path(self._room.name))
+            return limits, given
 
         limits, environment = await self.hass.async_add_executor_job(prepare)
         try:
             with theirs:
                 self.process = process = await _nursery_of(self.hass).async_worker(
                     theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
-                    room=self._room.name, wanted=list(self._remote), limits=limits,
+                    room=self._room.name, limits=limits,
+                    wanted=[*self._remote, *allowed.remote(self.access)],
                     environment=environment,
                 )  # fmt: skip
         except NurseryError as err:
@@ -173,10 +171,11 @@ class Extension:
             self._says.close()
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
         if process.missing:
-            _LOGGER.warning("%s is not fully confined: %s", self.domain, "; ".join(process.missing))
+            missing = "; ".join(process.missing)
+            _LOGGER.warning("%s is not fully confined: %s", self.domain, missing)
         link = Link(
-            ours, host=True, policy=self._policy, deadline=self._deadline, importable=importable,
-            lost=self._lost,
+            ours, host=True, policy=allowed.policy(self.access), deadline=self._deadline,
+            importable=importable, lost=self._lost,
         )  # fmt: skip
         link.adapts("entity", self._entity)
         link.adapts("provider", self._provider)
@@ -304,6 +303,7 @@ class Extension:
         if self.stopping:
             return
 
+        self.ended = {"why": why, "at": time.time()}
         for platform in entity_platform.async_get_platforms(self.hass, self.domain):
             for entity in list(platform.entities.values()):
                 entity.async_write_ha_state()  # which now says that it is unavailable
@@ -352,14 +352,25 @@ class Extension:
         mine = [i for i, by in self._entries.items() if by is self.link]
         for ident in mine:
             await self.hass.config_entries.async_unload(ident)
+        self.async_end()
+        for ident in mine:
+            await self.hass.config_entries.async_setup(ident)
+
+    @callback
+    def async_end(self) -> None:
+        """End the process, on purpose. There will be another one when somebody asks for it."""
         if self.link is not None:
             self.stopping = True
             try:
                 self.link.close("Making room for another version")
             finally:
                 self.stopping = False
-        for ident in mine:
-            await self.hass.config_entries.async_setup(ident)
+        self._deaths = 0
+
+    @callback
+    def forget_setup(self) -> None:
+        """Home Assistant will set it up anew, and not only its entries."""
+        self._setup = None
 
     async def async_stop(self) -> None:
         self.stopping = True
@@ -688,10 +699,13 @@ def stand_in(names: dict[str, Any]) -> None:
     """Fill the module this is called from with what the real one offers."""
     module = names["__name__"]
     extension = _extensions.get(module.split(".")[1])
+    if extension is None and _find_extension is not None:
+        extension = _find_extension(module.split(".")[1])
     if extension is None:
         raise ImportError(
             f"{module} runs in a process of its own, and nothing is there to start it"
         )
+    names["_psm_stand_in"] = True  # by which the helper tells that nothing of it runs in here
     offered = extension.load(module)
     if (about := offered.pop("_psm_flow", None)) is not None:
         names[about["name"]] = extension.flow(about)
@@ -718,29 +732,3 @@ def _standing_in(extension: Extension, module: str, name: str, found: Any) -> An
 
     standing_in.__name__ = name
     return standing_in
-
-
-STAND_IN = '''"""Stands in for this integration, which runs in a process of its own."""
-
-from {helper}.isolation.host import stand_in
-
-stand_in(globals())
-'''
-
-
-def write_stand_in(
-    code: Path, target: Path, helper: str = "custom_components.psm_reloader"
-) -> None:
-    """What Home Assistant finds in custom_components instead of the extension itself."""
-    import shutil
-
-    for path in sorted(code.rglob("*")):
-        inside = path.relative_to(code)
-        if "__pycache__" in inside.parts or path.is_dir():
-            continue
-        there = target / inside
-        there.parent.mkdir(parents=True, exist_ok=True)
-        if path.suffix == ".py":
-            there.write_text(STAND_IN.format(helper=helper), encoding="utf-8")
-        else:
-            shutil.copy2(path, there)

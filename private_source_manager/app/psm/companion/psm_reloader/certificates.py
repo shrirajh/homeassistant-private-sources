@@ -88,8 +88,8 @@ def environment(folder: Path, room: Path) -> dict[str, str]:
     return {"REQUESTS_CA_BUNDLE": str(bundle), "SSL_CERT_FILE": str(bundle)}
 
 
-async def async_apply(hass: HomeAssistant, domain: str) -> list[str]:
-    """Trust them, and look whether it worked. Answers with the fingerprints of those that are."""
+async def async_apply(hass: HomeAssistant, domain: str) -> dict[str, str]:
+    """Trust them, and look whether it worked. Answers with those that are, by fingerprint."""
     async with _applying:
         folder = Path(hass.config.path(FOLDER))
         certificates = await hass.async_add_executor_job(_read, folder)
@@ -104,7 +104,7 @@ async def async_apply(hass: HomeAssistant, domain: str) -> list[str]:
             _LOGGER.exception("Could not find Home Assistant's TLS contexts")
             live = []
 
-        trusted = []
+        trusted = {}
         for name, pem in certificates.items():
             everywhere = bool(live)
             for context in live:
@@ -115,7 +115,7 @@ async def async_apply(hass: HomeAssistant, domain: str) -> list[str]:
                 held = context.get_ca_certs(binary_form=True)
                 everywhere &= any(hashlib.sha256(der).hexdigest() == name for der in held)
             if everywhere:
-                trusted.append(name)
+                trusted[name] = pem
                 ir.async_delete_issue(hass, domain, _ISSUE + name)
             else:
                 _LOGGER.error("Home Assistant does not trust certificate %s", name)

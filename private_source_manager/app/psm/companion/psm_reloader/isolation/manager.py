@@ -1,0 +1,116 @@
+"""All the extensions that the add-on has installed to run in processes of their own."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any, Final
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
+from homeassistant.core import Event, HomeAssistant
+
+from . import host
+
+_LOGGER = logging.getLogger(__name__)
+
+FOLDER: Final = "psm_isolated"  # in the configuration directory, and the add-on's to write
+SETTINGS: Final = "isolation.json"
+
+
+class Manager:
+    def __init__(self, hass: HomeAssistant, environment: Any) -> None:
+        self._hass, self._environment = hass, environment
+        self._folder = Path(hass.config.path(FOLDER))
+        self.extensions: dict[str, host.Extension] = {}
+        host._find_extension = self._find
+
+    async def async_load(self) -> None:
+        """Know them all. Their processes start when Home Assistant asks for them."""
+
+        def there() -> list[str]:
+            return [p.parent.name for p in self._folder.glob(f"*/{SETTINGS}")]
+
+        for domain in await self._hass.async_add_executor_job(there):
+            await self._hass.async_add_executor_job(self._find, domain)
+        self._hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, self._async_stop)
+
+    def _find(self, domain: str) -> host.Extension | None:
+        """In a thread: the one for this domain, as it is on the disk now."""
+        try:
+            settings = json.loads((self._folder / domain / SETTINGS).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            if not isinstance(err, FileNotFoundError):
+                _LOGGER.error("Could not read what %s may do: %s", domain, err)
+            return None
+        if (extension := self.extensions.get(domain)) is None:
+            extension = self.extensions[domain] = host.Extension(
+                self._hass, domain, self._folder / domain, environment=self._environment
+            )
+        extension.access = settings.get("access") or {}
+        return extension
+
+    async def async_renew(self, domain: str, forget: Any) -> int | None:
+        """Run the code there is now, and with what it may do now. None if it is not one of these.
+
+        ``forget`` makes Home Assistant forget what it knows about the integration."""
+        extension = await self._hass.async_add_executor_job(self._find, domain)
+        module = sys.modules.get(f"custom_components.{domain}")
+        if module is not None and hasattr(module, "_psm_stand_in") != (extension is not None):
+            raise NeedsRestartError(
+                f"{domain} has been running {'inside' if extension else 'outside'} Home Assistant, "
+                "and moves with the next restart"
+            )
+        if extension is None:
+            return None
+
+        up = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY)
+        entries = [e for e in self._hass.config_entries.async_entries(domain) if e.state in up]
+        for entry in entries:
+            await self._hass.config_entries.async_unload(entry.entry_id)
+        extension.async_end()
+        if not entries and domain in self._hass.config.components:
+            # From configuration.yaml. The new process is told of that configuration by itself.
+            await extension.async_ready()
+            return 0
+        extension.forget_setup()
+        forget()
+        for entry in entries:
+            if entry.state is not ConfigEntryState.LOADED:
+                await self._hass.config_entries.async_setup(entry.entry_id)
+        return len(entries)
+
+    async def async_drop(self, domain: str) -> None:
+        """It has been removed."""
+        if (extension := self.extensions.pop(domain, None)) is not None:
+            await extension.async_stop()
+
+    async def _async_stop(self, _event: Event) -> None:
+        for domain in list(self.extensions):
+            with contextlib.suppress(Exception):
+                await self.async_drop(domain)
+
+    async def async_about(self) -> dict[str, dict[str, Any]]:
+        """For the add-on's page."""
+
+        def look() -> dict[str, dict[str, Any]]:
+            found = {}
+            for domain, extension in list(self.extensions.items()):
+                worker = extension.process
+                found[domain] = {
+                    "running": extension.runtime is not None,
+                    "pid": worker.pid if worker else None,
+                    "memory": worker.memory() if worker else None,
+                    "not_confined": worker.missing if worker else [],
+                    "ended": extension.ended,
+                }
+            return found
+
+        return await self._hass.async_add_executor_job(look)
+
+
+class NeedsRestartError(Exception):
+    """What runs now cannot be taken out of where it runs."""

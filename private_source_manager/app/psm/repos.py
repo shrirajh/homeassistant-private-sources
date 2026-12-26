@@ -11,9 +11,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from . import isolate
 from .age import (
     ASSET,
     MAX_DAYS,
@@ -35,6 +37,9 @@ from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
 from .installer import Installer, InstallResult, RemovalResult
 from .vault import VaultError
+
+if TYPE_CHECKING:
+    from .helper import Helper
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -221,6 +226,12 @@ class Repo:
     hacs_json: str | None
     last_checked: str | None
     last_error: str | None
+    #: Whether it is to run in a process of its own, whether it does, and if not, why.
+    isolated: bool = True
+    isolation_active: bool = False
+    isolation_note: str | None = None
+    #: What it may do there, as the user has it. See access.py.
+    access: dict[str, Any] | None = None
     age_exceptions: tuple[AgeException, ...] = ()
 
     @property
@@ -280,6 +291,10 @@ class Repo:
             ),
             "last_checked": self.last_checked,
             "last_error": self.last_error,
+            "isolated": self.isolated,
+            "isolation_active": self.isolation_active,
+            "isolation_note": self.isolation_note,
+            "access": self.access,
         }
 
 
@@ -287,7 +302,8 @@ _SELECT = """
 SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref,
        installed_ref, installed_version, available_version, available_ref, pinned_label,
        auto_update, hot_reload, min_age_days, held_back_version, held_back_ref,
-       held_back_until, last_observed, hacs_json, last_checked, last_error
+       held_back_until, last_observed, hacs_json, last_checked, last_error, isolated,
+       isolation_active, isolation_note, access
   FROM repos
 """
 
@@ -318,6 +334,10 @@ def _to_repo(row, exceptions: tuple[AgeException, ...] = ()) -> Repo:
         hacs_json=row["hacs_json"],
         last_checked=row["last_checked"],
         last_error=row["last_error"],
+        isolated=bool(row["isolated"]),
+        isolation_active=bool(row["isolation_active"]),
+        isolation_note=row["isolation_note"],
+        access=json.loads(row["access"]) if row["access"] else None,
         age_exceptions=exceptions,
     )
 
@@ -348,6 +368,7 @@ class RepositoryStore:
         targets: Targets,
         hosts: Hosts | None = None,
         clock: Callable[[], datetime] = utcnow,
+        helper: Helper | None = None,
     ) -> None:
         self._db = db
         self._credentials = credentials
@@ -357,6 +378,7 @@ class RepositoryStore:
         self._targets = targets
         self._hosts = hosts or Hosts()
         self._clock = clock
+        self._helper = helper
 
     def list(self) -> list[Repo]:
         exceptions: dict[str, list[AgeException]] = {}
@@ -562,19 +584,28 @@ class RepositoryStore:
             else:
                 await self._git.export(repo_id, sha, staging)
             layout = plan(category, staging, repo.name, manifest, self._targets)
+            apart, why_not = False, None
+            if category is Category.INTEGRATION:
+                apart, why_not = self._runs_apart(repo)
+                if apart:
+                    layout = isolate.apart(layout, self._targets, Path(tmp) / "stand-ins")
+                else:
+                    layout = isolate.together(layout, self._targets)
             result = self._installer.apply(repo_id, layout)
+            self._settle(repo, layout, apart)
 
         await self._after_install(layout.resource_url, layout.addon_slug, version)
         if category is Category.INTEGRATION:
-            reloaded, note = await self._hot_reload(repo, layout, sha)
+            reloaded, note = await self._hot_reload(repo, layout, sha, apart=apart)
             result = dataclasses.replace(result, reloaded=reloaded, reload_note=note)
 
         self._db.execute(
             """UPDATE repos
                   SET installed_ref = ?, installed_version = ?, available_version = ?,
-                      available_ref = ?, last_error = NULL, updated_at = datetime('now')
+                      available_ref = ?, isolation_active = ?, isolation_note = ?,
+                      last_error = NULL, updated_at = datetime('now')
                 WHERE id = ?""",
-            (sha, version, version, sha, repo_id),
+            (sha, version, version, sha, int(apart), why_not, repo_id),
         )
         await self.refresh_available(repo_id, fetch_releases=False)
         _LOGGER.info("Installed %s at %s", repo.slug, version)
@@ -582,9 +613,13 @@ class RepositoryStore:
 
     async def uninstall(self, repo_id: str, *, force: bool = False) -> RemovalResult:
         repo = self.get(repo_id)
+        domains = self._domains(repo_id) if repo.isolation_active else []
         result = self._installer.remove(repo_id, force=force)
         if not result.clean:
             return result
+        for domain in domains:
+            isolate.clear(self._targets, domain)
+            await self._safe(self._hass.stop_integration(domain))
 
         if repo.category == Category.PLUGIN.value:
             await self._drop_resource(repo)
@@ -593,7 +628,8 @@ class RepositoryStore:
 
         self._db.execute(
             """UPDATE repos
-                  SET installed_ref = NULL, installed_version = NULL, updated_at = datetime('now')
+                  SET installed_ref = NULL, installed_version = NULL, isolation_active = 0,
+                      isolation_note = NULL, updated_at = datetime('now')
                 WHERE id = ?""",
             (repo_id,),
         )
@@ -617,6 +653,7 @@ class RepositoryStore:
         category: Category | None = None,
         clear_pin: bool = False,
         hot_reload: bool | None = None,
+        isolated: bool | None = None,
         min_age_days: int | None | object = UNSET,
     ) -> Repo:
         repo = self.get(repo_id)
@@ -639,7 +676,7 @@ class RepositoryStore:
         self._db.execute(
             """UPDATE repos
                   SET credential_id = ?, ref_kind = ?, pinned_ref = ?, auto_update = ?,
-                      category = ?, hot_reload = ?, min_age_days = ?,
+                      category = ?, hot_reload = ?, isolated = ?, min_age_days = ?,
                       updated_at = datetime('now')
                 WHERE id = ?""",
             (
@@ -649,11 +686,52 @@ class RepositoryStore:
                 int(repo.auto_update if auto_update is None else auto_update),
                 (category.value if category else repo.category),
                 int(repo.hot_reload if hot_reload is None else hot_reload),
+                int(repo.isolated if isolated is None else isolated),
                 new_min_age,
                 repo_id,
             ),
         )
         return self.get(repo_id)
+
+    async def set_access(self, repo_id: str, access: dict[str, Any] | None) -> str | None:
+        """What an integration may do in its process. At once, if it runs in one. Answers with why
+        that took no effect yet."""
+        self._db.execute(
+            "UPDATE repos SET access = ?, updated_at = datetime('now') WHERE id = ?",
+            (json.dumps(access) if access is not None else None, repo_id),
+        )
+        repo = self.get(repo_id)
+        if not repo.isolation_active:
+            return None
+        for domain in self._domains(repo_id):
+            isolate.write_settings(self._targets, domain, repo.access or {})
+            try:
+                await self._hass.reload_integration(domain)
+            except HomeAssistantError as err:
+                return f"it applies after a restart of Home Assistant ({err})"
+        return None
+
+    def _domains(self, repo_id: str) -> list[str]:
+        """The integrations of an installed repository."""
+        there = self._targets.ha_config_dir / "custom_components"
+        found = {Path(p).relative_to(there).parts[0] for p in self._installer.tracked(repo_id)
+                 if Path(p).is_relative_to(there)}  # fmt: skip
+        return sorted(found)
+
+    def _runs_apart(self, repo: Repo) -> tuple[bool, str | None]:
+        """Whether an integration can run in a process of its own, and if not, why."""
+        if not repo.isolated:
+            return False, None
+        if self._helper is None or not self._helper.isolates:
+            return False, "it needs the current helper: install or update it on the Settings tab"
+        return True, None
+
+    def _settle(self, repo: Repo, layout: Plan, apart: bool) -> None:
+        for domain in layout.domains:
+            if apart:
+                isolate.write_settings(self._targets, domain, repo.access or {})
+            else:
+                isolate.clear(self._targets, domain, moved=True)
 
     def add_exception(self, repo_id: str, sha: str, note: str | None = None) -> Repo:
         """Let one exact commit in before it reaches the minimum release age."""
@@ -831,7 +909,7 @@ class RepositoryStore:
 
     async def _admit(self, repo: Repo, target: Target, book: AgeBook) -> None:
         """Refuse a commit younger than the repository's minimum release age."""
-        if not book.enforced:
+        if not book.enforced or target.sha == repo.installed_ref:
             return
         verdict = await self._commit_verdict(repo, book, target.sha)
         if not verdict.eligible:
@@ -930,27 +1008,33 @@ class RepositoryStore:
             return PsmManifest()
         return PsmManifest.parse(raw)
 
-    async def _hot_reload(self, repo: Repo, layout: Plan, ref: str) -> tuple[bool, str | None]:
+    async def _hot_reload(
+        self, repo: Repo, layout: Plan, ref: str, *, apart: bool
+    ) -> tuple[bool, str | None]:
         """Load an updated integration without a restart, where the repository and the user allow
-        it.
+        it. One in a process of its own needs no permission from its repository: with the process,
+        everything it has started is gone.
 
         Returns (reloaded, note): the note says why a restart is still needed, when a reload was
         attempted."""
         if not repo.hot_reload or not self._hass.available:
             return False, None
-        if not (await self._psm_manifest(repo.id, ref)).hot_reload:
+        if apart:
+            if not await self._helper.runs_them():
+                return False, "restart Home Assistant once, so that it loads the new helper"
+        elif not (await self._psm_manifest(repo.id, ref)).hot_reload:
             return False, None
-        if len(layout.domains) != 1:
+        elif len(layout.domains) != 1:
             return False, "this repository ships several integrations; restart to load them"
-        domain = layout.domains[0]
-        try:
-            await self._hass.reload_integration(domain)
-        except HomeAssistantError as err:
-            if err.code == "unknown_command":  # the helper isn't installed (or not loaded yet)
-                return False, None
-            _LOGGER.warning("Restart-free update of %s failed: %s", domain, err)
-            return False, f"couldn't load it in place ({err}); restart Home Assistant"
-        _LOGGER.info("Loaded %s into Home Assistant without a restart", domain)
+        for domain in layout.domains:
+            try:
+                await self._hass.reload_integration(domain)
+            except HomeAssistantError as err:
+                if err.code == "unknown_command":  # the helper isn't installed (or not loaded yet)
+                    return False, None
+                _LOGGER.warning("Restart-free update of %s failed: %s", domain, err)
+                return False, f"couldn't load it in place ({err}); restart Home Assistant"
+            _LOGGER.info("Loaded %s into Home Assistant without a restart", domain)
         return True, None
 
     async def _check_core_version(self, manifest: HacsManifest) -> None:

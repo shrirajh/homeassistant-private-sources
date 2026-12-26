@@ -103,12 +103,15 @@ class Targets:
 class Plan:
     category: Category
     files: list[tuple[Path, Path]]
-    swap_root: Path | None = None
+    #: Directories that are replaced as a whole, all of them or none.
+    swap_roots: tuple[Path, ...] = ()
     resource_url: str | None = None
     addon_slug: str | None = None
     domain: str | None = None
     persistent_directory: str | None = None
     domains: tuple[str, ...] = ()
+    #: Where to look for what a directory is to keep, if that is not just the one before it.
+    keep_from: dict[Path, tuple[Path, ...]] = field(default_factory=dict)
 
     @property
     def destinations(self) -> list[Path]:
@@ -175,7 +178,7 @@ def _integration(staging: Path, manifest: HacsManifest, targets: Targets) -> Pla
         return Plan(
             Category.INTEGRATION,
             [(p, root / p.relative_to(staging)) for p in _walk(staging)],
-            swap_root=root,
+            swap_roots=(root,),
             domain=domain,
             persistent_directory=manifest.persistent_directory,
             domains=(domain,),
@@ -196,8 +199,7 @@ def _integration(staging: Path, manifest: HacsManifest, targets: Targets) -> Pla
     return Plan(
         Category.INTEGRATION,
         files,
-        # Only a single domain can be swapped atomically as one directory.
-        swap_root=components / domains[0].name if len(domains) == 1 else None,
+        swap_roots=tuple(components / d.name for d in domains),
         domain=domains[0].name,
         persistent_directory=manifest.persistent_directory,
         domains=tuple(d.name for d in domains),
@@ -242,7 +244,7 @@ def _plugin(staging: Path, repo_name: str, manifest: HacsManifest, targets: Targ
     return Plan(
         Category.PLUGIN,
         files,
-        swap_root=root,
+        swap_roots=(root,),
         resource_url=f"/local/community/{repo_name}/{entry}",
     )
 
@@ -290,7 +292,7 @@ def _appdaemon(staging: Path, repo_name: str, manifest: HacsManifest, targets: T
     return Plan(
         Category.APPDAEMON,
         [(p, root / p.relative_to(source)) for p in _walk(source)],
-        swap_root=root,
+        swap_roots=(root,),
     )
 
 
@@ -299,7 +301,7 @@ def _addon(staging: Path, repo_name: str, targets: Targets) -> Plan:
     files = [(p, root / p.relative_to(staging)) for p in _walk(staging)]
     if not files:
         raise ContentError("repository is empty")
-    return Plan(Category.ADDON, files, swap_root=root, addon_slug=repo_name)
+    return Plan(Category.ADDON, files, swap_roots=(root,), addon_slug=repo_name)
 
 
 def plan(
