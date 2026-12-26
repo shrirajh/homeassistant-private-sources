@@ -72,6 +72,16 @@ export interface HelperStatus {
   running_version: string | null;
 }
 
+export interface Certificate {
+  fingerprint: string;
+  title: string;
+  subject: string;
+  issuer: string;
+  not_after: string;
+  /** Whether the running Home Assistant trusts it; null when that is not known. */
+  trusted: boolean | null;
+}
+
 export interface InstallResult {
   files: number;
   domain: string | null;
@@ -234,6 +244,13 @@ export const api = {
       request<Repo>(`api/repos/${id}/age-exceptions`, "POST", { sha, note }),
     removeException: (id: string, sha: string) =>
       request<Repo>(`api/repos/${id}/age-exceptions/${sha}`, "DELETE"),
+  },
+
+  certificates: {
+    list: () => request<Certificate[]>("api/certificates"),
+    add: (pem: string) => request<Certificate[]>("api/certificates", "POST", { pem }),
+    remove: (fingerprint: string) =>
+      request<Certificate[]>(`api/certificates/${fingerprint}`, "DELETE"),
   },
 
   hosts: {

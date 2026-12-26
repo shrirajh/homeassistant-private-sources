@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Trusted certificates** (Settings): add the authority that signs the certificates of your own
+  servers, and Home Assistant trusts it at once and at every start. After an update of Home
+  Assistant this no longer takes a second restart. If one could not be loaded, a repair notice says
+  so. Needs the helper 1.2.0.
+
 ## 0.5.0
 
 - The helper (1.1.0) notices when Home Assistant stops responding for about five seconds and

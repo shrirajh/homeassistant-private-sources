@@ -61,7 +61,13 @@ async def hass(tmp_path: Path, code: Path):
 @pytest.fixture
 async def extension(hass: HomeAssistant, code: Path):
     it = host.Extension(
-        hass, "shaker", code, silence=1.0, ping_every=0.1, remote=("homeassistant.util.ssl",)
+        hass,
+        "shaker",
+        code,
+        silence=1.0,
+        ping_every=0.1,
+        remote=("homeassistant.util.ssl",),
+        environment=lambda room: {"PSM_TEST_ROOM": str(room)},
     )
     yield it
     await it.async_stop()

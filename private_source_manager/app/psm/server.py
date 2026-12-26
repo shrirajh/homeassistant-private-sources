@@ -11,9 +11,11 @@ from pathlib import Path
 from aiohttp import web
 
 from . import __version__, api
+from .certificates import Certificates
 from .config import Settings
 from .content import Targets
 from .context import (
+    CERTIFICATES,
     CREDENTIALS,
     DB,
     GIT,
@@ -115,6 +117,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[REPOS] = repos
     app[UPDATER] = updater
     app[HELPER] = Helper(hass, targets)
+    app[CERTIFICATES] = Certificates(hass, targets)
 
     background: list[asyncio.Task[None]] = []
     if settings.auto_lock_minutes > 0:

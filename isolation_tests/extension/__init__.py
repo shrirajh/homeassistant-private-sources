@@ -57,6 +57,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
     @callback
     def freeze(_call: ServiceCall) -> None:
+        assert os.path.isdir(os.environ["PSM_TEST_ROOM"])
         hass.loop.call_soon(spin)
 
     hass.services.async_register(DOMAIN, "freeze", freeze)

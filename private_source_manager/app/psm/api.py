@@ -10,8 +10,19 @@ from typing import Any
 
 from aiohttp import web
 
+from .certificates import CertificateError, UnknownCertificate
 from .content import Category, ContentError
-from .context import CREDENTIALS, GIT, HASS, HELPER, REPOS, SETTINGS, UPDATER, VAULT
+from .context import (
+    CERTIFICATES,
+    CREDENTIALS,
+    GIT,
+    HASS,
+    HELPER,
+    REPOS,
+    SETTINGS,
+    UPDATER,
+    VAULT,
+)
 from .credentials import CredentialInUse, CredentialKind, UnknownCredential
 from .gitops import Auth, GitError, HostKeyUnknown
 from .hass import HomeAssistantError
@@ -60,6 +71,10 @@ async def error_middleware(request: web.Request, handler: Handler) -> web.Stream
         return web.json_response({"error": str(err), "code": "InvalidKeyMaterial"}, status=400)
     except UnknownRepository as err:
         return web.json_response({"error": str(err), "code": "UnknownRepository"}, status=404)
+    except UnknownCertificate as err:
+        return web.json_response({"error": str(err), "code": "UnknownCertificate"}, status=404)
+    except CertificateError as err:
+        return web.json_response({"error": str(err), "code": "CertificateError"}, status=400)
     except ContentError as err:
         return web.json_response({"error": str(err), "code": "ContentError"}, status=400)
     except TooYoung as err:
@@ -466,6 +481,35 @@ async def install_helper(request: web.Request) -> web.Response:
     return web.json_response(await helper.status())
 
 
+async def _certificates(request: web.Request, applied: dict[str, Any] | None) -> web.Response:
+    """What there is, and whether the running Home Assistant trusts it. Null is not known."""
+    found = await asyncio.to_thread(request.app[CERTIFICATES].list)
+    trusted = (applied or {}).get("trusted")
+    return web.json_response(
+        [
+            {**one, "trusted": None if trusted is None else one["fingerprint"] in trusted}
+            for one in found
+        ]
+    )
+
+
+async def list_certificates(request: web.Request) -> web.Response:
+    return await _certificates(request, await request.app[CERTIFICATES].apply())
+
+
+async def add_certificate(request: web.Request) -> web.Response:
+    payload = await body(request)
+    certificates = request.app[CERTIFICATES]
+    await asyncio.to_thread(certificates.add, field(payload, "pem"))
+    return await _certificates(request, await certificates.apply())
+
+
+async def remove_certificate(request: web.Request) -> web.Response:
+    certificates = request.app[CERTIFICATES]
+    await asyncio.to_thread(certificates.remove, request.match_info["fingerprint"])
+    return await _certificates(request, await certificates.apply())
+
+
 async def restart_core(request: web.Request) -> web.Response:
     await request.app[HASS].restart_core()
     return web.json_response({"restarting": True})
@@ -508,3 +552,6 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/core/restart", restart_core)
     app.router.add_get("/api/helper", helper_status)
     app.router.add_post("/api/helper/install", install_helper)
+    app.router.add_get("/api/certificates", list_certificates)
+    app.router.add_post("/api/certificates", add_certificate)
+    app.router.add_delete("/api/certificates/{fingerprint}", remove_certificate)

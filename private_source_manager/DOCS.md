@@ -79,6 +79,25 @@ It only watches: nothing is interrupted, disabled or restarted. The integration 
 one that was running, which is nearly always the cause but not always the one at fault. A
 compiled library that blocks the whole interpreter also blocks the helper, and is not reported.
 
+## Trusted certificates
+
+Servers of your own may have certificates from an authority of your own, which nobody else
+trusts. Add the authority's certificate under **Settings → Trusted certificates** (the text that
+begins with `-----BEGIN CERTIFICATE-----`, never its key), and Home Assistant's connections accept
+what it has signed.
+
+The helper loads it into the running Home Assistant, there and then and at every start, so an
+update of Home Assistant needs no second restart. It also goes into the container's own store, for
+programs and libraries that read it there. Certificates are kept as files in `psm_certificates/`
+in the configuration directory, and so are part of Home Assistant's backups.
+
+An integration that connects before the helper has started may fail its first attempt; Home
+Assistant tries again by itself. One you remove stays trusted until the next start. An integration
+that makes TLS contexts of its own from a fixed list, instead of using Home Assistant's, is not
+affected by any of this.
+
+Whoever holds an authority's key can pass for any server, so add only one you know.
+
 ## Credentials
 
 Each repository gets its own credential, so one leak exposes one repository.

@@ -1,6 +1,13 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { ApiError, api, type HelperStatus, type HostKey, type Info } from "../api";
+import {
+  ApiError,
+  api,
+  type Certificate,
+  type HelperStatus,
+  type HostKey,
+  type Info,
+} from "../api";
 import { base, tokens } from "../styles";
 
 @customElement("psm-settings-view")
@@ -15,10 +22,21 @@ export class SettingsView extends LitElement {
   @state() private scanned: HostKey[] = [];
   @state() private scannedHost = "";
   @state() private helper?: HelperStatus;
+  @state() private certificates?: Certificate[];
+  @state() private removing = "";
 
   connectedCallback() {
     super.connectedCallback();
     void this.loadHelper();
+    void this.loadCertificates();
+  }
+
+  private async loadCertificates() {
+    try {
+      this.certificates = await api.certificates.list();
+    } catch {
+      this.certificates = undefined;
+    }
   }
 
   private async loadHelper() {
@@ -69,6 +87,31 @@ export class SettingsView extends LitElement {
               </div>
             `
           : nothing}
+      </div>
+
+      <div class="card">
+        <h2>Trusted certificates</h2>
+        <p class="hint">
+          For servers of your own whose certificates come from an authority of your own. Home
+          Assistant trusts it at once, and at every start, also after an update. Whoever holds the
+          key of an authority can pass for any server, so add only one you know.
+        </p>
+        ${this.certificates?.map((one) => this.certificate(one))}
+        <form @submit=${this.onCertificate}>
+          <label>
+            <span>Certificate of the authority (PEM)</span>
+            <textarea
+              name="pem"
+              rows="5"
+              required
+              spellcheck="false"
+              placeholder="-----BEGIN CERTIFICATE-----"
+            ></textarea>
+          </label>
+          <div class="actions">
+            <button class="primary" ?disabled=${this.busy} type="submit">Trust it</button>
+          </div>
+        </form>
       </div>
 
       <div class="card">
@@ -127,6 +170,67 @@ export class SettingsView extends LitElement {
         </dl>
       </div>
     `;
+  }
+
+  private certificate(one: Certificate) {
+    const until = new Date(one.not_after);
+    const soon = until.getTime() - Date.now() < 60 * 86_400_000;
+    return html`
+      <div style="margin:14px 0">
+        <h3>${one.title}</h3>
+        <dl style="margin-top:8px">
+          <dt>Fingerprint</dt>
+          <dd class="mono" style="overflow-wrap:anywhere">${one.fingerprint}</dd>
+          <dt>Valid until</dt>
+          <dd>${until.toLocaleDateString()}${soon ? " (soon)" : nothing}</dd>
+          <dt>Home Assistant</dt>
+          <dd>
+            ${one.trusted === null
+              ? "will trust it once the helper is up to date and has started"
+              : one.trusted
+                ? "trusts it"
+                : "does not trust it, see its log"}
+          </dd>
+        </dl>
+        <div class="actions">
+          ${this.removing === one.fingerprint
+            ? html`<button
+                  class="danger"
+                  ?disabled=${this.busy}
+                  @click=${() => this.onRemoveCertificate(one)}
+                >
+                  Remove ${one.title}
+                </button>
+                <button @click=${() => (this.removing = "")}>Keep it</button>`
+            : html`<button ?disabled=${this.busy} @click=${() => (this.removing = one.fingerprint)}>
+                Remove
+              </button>`}
+        </div>
+      </div>
+    `;
+  }
+
+  private onCertificate(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.target as HTMLFormElement;
+    const pem = String(new FormData(form).get("pem") ?? "");
+    void this.run(async () => {
+      const before = new Set(this.certificates?.map((c) => c.fingerprint));
+      this.certificates = await api.certificates.add(pem);
+      const added = this.certificates.filter((c) => !before.has(c.fingerprint));
+      this.notice = added.length
+        ? `Added ${added.map((c) => c.title).join(", ")}`
+        : "That one was here already";
+      form.reset();
+    });
+  }
+
+  private onRemoveCertificate(one: Certificate) {
+    void this.run(async () => {
+      this.certificates = await api.certificates.remove(one.fingerprint);
+      this.removing = "";
+      this.notice = `Removed ${one.title}. Home Assistant stops trusting it at its next start.`;
+    });
   }
 
   private async run(action: () => Promise<void>) {

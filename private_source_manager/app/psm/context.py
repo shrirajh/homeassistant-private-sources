@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
+from .certificates import Certificates
 from .config import Settings
 from .credentials import CredentialStore
 from .db import Database
@@ -27,3 +28,4 @@ INSTALLER: web.AppKey[Installer] = web.AppKey("installer", Installer)
 REPOS: web.AppKey[RepositoryStore] = web.AppKey("repos", RepositoryStore)
 UPDATER: web.AppKey[Updater] = web.AppKey("updater", Updater)
 HELPER: web.AppKey[Helper] = web.AppKey("helper", Helper)
+CERTIFICATES: web.AppKey[Certificates] = web.AppKey("certificates", Certificates)

@@ -10,7 +10,8 @@ Only for integrations whose repository opts in (psm.json: {"hot_reload": true}):
 start must be undone by unloading their config entries. If any step fails the helper says so and a
 restart does the rest.
 
-It also watches for freezes, and writes down which integration was running (see freeze.py)."""
+It also watches for freezes, and writes down which integration was running (see freeze.py), and has
+Home Assistant trust the certificate authorities that the add-on keeps (see certificates.py)."""
 
 from __future__ import annotations
 
@@ -30,10 +31,11 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.translation import async_invalidate_translations
 
+from .certificates import async_apply as async_apply_certificates
 from .freeze import FreezeWatch, unfinished
 
 DOMAIN = "psm_reloader"
-VERSION = "1.1.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
+VERSION = "1.2.0"  # keep in step with manifest.json; the add-on compares it with the copy it ships
 
 FREEZES = "psm_freezes"  # in the configuration directory
 
@@ -45,10 +47,13 @@ class ReloadError(Exception):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # Before anything else in here: others are starting too, and may want to connect.
+    await async_apply_certificates(hass, DOMAIN)
     state = hass.data.setdefault(DOMAIN, {})
     if not state.get("registered"):
         websocket_api.async_register_command(hass, ws_info)
         websocket_api.async_register_command(hass, ws_reload)
+        websocket_api.async_register_command(hass, ws_certificates)
         state.update(registered=True, lock=asyncio.Lock())
     state["active"] = True
     await _watch_for_freezes(hass, entry)
@@ -116,6 +121,16 @@ async def ws_reload(
             return
     _LOGGER.info("Reloaded %s (%s) without a restart", result["domain"], result["version"])
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/certificates"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_certificates(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Trust what the add-on keeps now, and say which of them are."""
+    connection.send_result(msg["id"], {"trusted": await async_apply_certificates(hass, DOMAIN)})
 
 
 async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str, Any]:

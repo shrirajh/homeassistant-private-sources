@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+import os
 import signal
 import socket
 import subprocess
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
@@ -49,10 +51,14 @@ class Extension:
         self, hass: HomeAssistant, domain: str, code: Path, *, policy: Policy | None = None,
         remote: tuple[str, ...] = (), deadline: float = DEADLINE, silence: float = SILENCE,
         ping_every: float = PING_EVERY,
+        environment: Callable[[Path], dict[str, str]] = lambda _room: {},
     ) -> None:  # fmt: skip
         #: Modules whose functions it wants to run in Home Assistant, though its own would do for
         #: most: one that looks into Home Assistant's TLS context, rather than having one.
         self._remote = remote
+        #: What the process finds in its environment besides ours. May leave files in the
+        #: directory it is given.
+        self._environment = environment
         self.hass, self.domain, self.code = hass, domain, code
         self._policy = policy or Policy(
             modules=("homeassistant",),
@@ -102,6 +108,9 @@ class Extension:
             sys.executable, "-c", _BOOT, str(Path(__file__).parents[1]), str(theirs.fileno()),
             self.domain, str(self.code), *self._remote,
         ]  # fmt: skip
+        if self._room is None:
+            self._room = tempfile.TemporaryDirectory(prefix="psm-")
+        more = await self.hass.async_add_executor_job(self._environment, Path(self._room.name))
         with theirs:
             self.process = process = await self.hass.async_add_executor_job(
                 functools.partial(
@@ -110,6 +119,7 @@ class Extension:
                     pass_fds=[theirs.fileno()],
                     stdin=subprocess.DEVNULL,
                     stderr=self._says,
+                    env={**os.environ, **more},
                 )
             )
         link = Link(
@@ -137,8 +147,6 @@ class Extension:
 
     def _web(self) -> tuple[Front, str]:
         """Where this process is to listen. In a directory that nobody else may look into."""
-        if self._room is None:
-            self._room = tempfile.TemporaryDirectory(prefix="psm-")
         path = f"{self._room.name}/{self.process.pid}"
         if self._front is None:
             self._front = Front(self.hass, path)

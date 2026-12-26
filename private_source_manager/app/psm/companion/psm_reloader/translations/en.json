@@ -3,5 +3,11 @@
     "abort": {
       "single_instance_allowed": "The helper is already set up."
     }
+  },
+  "issues": {
+    "certificate_not_trusted": {
+      "title": "A certificate authority is not trusted",
+      "description": "Private Source Manager could not make Home Assistant trust the certificate authority with the fingerprint `{fingerprint}`. Connections to servers that use it will fail.\n\nIf this began with an update of Home Assistant, Private Source Manager probably needs one too. The log says more."
+    }
   }
 }

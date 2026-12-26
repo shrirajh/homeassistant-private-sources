@@ -119,6 +119,10 @@ class HomeAssistant:
         """Ask the helper to load an integration's new code in place (raises when it can't)."""
         return await self._command({"type": "psm_reloader/reload", "domain": domain})
 
+    async def apply_certificates(self) -> dict[str, Any]:
+        """Ask the helper to have Home Assistant trust the certificates there are now."""
+        return await self._command({"type": "psm_reloader/certificates"})
+
     async def create_config_entry(self, domain: str) -> None:
         """Run an integration's config flow (one without questions) to create its entry."""
         result = await self._request(
