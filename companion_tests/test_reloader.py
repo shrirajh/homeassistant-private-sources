@@ -7,7 +7,6 @@ skipped elsewhere.
 
 from __future__ import annotations
 
-import asyncio
 import shutil
 import sys
 import threading
@@ -182,14 +181,16 @@ async def test_watches_for_freezes_while_it_is_set_up(hass: HomeAssistant, tmp_p
     assert "Busy in: custom integration demo" in told["message"]
     assert report.name in told["message"] and "stack" not in told["message"]
 
+    [thread] = watching()
     assert await hass.config_entries.async_unload(entry.entry_id)
-    await asyncio.sleep(0.2)
+    await hass.async_add_executor_job(thread.join, 30)
     assert watching() == []
 
 
 async def test_stops_watching_when_home_assistant_stops(hass: HomeAssistant) -> None:
     await add_helper(hass)
-    assert len(watching()) == 1
+    [thread] = watching()
     hass.bus.async_fire("homeassistant_stop")
-    await asyncio.sleep(0.2)
+    await hass.async_block_till_done()
+    await hass.async_add_executor_job(thread.join, 30)
     assert watching() == []

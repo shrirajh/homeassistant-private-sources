@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import socket
 import statistics
-import time
 import zoneinfo
+from types import SimpleNamespace
 
 import pytest
-from isolation.link import GuestLost, Policy
+from isolation import link as link_module
+from isolation.link import GuestLost, Link, Policy
+
+from conftest import until
 
 pytestmark = pytest.mark.asyncio
 
@@ -70,6 +74,7 @@ class World:
         raise ValueError("on purpose")
 
     async def forever(self):
+        self.colour = "waiting"
         try:
             await asyncio.sleep(60)
         except asyncio.CancelledError:
@@ -84,16 +89,6 @@ class World:
 class Child:
     def __init__(self, parent):
         self.parent = parent
-
-
-async def longest_wait(until) -> float:
-    """How long the host's loop was ever held up while something was going on."""
-    worst, last = 0.0, time.monotonic()
-    while not until():
-        await asyncio.sleep(0.001)
-        now = time.monotonic()
-        worst, last = max(worst, now - last - 0.001), now
-    return worst
 
 
 # --- like Python --------------------------------------------------------------------
@@ -172,13 +167,12 @@ async def test_awaiting_and_cancelling_go_across(guest) -> None:
     assert await it("cancels_the_host", world) == "cancelled" and world.colour == "cancelled"
 
     world.colour = None
-    task = asyncio.create_task(it("cancelled_properly", world))
-    await asyncio.sleep(0.1)
+    task = await it.begin("cancelled_properly", world)
+    await until(lambda: world.colour == "asleep")
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    await asyncio.sleep(0.1)
-    assert world.colour == "cancelled", "the guest had its say on the way out"
+    await until(lambda: world.colour == "cancelled")  # it had its say on the way out
 
 
 async def test_other_threads_of_the_guest_may_ask_too(guest) -> None:
@@ -197,7 +191,7 @@ async def test_callbacks_arrive_in_order(guest) -> None:
 
 async def test_nothing_of_the_guests_runs_in_the_middle_of_its_code(guest) -> None:
     """The host asks while the guest is inside a stretch without an await."""
-    it, world = guest(deadline=20.0), World()  # it waits for the end of that, however slow we are
+    it, world = guest(), World()
     was_inside = await it.link.fetch_async("guest_code", "was_inside")
     atomic = asyncio.create_task(it("atomic", world, 4000))
     seen = []
@@ -210,13 +204,13 @@ async def test_nothing_of_the_guests_runs_in_the_middle_of_its_code(guest) -> No
 async def test_both_asking_at_once_is_not_the_end(guest) -> None:
     it, world = guest(), World()
     make = await it.link.fetch_async("guest_code", "make")
-    busy = asyncio.create_task(it("chatter", world, 0.5))
+    busy = await it.begin("chatter", world, 2000)
     count = 0
     while not busy.done():
         assert make(str(count)).name == str(count)
         count += 1
         await asyncio.sleep(0)
-    assert count > 100 and await busy > 100 and not it.lost
+    assert count and await busy == 2000 and not it.lost
 
 
 async def test_a_request_right_behind_an_answer_is_not_forgotten(guest) -> None:
@@ -237,7 +231,7 @@ async def test_a_request_right_behind_an_answer_is_not_forgotten(guest) -> None:
 
     world.together = together
     await it("ask_and_rest", world)
-    thing = await asyncio.wait_for(await asked, 2)
+    thing = await asyncio.wait_for(await asked, 30)
     assert thing.name == "x" and await it("answer") == "answered"
 
 
@@ -247,10 +241,12 @@ async def test_what_is_no_longer_used_is_let_go(guest) -> None:
     for i in range(200):
         await it("make", str(i))
     gc.collect()
-    for _ in range(3):
-        it.link.ping()
-        await asyncio.sleep(0.05)
-    assert len(it.link._exports) < 10
+
+    def let_go() -> bool:
+        it.link.ping()  # what is no longer used is said along with the next message
+        return len(it.link._exports) < 10
+
+    await until(let_go)
     assert await it("exports") < 20
 
 
@@ -259,9 +255,14 @@ async def test_what_is_no_longer_used_is_let_go(guest) -> None:
 
 async def test_a_guest_that_hangs_does_not_hold_up_the_host(guest) -> None:
     """What happened on 26 December, with a wall in between."""
-    it = guest()
-    hanging = asyncio.create_task(it("spin"))
-    assert await longest_wait(iter([False] * 500 + [True]).__next__) < 0.05
+    it, world = guest(), World()
+    await it("listen", world)
+    hanging = await it.begin("spin")
+    for i in range(1000):
+        world.listeners[0](i)  # nor does calling into it, if the answer is of no interest
+        await asyncio.sleep(0)
+    assert not hanging.done() and not it.lost
+    assert it.link.waited == {}, "at no time did the host stand still for it"
     it.process.kill()
     with pytest.raises(GuestLost):
         await hanging
@@ -270,47 +271,88 @@ async def test_a_guest_that_hangs_does_not_hold_up_the_host(guest) -> None:
 async def test_the_host_stands_still_for_no_longer_than_the_deadline(guest) -> None:
     it = guest(deadline=0.3)
     make = await it.link.fetch_async("guest_code", "make")
-    asyncio.create_task(it("spin")).add_done_callback(lambda t: t.exception())
-    await asyncio.sleep(0.05)
-    began = time.monotonic()
+    hanging = await it.begin("spin")
     with pytest.raises(GuestLost, match=r"No answer within 0\.3 s"):
         make("x")
-    assert 0.25 < time.monotonic() - began < 0.4
     [why] = it.lost
     assert why.startswith("No answer within 0.3 s when asked for a call, by test_link.py:")
-    assert it.process.wait(2) == -9
+    assert it.process.wait(30) == -9
+    with pytest.raises(GuestLost):
+        await hanging
     with pytest.raises(GuestLost):
         make("y")
 
 
-async def test_a_callback_into_a_hanging_guest_costs_the_host_nothing(guest) -> None:
-    it, world = guest(), World()
-    await it("listen", world)
-    asyncio.create_task(it("spin")).add_done_callback(lambda t: t.exception())
-    await asyncio.sleep(0.05)
-    began = time.monotonic()
-    for i in range(1000):
-        world.listeners[0](i)
-    assert time.monotonic() - began < 0.1 and not it.lost
+class Clock:
+    """Stands still, but for what is said to take time."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.monotonic = self.perf_counter = lambda: self.now
+
+
+@pytest.mark.parametrize("how", ["one at a time", "all at once"])
+async def test_a_guest_that_asks_without_end_leaves_the_host_its_time(monkeypatch, how) -> None:
+    """Counted on a clock of our own, for on a real one it would depend on what else the computer
+    is doing."""
+    clock, timers = Clock(), []
+    monkeypatch.setattr(link_module, "time", clock)
+    ours, theirs = socket.socketpair()
+    link = Link(ours, host=True, share=0.005)
+    link._loop = SimpleNamespace(
+        call_later=lambda after, what: timers.append(after), remove_reader=link._loop.remove_reader
+    )
+    served = 0
+
+    class Thing:
+        @property
+        def slow(self) -> int:
+            nonlocal served
+            served += 1
+            clock.now += 0.001
+            return 1
+
+    ident = link._export(Thing())[1]
+    question = [link_module._CALL, 2, 2, link_module._GET, ident, "slow"]
+    link._reply = lambda *_answer: None
+
+    def read() -> None:
+        # The next one is there as soon as we look, however often we do.
+        if how == "one at a time" and not link._frames:
+            link._frames.append(question)
+
+    link._read = read
+    link._frames.extend([question] * (3 if how == "one at a time" else 1000))
+    for turn in range(1, 4):
+        link._drain()
+        assert served == 6 * turn, "its share of 5 ms, and the one that went over"
+        assert timers == [pytest.approx(0.006)] * turn, "and the others get as much"
+        assert link._draining, "until then, what comes in waits"
+        clock.now += 0.006
+    link._read = lambda: None
+    link.close("The test is over")
+    theirs.close()
 
 
 @pytest.mark.parametrize("how", ["flood", "flood_without_waiting"])
-async def test_a_guest_that_asks_without_end_leaves_the_host_its_time(guest, how: str) -> None:
-    it, world = guest(), World()
-    flood = asyncio.create_task(it(how, world, 1.0))
-    assert await longest_wait(flood.done) < 0.05
-    assert await flood > 100
+async def test_a_flood_is_answered_all_the_same(guest, how: str) -> None:
+    it, turns = guest(), 0
+    flood = await it.begin(how, World(), 5000)
+    while not flood.done():
+        await asyncio.sleep(0)
+        turns += 1
+    assert await flood == 5000 and turns and not it.lost
 
 
 async def test_a_guest_that_dies_is_noticed_at_once(guest) -> None:
     it, world = guest(), World()
-    waiting = asyncio.create_task(it("cancelled_properly", world))
-    await asyncio.sleep(0.1)
+    waiting = await it.begin("cancelled_properly", world)
+    await until(lambda: world.colour == "asleep")
     it.process.kill()
-    began = time.monotonic()
     with pytest.raises(GuestLost):
         await waiting
-    assert time.monotonic() - began < 0.1 and len(it.lost) == 1
+    [why] = it.lost
+    assert "ended" in why or "gone" in why, "by the end of the connection, not by its silence"
 
 
 @pytest.mark.parametrize(
@@ -340,7 +382,7 @@ async def test_nonsense_ends_the_guest_and_not_the_host(guest) -> None:
     await it("make", "x")
     raw = await it.link.fetch_async("guest_code", "raw")
     raw(b"\x05\x00\x00\x00\xc1\xc1\xc1\xc1\xc1")
-    await asyncio.sleep(0.2)
+    await until(lambda: it.lost)
     assert len(it.lost) == 1 and "Nonsense" in it.lost[0]
 
 

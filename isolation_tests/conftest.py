@@ -74,6 +74,14 @@ async def main():""",
     return context.wrap_socket(plain, server_side=True), process
 
 
+async def until(true, within: float = 30.0) -> None:
+    """Wait for something that has to happen. How long that takes says something about the
+    computer, and only that it never does says something about the code."""
+    async with asyncio.timeout(within):
+        while not true():
+            await asyncio.sleep(0.005)
+
+
 class Guest:
     def __init__(self, link: Link, process: subprocess.Popen) -> None:
         self.link, self.process = link, process
@@ -85,6 +93,15 @@ class Guest:
         from isolation.link import _INVOKE
 
         return await self.link._ask_async(_INVOKE, function._psm_id, args, {})
+
+    async def begin(self, name: str, *args) -> asyncio.Task:
+        """The same, and it has been sent when this returns. What is asked after it is served
+        after it."""
+        function = await self.link.fetch_async("guest_code", name)
+        from isolation.link import _INVOKE
+
+        asking = self.link._ask_async(_INVOKE, function._psm_id, args, {})
+        return asyncio.eager_task_factory(asyncio.get_running_loop(), asking)
 
 
 @pytest.fixture
@@ -108,7 +125,8 @@ async def guest():
             process.send_signal(signal.SIGKILL)
 
         options.setdefault("policy", Policy(modules=("collections",)))
-        options.setdefault("deadline", 1.0)
+        # So long that only a real standstill gets there. What the deadline does has its own test.
+        options.setdefault("deadline", 20.0)
         it = Guest(
             Link(
                 ours,

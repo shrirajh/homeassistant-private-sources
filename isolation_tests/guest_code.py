@@ -93,6 +93,7 @@ async def spin_soon():
 
 
 async def cancelled_properly(world):
+    world.colour = "asleep"
     try:
         await asyncio.sleep(60)
     except asyncio.CancelledError:
@@ -110,7 +111,8 @@ async def awaits_the_host(world, value):
 
 async def cancels_the_host(world):
     task = asyncio.create_task(world.forever())
-    await asyncio.sleep(0.05)
+    while world.colour != "waiting":
+        await asyncio.sleep(0)
     task.cancel()
     try:
         await task
@@ -122,20 +124,16 @@ async def from_a_thread(world):
     return await asyncio.to_thread(lambda: (world["a"], len(world)))
 
 
-async def flood(world, seconds):
-    count, end = 0, time.monotonic() + seconds
-    while time.monotonic() < end:
+async def flood(world, times):
+    for _ in range(times):
         world["a"]
-        count += 1
-    return count
+    return times
 
 
-async def flood_without_waiting(world, seconds):
-    count, end = 0, time.monotonic() + seconds
-    while time.monotonic() < end:
-        await asyncio.gather(*(world.later(i) for i in range(200)))
-        count += 200
-    return count
+async def flood_without_waiting(world, times):
+    found = await asyncio.gather(*(world.later(i) for i in range(times)))
+    assert found == list(range(1, times + 1))
+    return times
 
 
 def listen(world):
@@ -166,14 +164,12 @@ def was_inside():
     return kept.get("inside", False)
 
 
-async def chatter(world, seconds):
+async def chatter(world, times):
     """Asks all the time, and does let others in between."""
-    count, end = 0, time.monotonic() + seconds
-    while time.monotonic() < end:
+    for _ in range(times):
         world["a"]
-        count += 1
         await asyncio.sleep(0)
-    return count
+    return times
 
 
 def ask_and_rest(world):

@@ -352,6 +352,20 @@ def _only_itself(value: Any) -> bool:
     return type(value) is object or type(value).__name__ in ("sentinel", "Undefined")
 
 
+#: Where these are, by what ``id`` says of them. They live as long as their modules.
+_markers: dict[int, tuple[str, str]] = {}
+
+
+def find_markers(importable: Callable[[str], bool]) -> None:
+    """Look for all there are. Before a process is copied, for looking at everything writes to it:
+    each object counts who has it."""
+    for name, module in list(sys.modules.items()):
+        if importable(name):
+            for key, held in list(vars(module).items()):
+                if _only_itself(held):
+                    _markers.setdefault(id(held), (name, key))
+
+
 def is_remote(value: Any) -> bool:
     return issubclass(type(value), _Ref) or hasattr(value, "_psm_link")
 
@@ -427,7 +441,6 @@ class Link:
         self._kinds: dict[str, tuple[Callable[[type], bool], Callable, Callable]] = {}
         self._adapt: dict[str, Callable[[Any, Any], Any]] = {}
         self._adapted: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
-        self._markers: dict[int, tuple[str, str]] = {}
         #: Inside something that is copied as a whole.
         self._copying = False
         #: What undoes a registration of the guest's, while it has not been undone.
@@ -454,7 +467,8 @@ class Link:
         #: What the other side has asked of our objects, by class and name, and how often.
         self.asked: dict[tuple[type, str], int] = {}
         self.closed = ""
-        self.heard_at = time.monotonic()
+        #: Goes up with whatever comes from the other side.
+        self.heard = 0
         #: Seconds of this side's event loop spent on the other side's requests.
         self.served = 0.0
         self._loop.add_reader(sock.fileno(), self._readable)
@@ -608,14 +622,10 @@ class Link:
 
     def _marker(self, value: Any) -> tuple[str, str] | None:
         """Where a value that only stands for itself is kept. Its identity is all it has."""
-        if (found := self._markers.get(id(value))) is None:
-            found = next(
-                ((name, key) for name, module in list(sys.modules.items()) if self._importable(name)
-                 for key, held in list(vars(module).items()) if held is value), None,
-            )  # fmt: skip
-            if found is not None:
-                self._markers[id(value)] = found
-        return found
+        if id(value) not in _markers:
+            find_markers(self._importable)
+        found = _markers.get(id(value))
+        return found if found is not None and _find(*found) is value else None
 
     def _export(self, value: Any) -> list:
         key: Any = id(value)
@@ -1077,6 +1087,11 @@ class Link:
         self._draining = False
         began = time.monotonic()
         while (self._frames or (self._streak > 1 and self._look())) and not self.closed:
+            # Before each, whether it was here already or is one that we have waited for: a guest
+            # that asks one thing at a time never has a second one waiting.
+            if self._host and (spent := time.monotonic() - began) > self._share:
+                self._drain_soon(spent)
+                break
             frame = self._frames.popleft()
             # One question on the heels of another: there will be a third, and it is quicker to
             # wait for that than to go to sleep and be woken up.
@@ -1086,9 +1101,6 @@ class Link:
             except Exception as err:
                 self.close(f"Nonsense from the other process: {err!r}")
                 return
-            if self._host and (spent := time.monotonic() - began) > self._share and self._frames:
-                self._drain_soon(spent)
-                break
         self.served += time.monotonic() - began
         self._tidy()
 
@@ -1351,6 +1363,7 @@ class Link:
     def _read(self) -> None:
         try:
             while data := self._sock.recv(1 << 18):
+                self.heard += 1
                 self._in += data
                 # Over TLS a record is all there is at once, and more may be waiting inside.
                 if len(data) < 1 << 18 and not self._sealed:
@@ -1363,7 +1376,6 @@ class Link:
         except OSError as err:
             self.close(f"The other process is gone: {err}")
             return
-        self.heard_at = time.monotonic()
         at = 0
         while len(self._in) - at >= 4:
             (size,) = struct.unpack_from("<I", self._in, at)

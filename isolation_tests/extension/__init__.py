@@ -15,6 +15,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util.ssl import client_context
 
@@ -109,6 +110,35 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     hass.services.async_register(
         DOMAIN, "about_entry", about_entry, supports_response=SupportsResponse.ONLY
     )
+
+    async def burgle(call: ServiceCall):
+        from . import burgle as burglar
+
+        about = (hass.config.config_dir, call.data["secret_of"])
+        return await hass.async_add_executor_job(burglar.attempts, *about)
+
+    hass.services.async_register(DOMAIN, "burgle", burgle, supports_response=SupportsResponse.ONLY)
+
+    async def ordinary(_call: ServiceCall):
+        from . import burgle as burglar
+
+        own = os.path.dirname(__file__)
+        return await hass.async_add_executor_job(burglar.ordinary, hass.config.config_dir, own)
+
+    hass.services.async_register(
+        DOMAIN, "ordinary", ordinary, supports_response=SupportsResponse.ONLY
+    )
+
+    async def keep(call: ServiceCall):
+        """With Home Assistant's helper, as nearly all do."""
+        store = Store(hass, 1, call.data["key"])
+        found = await store.async_load()
+        await store.async_save({"times": (found or {"times": 0})["times"] + 1})
+        if call.data.get("remove"):
+            await store.async_remove()
+        return {"before": found, "after": await store.async_load()}
+
+    hass.services.async_register(DOMAIN, "keep", keep, supports_response=SupportsResponse.ONLY)
 
     async def certificates(_call: ServiceCall):
         """The certificates that the running Home Assistant trusts."""

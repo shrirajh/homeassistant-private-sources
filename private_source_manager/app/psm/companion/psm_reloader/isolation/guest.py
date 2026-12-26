@@ -1,5 +1,7 @@
 """One extension, in a process of its own.
 
+``prepare`` is what all of them have in common, done once in the process that they are copies of.
+
 It gets a real ``HomeAssistant``: the event loop, tasks and executor are this process's, while the
 states, services, bus, registries and configuration are those of the main process. The extension's
 code is the ordinary code, imported under its ordinary name."""
@@ -14,13 +16,14 @@ import importlib
 import importlib.machinery
 import inspect
 import logging
+import os
 import signal
 import socket
 import sys
 import types
 from typing import Any
 
-from .link import Link, _kind_of
+from .link import Link, _kind_of, find_markers
 from .shared import importable, teach
 
 # Classes are the same everywhere and are used here, for extensions make subclasses of them.
@@ -52,22 +55,26 @@ _LOCAL = ("homeassistant.components.http.ban",
 _wanted: frozenset[str] = frozenset()
 
 
+def _public(name: str) -> bool:
+    return not name.startswith("_")
+
+
 def _is_remote(module: str) -> Any:
     if module in _wanted:
-        return lambda n: not n.startswith("_")
+        return _public
     if module in _LOCAL or module.startswith("custom_components"):
         return None
     if module in _REMOTE_FUNCTIONS:
         return _REMOTE_FUNCTIONS[module]
     parts = module.split(".")
     if parts[:2] == ["homeassistant", "components"] and len(parts) > 2:
-        return lambda n: not n.startswith("_")
+        return _public
     if (
         parts[:2] == ["homeassistant", "helpers"]
         and len(parts) == 3
         and parts[2] in _REMOTE_HELPERS
     ):
-        return lambda n: not n.startswith("_")
+        return _public
     return None
 
 
@@ -89,13 +96,10 @@ def _is_provider(value: Any) -> bool:
 class _Finder:
     """Puts the functions of the main process where a module's own would be."""
 
-    def __init__(self, link: Link) -> None:
-        self._link = link
-
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
-        remote = _is_remote(name)
-        if remote is None:
+        if not name.startswith("homeassistant."):
             return None
+        remote = _is_remote(name)
         spec = importlib.machinery.PathFinder.find_spec(name, path)
         if spec is None or spec.loader is None:
             return None
@@ -103,37 +107,121 @@ class _Finder:
 
         def exec_module(module: types.ModuleType) -> None:
             run(module)
-            for key, found in list(vars(module).items()):
-                if type(found) is types.FunctionType and found.__module__ == name and remote(key):
-                    setattr(module, key, self._stub(name, key, found))
+            if remote is not None:
+                _replace(module, remote)
+            for value in vars(module).values():
+                if isinstance(value, type) and "_dataclass" in vars(value):
+                    _descriptions[value._dataclass] = value
 
         spec.loader.exec_module = exec_module
         return spec
 
-    def _stub(self, module: str, name: str, local: types.FunctionType) -> types.FunctionType:
-        link, there = self._link, None
 
-        def original() -> Any:
-            nonlocal there
-            if there is None:
-                there = link.fetch(module, name)
-            return there
+#: Classes that make instances of another one, by that one, which has no name of its own.
+_descriptions: dict[type, type] = {}
 
-        if _kind_of(local) == "c":
 
-            async def remote(*args: Any, **kwargs: Any) -> Any:
-                return await original()(*args, **kwargs)
-        else:
+def _replace(module: types.ModuleType, remote: Any) -> None:
+    for key, found in list(vars(module).items()):
+        if (type(found) is types.FunctionType and found.__module__ == module.__name__
+                and not hasattr(found, "_psm_import") and remote(key)):  # fmt: skip
+            setattr(module, key, _stub(module.__name__, key, found))
 
-            def remote(*args: Any, **kwargs: Any) -> Any:
-                return original()(*args, **kwargs)
 
-        remote.__name__, remote.__qualname__ = name, name
-        remote.__module__, remote.__doc__ = module, local.__doc__
-        if getattr(local, "_hass_callback", False):
-            remote._hass_callback = True
-        remote._psm_import = (module, name)
-        return remote
+def _stub(module: str, name: str, local: types.FunctionType) -> types.FunctionType:
+    there = None
+
+    def original() -> Any:
+        nonlocal there
+        if there is None:
+            there = runtime.link.fetch(module, name)
+        return there
+
+    if _kind_of(local) == "c":
+
+        async def remote(*args: Any, **kwargs: Any) -> Any:
+            return await original()(*args, **kwargs)
+    else:
+
+        def remote(*args: Any, **kwargs: Any) -> Any:
+            return original()(*args, **kwargs)
+
+    remote.__name__, remote.__qualname__ = name, name
+    remote.__module__, remote.__doc__ = module, local.__doc__
+    if getattr(local, "_hass_callback", False):
+        remote._hass_callback = True
+    remote._psm_import = (module, name)
+    return remote
+
+
+def _bridge_signals() -> None:
+    """Signals of the extension to itself stay here, which is nearly all of them.
+
+    Were they sent round through the main process, it would have to wait for us each time.
+    Those from elsewhere come in, and it is told of ours, without anybody waiting."""
+    from homeassistant.helpers import dispatcher
+
+    connect, send = dispatcher.async_dispatcher_connect, dispatcher.async_dispatcher_send_internal
+    listening: dict[Any, int] = {}
+
+    def connect_here(hass: Any, signal: Any, target: Any) -> Any:
+        if not listening.get(signal):
+
+            def relay(*args: Any) -> None:
+                send(hass, signal, *args)
+
+            relay._hass_callback = True
+            runtime.signals.connect(signal, relay)
+        listening[signal] = listening.get(signal, 0) + 1
+        stop = connect(hass, signal, target)
+
+        def disconnect() -> None:
+            stop()
+            listening[signal] -= 1
+            if not listening[signal]:
+                runtime.signals.disconnect(signal)
+
+        return disconnect
+
+    def send_here(hass: Any, signal: Any, *args: Any) -> None:
+        send(hass, signal, *args)
+        runtime.link.tell(runtime.signals.send, signal, *args)
+
+    connect_here._hass_callback = send_here._hass_callback = True
+    dispatcher.async_dispatcher_connect = connect_here
+    dispatcher.async_dispatcher_send_internal = send_here
+
+
+def _bridge_files() -> None:
+    """What ``helpers.storage`` keeps is with everybody's credentials, in a directory that is not
+    to be seen from here. So Home Assistant reads and writes it, once it knows whose it is."""
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import storage
+    from homeassistant.util.json import JSON_DECODE_EXCEPTIONS, json_loads
+
+    class Io(storage._FileStoreIO):
+        async def async_load(self) -> Any:
+            found = await runtime.files.async_load(self._key)
+            try:
+                return {} if found is None else json_loads(found)
+            except JSON_DECODE_EXCEPTIONS as err:  # said in the way that has it put aside
+                raise HomeAssistantError(f"Error while loading {self.path}: {err}") from err
+
+        async def async_write(self, mode: str, json_data: str | bytes) -> None:
+            await runtime.files.async_write(
+                self._key, self._private, self._atomic_writes, mode, json_data
+            )
+
+        async def async_move_corrupt(self, postfix: str) -> str:
+            return await runtime.files.async_move_corrupt(self._key, postfix)
+
+        async def async_remove(self) -> None:
+            await runtime.files.async_remove(self._key)
+
+        def async_invalidate_cache(self) -> None: ...
+
+    Io.__name__ = Io.__qualname__ = "_FileStoreIO"
+    storage._FileStoreIO = Io
 
 
 class _Data(dict):
@@ -149,16 +237,22 @@ class _Data(dict):
     def __missing__(self, key: Any) -> Any:
         if self._here(key):
             raise KeyError(key)
-        return self._there[key]
+        return self._there.get(key)
 
     def __contains__(self, key: Any) -> bool:
-        return super().__contains__(key) or (not self._here(key) and key in self._there)
+        return super().__contains__(key) or (not self._here(key) and self._there.has(key))
 
     def __setitem__(self, key: Any, value: Any) -> None:
         if self._here(key):
             super().__setitem__(key, value)
         else:
-            self._there[key] = value
+            self._there.set(key, value)
+
+    def __delitem__(self, key: Any) -> None:
+        if self._here(key):
+            super().__delitem__(key)
+        else:
+            self._there.pop(key)
 
     def get(self, key: Any, default: Any = None) -> Any:
         try:
@@ -273,52 +367,14 @@ class Runtime:
     def __init__(self, link: Link, domain: str) -> None:
         self.link, self.domain = link, domain
         self.hass: Any = None
-
-    def _bridge_signals(self, there: Any) -> None:
-        """Signals of the extension to itself stay here, which is nearly all of them.
-
-        Were they sent round through the main process, it would have to wait for us each time.
-        Those from elsewhere come in, and it is told of ours, without anybody waiting."""
-        from homeassistant.helpers import dispatcher
-
-        connect, send = (
-            dispatcher.async_dispatcher_connect,
-            dispatcher.async_dispatcher_send_internal,
-        )
-        listening: dict[Any, int] = {}
-
-        def connect_here(hass: Any, signal: Any, target: Any) -> Any:
-            if not listening.get(signal):
-
-                def relay(*args: Any) -> None:
-                    send(hass, signal, *args)
-
-                relay._hass_callback = True
-                there.connect(signal, relay)
-            listening[signal] = listening.get(signal, 0) + 1
-            stop = connect(hass, signal, target)
-
-            def disconnect() -> None:
-                stop()
-                listening[signal] -= 1
-                if not listening[signal]:
-                    there.disconnect(signal)
-
-            return disconnect
-
-        def send_here(hass: Any, signal: Any, *args: Any) -> None:
-            send(hass, signal, *args)
-            self.link.tell(there.send, signal, *args)
-
-        connect_here._hass_callback = send_here._hass_callback = True
-        dispatcher.async_dispatcher_connect = connect_here
-        dispatcher.async_dispatcher_send_internal = send_here
+        self.signals: Any = None
+        self.files: Any = None
 
     async def async_begin(
         self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
-        mirror: Any,
+        files: Any, data: Any, mirror: Any,
     ) -> None:  # fmt: skip
-        self._bridge_signals(signals)  # before anything imports what this replaces
+        self.signals, self.files = signals, files
         from homeassistant import config_entries, core
         from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
 
@@ -344,9 +400,7 @@ class Runtime:
         self.hass = hass = GuestHass(config_dir)
         private = {str(v) for m in (aiohttp_client, httpx_client) for k, v in vars(m).items()
                    if k.startswith("DATA_") and isinstance(v, str)}  # fmt: skip
-        hass.data = _Data(
-            self.domain, there.data, frozenset(private | {"storage_manager", "dispatcher"})
-        )
+        hass.data = _Data(self.domain, data, frozenset(private | {"storage_manager", "dispatcher"}))
         for name in ("bus", "services", "config", "config_entries"):
             setattr(hass, name, getattr(there, name))
         hass.states = _States(self.link, there.states, mirror)
@@ -372,6 +426,14 @@ class Runtime:
         """How much is logged is decided in the main process, and may change at any time."""
         for name, level in levels.items():
             logging.getLogger(name or None).setLevel(level)
+
+    def trust(self, authorities: list[str]) -> None:
+        """Contexts are made while Home Assistant's code is loaded, and connections share them."""
+        from homeassistant.util import ssl
+
+        alpn = {v for k, v in vars(ssl).items() if k.startswith("SSL_ALPN_")}
+        for context in (ssl._client_context(c, a) for c in ssl.SSLCipherList for a in alpn):
+            context.load_verify_locations(cadata="\n".join(authorities))
 
     # --- the extension's modules -----------------------------------------------------
 
@@ -519,12 +581,7 @@ class Runtime:
         anybody could find it by."""
         for cls in type(about).__mro__:
             if "_dataclass" not in vars(cls):
-                named = next((c for m in list(sys.modules.values())
-                              if getattr(m, "__name__", "").startswith("homeassistant.")
-                              for c in list(vars(m).values())
-                              if isinstance(c, type) and vars(c).get("_dataclass") is cls),
-                             None)  # fmt: skip
-                if named is None:
+                if (named := _descriptions.get(cls)) is None:
                     continue
                 cls = named
             fields = {f.name: getattr(about, f.name) for f in dataclasses.fields(cls._dataclass)}
@@ -578,21 +635,52 @@ class Runtime:
 runtime: Runtime | None = None
 
 
-def run() -> None:
-    """``python -c "from isolation import guest; guest.run()" FD DOMAIN CODE [MODULE...]``"""
+def prepare(modules: list[str]) -> None:
+    """Before there is an extension: load what it will want of Home Assistant's code."""
+    sys.meta_path.insert(0, _Finder())
+    # Before anything imports what these replace.
+    _bridge_signals()
+    _bridge_files()
+    for name in modules:
+        # Whoever needs what cannot be loaded will find that out, and say so.
+        with contextlib.suppress(Exception):
+            importlib.import_module(name)
+    find_markers(importable)
+
+
+def _compile(code: str) -> None:
+    """In a process that takes the memory for it along when it ends."""
+    if (child := os.fork()) == 0:
+        with contextlib.suppress(Exception):
+            import compileall
+
+            compileall.compile_dir(code, quiet=2)
+        os._exit(0)
+    os.waitpid(child, 0)
+
+
+def work(descriptor: int, domain: str, code: str, wanted: list[str]) -> None:
+    """Be the process of this extension, until Home Assistant is gone or has had enough of it."""
     global runtime, _wanted
-    descriptor, domain, code = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-    _wanted = frozenset(sys.argv[4:])
     # From C, so that it also works when Python no longer gets a turn.
     faulthandler.register(signal.SIGUSR1, all_threads=True)
+    _compile(f"{code}/custom_components/{domain}")
     sys.path.insert(0, code)
+    _wanted = frozenset(wanted)
+    for name in _wanted & sys.modules.keys():
+        # Home Assistant's own code goes on with the one it has.
+        before = sys.modules[name]
+        seen = sys.modules[name] = types.ModuleType(name)
+        vars(seen).update(vars(before))
+        _replace(seen, _public)
+        package, _, last = name.rpartition(".")
+        setattr(sys.modules[package], last, seen)
 
     async def main() -> None:
         global runtime
         over = asyncio.Event()
         link = Link(socket.socket(fileno=descriptor), host=False, importable=importable,
                     lost=lambda _why: over.set())  # fmt: skip
-        sys.meta_path.insert(0, _Finder(link))
         runtime = Runtime(link, domain)
         await over.wait()
 

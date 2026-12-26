@@ -50,6 +50,16 @@ jobs:
             pip install -q --root-user-action=ignore pytest pytest-asyncio &&
             cp -r /repo /tmp/repo && cd /tmp/repo &&
             python3 -m pytest -q -p no:cacheprovider companion_tests'
+      # Privileged, as Home Assistant is on Home Assistant OS: without that, there is nothing to
+      # confine an extension with, and the test that it cannot get out would be skipped.
+      - name: Isolation tests
+        run: |
+          docker run --rm --privileged --entrypoint sh -v "$PWD:/repo:ro" \
+            ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
+            pip install -q --root-user-action=ignore pytest pytest-asyncio msgpack &&
+            cp -r /repo /tmp/repo && cd /tmp/repo &&
+            python3 -m pytest -q -p no:cacheprovider -o asyncio_mode=auto \
+              --rootdir=isolation_tests isolation_tests'
 
   frontend:
     runs-on: ubuntu-latest

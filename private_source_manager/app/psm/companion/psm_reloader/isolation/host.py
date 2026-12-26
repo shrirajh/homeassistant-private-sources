@@ -7,10 +7,8 @@ import contextlib
 import functools
 import inspect
 import logging
-import os
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -30,7 +28,10 @@ from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import dispatcher, entity_platform
 
+from . import confine
+from .files import Files
 from .link import GuestLost, Link, Policy, _find
+from .nursery import Nursery, NurseryError, Worker
 from .shared import importable, teach
 from .web import Front
 
@@ -42,14 +43,43 @@ DEADLINE: Final = 1.0
 SILENCE: Final = 5.0
 PING_EVERY: Final = 1.0
 STARTING: Final = 60.0
+#: Seconds until something that has taken the place of a hidden file is hidden as well.
+LOOK_EVERY: Final = 1.0
 #: Between one restart and the next, for one that keeps dying. After the last, somebody has to look.
 PAUSES: Final = (0.0, 5.0, 30.0)
 #: Seconds after which it counts as having been well.
 WELL: Final = 60.0
 
-_BOOT = "import sys; sys.path.insert(0, sys.argv.pop(1)); from isolation import guest; guest.run()"
-
 _extensions: dict[str, Extension] = {}
+_nursery: Nursery | None = None
+#: Certificate authorities that all of them are to trust besides the usual ones.
+_authorities: list[str] = []
+
+
+def _nursery_of(hass: HomeAssistant) -> Nursery:
+    global _nursery
+    if _nursery is None:
+        _nursery = nursery = Nursery(hass.async_add_executor_job)
+
+        async def look() -> None:
+            while _nursery is nursery:
+                await asyncio.sleep(LOOK_EVERY)
+                try:
+                    await nursery.async_look()
+                except (NurseryError, OSError) as err:
+                    _LOGGER.warning("Could not look after what extensions may see: %s", err)
+
+        hass.async_create_background_task(look(), "psm-look-after")
+    return _nursery
+
+
+@callback
+def async_trust(authorities: list[str]) -> None:
+    """From now on, for those that are running and those to come."""
+    _authorities[:] = authorities
+    for extension in _extensions.values():
+        if authorities and extension.runtime is not None:
+            extension.link.tell(extension.runtime.trust, authorities)
 
 
 class Extension:
@@ -60,7 +90,10 @@ class Extension:
         remote: tuple[str, ...] = (), deadline: float = DEADLINE, silence: float = SILENCE,
         ping_every: float = PING_EVERY,
         environment: Callable[[Path], dict[str, str]] = lambda _room: {},
+        limits: dict[str, list[str]] | None = None,
     ) -> None:  # fmt: skip
+        #: What the system keeps it from. See ``confine.usual``, which is what it is otherwise.
+        self._limits = limits
         #: Modules whose functions it wants to run in Home Assistant, though its own would do for
         #: most: one that looks into Home Assistant's TLS context, rather than having one.
         self._remote = remote
@@ -80,9 +113,10 @@ class Extension:
         self._deadline, self._silence, self._ping_every = deadline, silence, ping_every
         self.link: Link | None = None
         self.runtime: Any = None
-        self.process: subprocess.Popen | None = None
+        self.process: Worker | None = None
         self._starting: asyncio.Task | None = None
         self._pinging: asyncio.TimerHandle | None = None
+        self._ending: set[asyncio.Task] = set()
         self._says: Any = None
         self._setup: tuple | None = None
         self._loaded: set[str] = set()
@@ -116,25 +150,29 @@ class Extension:
 
     async def _start(self) -> Any:
         ours, theirs = socket.socketpair()
-        self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
-        command = [
-            sys.executable, "-c", _BOOT, str(Path(__file__).parents[1]), str(theirs.fileno()),
-            self.domain, str(self.code), *self._remote,
-        ]  # fmt: skip
-        if self._room is None:
-            self._room = tempfile.TemporaryDirectory(prefix="psm-")
-        more = await self.hass.async_add_executor_job(self._environment, Path(self._room.name))
-        with theirs:
-            self.process = process = await self.hass.async_add_executor_job(
-                functools.partial(
-                    subprocess.Popen,
-                    command,
-                    pass_fds=[theirs.fileno()],
-                    stdin=subprocess.DEVNULL,
-                    stderr=self._says,
-                    env={**os.environ, **more},
-                )
-            )
+
+        def prepare() -> tuple[dict, dict[str, str]]:
+            if self._room is None:
+                self._room = tempfile.TemporaryDirectory(prefix="psm-")
+            own = str(self.code / "custom_components" / self.domain)
+            limits = self._limits or confine.usual(self.hass.config.config_dir, self.domain, own)
+            self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
+            return limits, self._environment(Path(self._room.name))
+
+        limits, environment = await self.hass.async_add_executor_job(prepare)
+        try:
+            with theirs:
+                self.process = process = await _nursery_of(self.hass).async_worker(
+                    theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
+                    room=self._room.name, wanted=list(self._remote), limits=limits,
+                    environment=environment,
+                )  # fmt: skip
+        except NurseryError as err:
+            ours.close()
+            self._says.close()
+            raise GuestLost(f"{self.domain} could not be started: {err}") from err
+        if process.missing:
+            _LOGGER.warning("%s is not fully confined: %s", self.domain, "; ".join(process.missing))
         link = Link(
             ours, host=True, policy=self._policy, deadline=self._deadline, importable=importable,
             lost=self._lost,
@@ -153,8 +191,12 @@ class Extension:
                     *self._web(),
                     _logged,
                     self._signals,
+                    Files(self.hass, self.domain),
+                    _Data(self.hass),
                     self._mirror,
                 )
+                if _authorities:
+                    runtime.trust(list(_authorities))
                 teach(link, self.hass)
                 self._loaded.clear()
                 if self._setup is not None:
@@ -215,17 +257,23 @@ class Extension:
             self._levels.update(changed)
             runtime._psm_link.tell(runtime.set_levels, changed)
 
-    def _ping(self, link: Link) -> None:
+    def _ping(self, link: Link, heard: int = -1, missed: int = 0) -> None:
+        """Ask for a sign of life, and see whether there was one since the last time.
+
+        Counted, and not read off a clock. If Home Assistant itself was held up, or the whole
+        machine, then a lot of time has gone by in which nobody here could have heard anything."""
         if link.closed:
             return
-        silent = time.monotonic() - link.heard_at
-        if silent > self._silence:
+        missed = missed + 1 if link.heard == heard else 0
+        if (silent := missed * self._ping_every) >= self._silence:
             link.close(f"Not responding for {silent:.0f} s")
             return
         link.ping()
         if self.runtime is not None:
             self._tell_levels(self.runtime)
-        self._pinging = self.hass.loop.call_later(self._ping_every, self._ping, link)
+        self._pinging = self.hass.loop.call_later(
+            self._ping_every, self._ping, link, link.heard, missed
+        )
 
     @callback
     def _lost(self, why: str) -> None:
@@ -246,7 +294,11 @@ class Extension:
                 entry._on_unload[:] = [f for f in entry._on_unload
                                        if getattr(f, "_psm_link", None) is not link]  # fmt: skip
         if process is not None:
-            self.hass.async_add_executor_job(self._end, process, says, why, self.stopping)
+            ending = self.hass.async_create_background_task(
+                self._end(process, says, why, self.stopping), f"psm-end-{self.domain}"
+            )
+            self._ending.add(ending)
+            ending.add_done_callback(self._ending.discard)
         if self.stopping:
             return
 
@@ -270,22 +322,27 @@ class Extension:
             if entry is not None and entry.state is ConfigEntryState.LOADED and not self.stopping:
                 self.hass.config_entries.async_schedule_reload(ident)
 
-    def _end(self, process: subprocess.Popen, says: Any, why: str, wanted: bool) -> None:
-        """Kill it, having asked what it was doing. In a thread."""
-        if process.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                if not wanted:
-                    process.send_signal(signal.SIGUSR1)
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        process.wait(0.2)
-                process.kill()
-        code = process.wait()
-        with says:
-            says.seek(0)
-            said = says.read().decode("utf-8", "replace")[-8000:]
+    async def _end(self, worker: Worker, says: Any, why: str, wanted: bool) -> None:
+        """Kill it, having asked what it was doing."""
+
+        def kill() -> None:
+            if not wanted and not worker.ended():
+                worker.send_signal(signal.SIGUSR1)
+                worker.ended(0.2)
+            worker.send_signal(signal.SIGKILL)
+            worker.ended(5.0)
+
+        def said() -> str:
+            with says:
+                says.seek(0)
+                return says.read().decode("utf-8", "replace")[-8000:]
+
+        await self.hass.async_add_executor_job(kill)
+        code = await worker.async_forget()
+        words = await self.hass.async_add_executor_job(said)
         if not wanted:
             _LOGGER.error(
-                "%s was ended (%s, exit %s). Its last words:\n%s", self.domain, why, code, said
+                "%s was ended (%s, exit %s). Its last words:\n%s", self.domain, why, code, words
             )
 
     async def async_renew(self) -> None:
@@ -309,9 +366,15 @@ class Extension:
             self.link.close("Home Assistant is stopping")
         if self._front is not None:
             self._front.close()
+        if self._ending:
+            await asyncio.wait(self._ending)
         if self._room is not None:
             await self.hass.async_add_executor_job(self._room.cleanup)
         _extensions.pop(self.domain, None)
+        global _nursery
+        if not _extensions and _nursery is not None:
+            nursery, _nursery = _nursery, None
+            await self.hass.async_add_executor_job(nursery.close)
 
     # --- standing in for its modules ------------------------------------------------------
 
@@ -452,6 +515,28 @@ class _IsolatedOptions(OptionsFlow):
 #: Handed a request of the main process's web server, which is of no use in another. Home
 #: Assistant's own way of doing it asks for one picture after another.
 _NOT_OVER_THERE = frozenset({"handle_async_mjpeg_stream"})
+
+
+class _Data:
+    """``hass.data``, by the entry. All at once would mean every integration's, and their code."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._data = hass.data
+
+    def has(self, key: Any) -> bool:
+        return key in self._data
+
+    def get(self, key: Any) -> Any:
+        return self._data[key]
+
+    def set(self, key: Any, value: Any) -> None:
+        self._data[key] = value
+
+    def setdefault(self, key: Any, value: Any) -> Any:
+        return self._data.setdefault(key, value)
+
+    def pop(self, key: Any, *default: Any) -> Any:
+        return self._data.pop(key, *default)
 
 
 class _Signals:

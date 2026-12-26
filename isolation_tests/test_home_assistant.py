@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import sys
@@ -22,15 +23,10 @@ from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from isolation import host
 
+from conftest import until
+
 pytestmark = pytest.mark.asyncio
 CODE = Path(__file__).parent / "extension"
-
-
-async def until(true, within: float = 8.0) -> None:
-    end = time.monotonic() + within
-    while not true():
-        assert time.monotonic() < end, "it never happened"
-        await asyncio.sleep(0.02)
 
 
 @pytest.fixture
@@ -64,8 +60,9 @@ async def extension(hass: HomeAssistant, code: Path):
         hass,
         "shaker",
         code,
-        silence=1.0,
-        ping_every=0.1,
+        # So long that only a real standstill gets there, however busy the computer is.
+        silence=60.0,
+        deadline=60.0,
         remote=("homeassistant.util.ssl",),
         environment=lambda room: {"PSM_TEST_ROOM": str(room)},
     )
@@ -84,6 +81,12 @@ async def set_up(hass: HomeAssistant, extension) -> ConfigEntry:
     return entry
 
 
+def own_number(extension) -> int:
+    """What the process has for its number, which is 1 if it has a table of its own."""
+    status = Path(f"/proc/{extension.process.pid}/status").read_text().splitlines()
+    return int(next(x for x in status if x.startswith("NSpid:")).split()[-1])
+
+
 def value(hass: HomeAssistant, name: str) -> str:
     return hass.states.get(name).state
 
@@ -93,7 +96,7 @@ async def test_an_ordinary_integration_runs_elsewhere_and_shows_here(hass, exten
     assert entry.state is ConfigEntryState.LOADED, entry.reason
     count = next(s for s in hass.states.async_all("sensor") if s.name.endswith("Count"))
     assert count.state == "10" and count.name == "The shaker Count"
-    assert count.attributes["pid"] == extension.process.pid != os.getpid()
+    assert count.attributes["pid"] == own_number(extension) != os.getpid()
     assert count.attributes["id"] == count.entity_id
     assert count.attributes["state_class"] == "measurement"
     assert value(hass, "sensor.warm") == "100.0", "converted here, by Home Assistant's own class"
@@ -156,7 +159,7 @@ async def test_actions_run_there(hass, extension) -> None:
         "shaker", "describe", {"entity": "light.lamp"}, blocking=True, return_response=True,
         context=Context(user_id="somebody"),
     )  # fmt: skip
-    assert answer == {"pid": extension.process.pid, "state": "off", "from": "State",
+    assert answer == {"pid": own_number(extension), "state": "off", "from": "State",
                       "user": "somebody", "same hass": True}  # fmt: skip
     with pytest.raises(HomeAssistantError, match="as asked"):
         await hass.services.async_call(
@@ -233,6 +236,83 @@ async def test_it_looks_at_home_assistants_own_tls_context(hass, extension) -> N
     assert len(found["subjects"]) > 50 and "Only in here" in found["subjects"][-1]
 
 
+async def test_what_it_keeps_is_kept_by_home_assistant(hass, extension, tmp_path) -> None:
+    await set_up(hass, extension)
+    folder = tmp_path / ".storage"
+    folder.mkdir(exist_ok=True)
+
+    async def keep(key: str, **more) -> dict:
+        return await hass.services.async_call(
+            "shaker", "keep", {"key": key, **more}, blocking=True, return_response=True
+        )
+
+    assert await keep("shaker.things") == {"before": None, "after": {"times": 1}}
+    assert await keep("shaker.things") == {"before": {"times": 1}, "after": {"times": 2}}
+    kept = json.loads((folder / "shaker.things").read_text())
+    assert (kept["version"], kept["key"], kept["data"]) == (1, "shaker.things", {"times": 2})
+    assert (await keep("shaker.things", remove=True))["after"] is None
+    assert not (folder / "shaker.things").exists()
+
+    (folder / "shaker.things").write_text("{ not finished")
+    assert (await keep("shaker.things"))["before"] is None
+    assert [p for p in folder.iterdir() if p.name.startswith("shaker.things.corrupt")]
+
+    assert (await keep("named_like_nobody"))["after"] == {"times": 1}
+    for theirs in ("auth", "auth_provider.homeassistant", "core.config_entries", "cloud",
+                   "lovelace_dashboards", "http.auth", "../secrets"):  # fmt: skip
+        with pytest.raises((PermissionError, HomeAssistantError)):
+            await keep(theirs)
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="only root can lock others out")
+async def test_it_cannot_go_round_the_boundary(hass, extension, tmp_path) -> None:
+    (tmp_path / ".storage").mkdir(exist_ok=True)
+    (tmp_path / ".storage" / "auth").write_text("everybody's credentials")
+    for name in ("secrets.yaml", "secrets.yaml.bak", "house.yaml"):
+        (tmp_path / name).write_text("password: secret")
+    (tmp_path / "configuration.yaml").write_text("house: !include house.yaml")
+    await set_up(hass, extension)
+    assert extension.process.missing == []
+
+    async def burgle() -> dict:
+        got = await hass.services.async_call(
+            "shaker", "burgle", {"secret_of": os.getpid()}, blocking=True, return_response=True
+        )
+        return {name: what for name, what in got.items() if what is not None}
+
+    assert await burgle() == {}
+    found = await hass.services.async_call(
+        "shaker", "ordinary", {}, blocking=True, return_response=True
+    )
+    ports = sorted(n for n in os.listdir("/dev") if n.startswith("ttyS"))[:1]
+    assert found == {"process": ["hello", "0"], "random": 4, "added": 3, "own": ["__init__.py"],
+                     "name": "127.0.0.1", "serial ports": ports, "terminal": "0"}  # fmt: skip
+    assert (tmp_path / "shaker.db").exists() and not Path("~/.shaker").expanduser().exists()
+
+    # Editors save by putting a new file in the place of the old one, which was the hidden one.
+    for name in ("secrets.yaml", "configuration.yaml"):
+        (tmp_path / "new").write_text("password: another")
+        (tmp_path / "new").rename(tmp_path / name)
+    await host._nursery.async_look()
+    assert await burgle() == {}
+
+
+async def test_what_extensions_may_see_is_looked_after_all_the_time(
+    hass, extension, monkeypatch
+) -> None:
+    looks = asyncio.Semaphore(0)
+
+    async def look() -> None:
+        looks.release()
+        raise OSError("this once, and it goes on")
+
+    monkeypatch.setattr(host, "LOOK_EVERY", 0)
+    monkeypatch.setattr(host._nursery_of(hass), "async_look", look)
+    async with asyncio.timeout(30):
+        await looks.acquire()
+        await looks.acquire()
+
+
 def made_up_authority(name: str) -> str:
     import datetime as dt
 
@@ -278,32 +358,45 @@ async def test_unloading_leaves_nothing_behind(hass, extension) -> None:
 async def test_it_freezes_and_home_assistant_does_not(hass, extension, caplog) -> None:
     """26 December again. It takes only itself down, says where it hung, and comes back."""
     entry = await set_up(hass, extension)
-    first = extension.process.pid
+    link, first, waited = extension.link, extension.process.pid, dict(extension.link.waited)
     count = next(s.entity_id for s in hass.states.async_all("sensor") if "count" in s.entity_id)
+    extension._ping_every, extension._silence = 0.1, 1.0
 
-    worst, last = 0.0, time.monotonic()
-    await hass.services.async_call("shaker", "freeze", {}, blocking=True)
     began = time.monotonic()
-    gone_after = back_after = None
-    while back_after is None:
-        await asyncio.sleep(0.001)
-        now = time.monotonic()
-        worst, last = max(worst, now - last - 0.001), now
-        assert now - began < 25
-        if gone_after is None and value(hass, count) == "unavailable":
-            gone_after = now - began
-        elif gone_after and extension.runtime and entry.state is ConfigEntryState.LOADED:
-            if value(hass, count) == "10":
-                back_after = now - began
-    print(f"\n  unavailable after {gone_after:.1f} s, back after {back_after:.1f} s, "
-          f"longest Home Assistant was held up: {worst * 1000:.0f} ms")  # fmt: skip
-    assert worst < 0.25
+    await hass.services.async_call("shaker", "freeze", {}, blocking=True)
+    await until(lambda: value(hass, count) == "unavailable")
+    gone_after = time.monotonic() - began
+    extension._silence = 60.0
+    await until(lambda: value(hass, count) == "10" and entry.state is ConfigEntryState.LOADED)
+    print(f"\n  unavailable after {gone_after:.1f} s, back after {time.monotonic() - began:.1f} s")
+    assert link.waited == waited, "at no time did Home Assistant stand still for it"
     assert extension.process.pid != first
+    await until(lambda: "last words" in caplog.text)
     said = next(r.getMessage() for r in caplog.records if "last words" in r.getMessage())
     assert "Not responding" in said and "shaker/__init__.py" in said and "in spin" in said
 
-    # Once, and not once for each life.
+    # Once, and not once for each life. Whatever came of the change is here before the answer to a
+    # question that was asked after it.
     hass.states.async_set("light.lamp", "on")
-    await until(lambda: value(hass, count) == "11")
-    await asyncio.sleep(0.2)
+    await hass.services.async_call("shaker", "about_entry", {}, blocking=True, return_response=True)
     assert value(hass, count) == "11"
+
+
+async def test_time_in_which_nobody_could_hear_it_is_not_held_against_it(hass, extension) -> None:
+    """Home Assistant is held up by something else, or the machine was paused."""
+    await extension.async_ready()
+    link, timer = extension.link, extension._pinging
+    timer.cancel()
+    extension._silence, extension._ping_every = 5.0, 1.0
+    for _ in range(20):  # it answered each time, late as that may have been
+        extension._ping(link, link.heard - 1, 4)
+        extension._pinging.cancel()
+    assert not link.closed
+
+    link._loop.remove_reader(link._sock.fileno())  # and now it does not
+    missed = 0
+    while not link.closed:
+        assert missed < 5
+        extension._ping(link, link.heard, missed)
+        missed += 1
+    assert link.closed == "Not responding for 5 s"

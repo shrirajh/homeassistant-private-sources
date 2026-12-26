@@ -1,0 +1,373 @@
+"""What the system itself keeps an extension from, whatever its code tries.
+
+The boundary in ``link`` decides what an extension may ask of Home Assistant. Its process could
+still go round that: open the files with everybody's credentials, look into Home Assistant's memory,
+write to the disk itself, or change the code that Home Assistant runs next time. So it gets a
+process table and mounts of its own, no capabilities, no way back to any, and a filter on the calls
+that nothing ordinary makes. What an extension ordinarily does with files goes on working: it may
+write in the configuration directory, but not to what Home Assistant takes its orders from.
+
+This is no protection from a page. What an extension puts into Home Assistant's frontend runs in the
+browser of whoever looks at it, with their rights.
+
+Runs in the new process, between the fork and the extension's first line, with nothing imported that
+would not be there anyway. It needs to be root with ``CAP_SYS_ADMIN``, as Home Assistant is in its
+container on Home Assistant OS. Where it is not, it does what it can and says what is missing."""
+
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import glob
+import os
+import platform
+import re
+import resource
+import stat
+import struct
+import sys
+from pathlib import Path
+from typing import Any, Final
+
+_libc = ctypes.CDLL(None, use_errno=True)
+
+_MS_NOSUID, _MS_NODEV, _MS_NOEXEC = 2, 4, 8
+_MS_BIND, _MS_REC, _MS_PRIVATE = 4096, 16384, 1 << 18
+_AT_FDCWD, _AT_RECURSIVE = -100, 0x8000
+_NEWNS, _NEWIPC, _NEWPID = 0x20000, 0x8000000, 0x20000000
+#: The same everywhere. Not every Python has functions for them, for it depends on the system that
+#: it was compiled on.
+_SYS_PIDFD_SEND_SIGNAL, _SYS_PIDFD_OPEN, _SYS_MOUNT_SETATTR = 424, 434, 442
+_PR_SET_NO_NEW_PRIVS, _PR_SET_SECCOMP, _PR_CAPBSET_DROP, _PR_SET_DUMPABLE = 38, 22, 24, 4
+_PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL = 47, 4
+_CAPS: Final = {
+    "chown": 0, "dac_override": 1, "fowner": 3, "net_bind_service": 10, "net_admin": 12,
+    "net_raw": 13,
+}  # fmt: skip
+
+#: Never of use to an extension, and each of them a way out or a way in.
+_REFUSED: Final = {
+    "x86_64": {
+        "ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311, "mount": 165,
+        "umount2": 166, "pivot_root": 155, "chroot": 161, "setns": 308, "unshare": 272,
+        "open_tree": 428, "move_mount": 429, "fsopen": 430, "fsmount": 432, "mount_setattr": 442,
+        "init_module": 175, "finit_module": 313, "delete_module": 176, "kexec_load": 246,
+        "kexec_file_load": 320, "bpf": 321, "perf_event_open": 298, "userfaultfd": 323,
+        "add_key": 248, "request_key": 249, "keyctl": 250, "open_by_handle_at": 304,
+        "reboot": 169, "swapon": 167, "swapoff": 168, "acct": 163, "quotactl": 179,
+        "settimeofday": 164, "clock_settime": 227, "clock_adjtime": 305, "sethostname": 170,
+        "setdomainname": 171, "iopl": 172, "ioperm": 173, "io_uring_setup": 425,
+    },
+    "aarch64": {
+        "ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271, "mount": 40,
+        "umount2": 39, "pivot_root": 41, "chroot": 51, "setns": 268, "unshare": 97,
+        "open_tree": 428, "move_mount": 429, "fsopen": 430, "fsmount": 432, "mount_setattr": 442,
+        "init_module": 105, "finit_module": 273, "delete_module": 106, "kexec_load": 104,
+        "kexec_file_load": 294, "bpf": 280, "perf_event_open": 241, "userfaultfd": 282,
+        "add_key": 217, "request_key": 218, "keyctl": 219, "open_by_handle_at": 265,
+        "reboot": 142, "swapon": 224, "swapoff": 225, "acct": 89, "quotactl": 60,
+        "settimeofday": 170, "clock_settime": 112, "clock_adjtime": 266, "sethostname": 161,
+        "setdomainname": 162, "io_uring_setup": 425,
+    },
+}  # fmt: skip
+_ARCH: Final = {"x86_64": (0xC000003E, 56), "aarch64": (0xC00000B7, 220)}  # audit number, clone
+_CLONE3: Final = 435
+_NEW_ANYTHING: Final = 0x7E020000  # every CLONE_NEW* there is, bar the one that is a signal number
+
+
+def _call(name: str, *args: Any) -> int:
+    if (answer := getattr(_libc, name)(*args)) < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, f"{name}: {os.strerror(code)}")
+    return answer
+
+
+def _system_call(number: int, *args: Any) -> int:
+    numbers = [ctypes.c_long(a) if isinstance(a, int) else a for a in (number, *args)]
+    return _call("syscall", *numbers)
+
+
+def hold(pid: int) -> int:
+    """A descriptor for this very process, which goes on meaning it when the number is reused."""
+    return _system_call(_SYS_PIDFD_OPEN, pid, 0)
+
+
+def send_signal(held: int, number: int) -> None:
+    _system_call(_SYS_PIDFD_SEND_SIGNAL, held, number, None, 0)
+
+
+def _mount(what: str, where: str, kind: str | None, flags: int, data: str | None = None) -> None:
+    _call(
+        "mount", what.encode(), where.encode(), kind and kind.encode(), ctypes.c_ulong(flags),
+        data and data.encode(),
+    )  # fmt: skip
+
+
+def own_namespaces() -> bool:
+    """Before a fork, whose child is then the first process in a table of its own."""
+    try:
+        _call("unshare", _NEWNS | _NEWPID | _NEWIPC)
+    except OSError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------- files --
+
+#: Always there. Which others an extension gets is a matter of ``devices``.
+_DEVICES: Final = ("null", "zero", "full", "random", "urandom", "tty")
+#: What the kernel lets the superuser do through files, capabilities or not.
+_KERNEL: Final = ("/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus", "/proc/fs")
+_KERNELS_OWN: Final = ("/proc/kcore", "/proc/keys", "/proc/timer_list", "/proc/kmsg",
+                       "/proc/scsi", "/sys/firmware")  # fmt: skip
+
+
+def usual(config: str, domain: str, own: str) -> dict[str, list[str]]:
+    """What an ordinary extension is confined to. ``own`` is where its code is.
+
+    Patterns, looked at each time, for files come and go."""
+    return {
+        "writable": [config, "/media", "/share", "/tmp", "/var/tmp"],  # noqa: S108
+        "readonly": [f"{config}/custom_components", f"{config}/deps", f"{config}/python_scripts",
+                     f"{config}/psm_*", *_orders(Path(config), domain)],
+        "own": [own],
+        "hidden": [f"{config}/.storage", f"{config}/.cloud", f"{config}/secrets.yaml*",
+                   f"{config}/home-assistant_v2.db*", f"{config}/backups", "/backup",
+                   *_private_keys(),
+                   # Ways to the Supervisor, and to the machine underneath.
+                   "/run/s6", "/run/os", "/run/dbus", "/run/supervisor", "/run/docker.sock"],
+        "devices": ["tty[A-Z]*", "serial", "video*", "media*", "dri", "snd", "i2c-*", "gpiochip*",
+                    "spidev*"],
+        # Files on a network drive may be anybody's. What is out of bounds is so by the mounts.
+        "keep": ["chown", "dac_override", "fowner", "net_bind_service"],
+    }  # fmt: skip
+
+
+def _orders(config: Path, domain: str) -> list[str]:
+    """The files that Home Assistant's configuration is made of, bar those of the extension."""
+    found, look = [], [config / "configuration.yaml"]
+    while look:
+        path = look.pop()
+        if str(path) in found or path.name.startswith((domain, "secrets.")):
+            continue
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            if path.is_dir():
+                look += path.glob("**/*.yaml")
+            elif path.is_file() and config in path.parents:
+                names = re.findall(r"!include(?:_dir_\w+)?\s+(\S+)", path.read_text("utf-8"))
+                look += [path.parent / name.strip("\"'") for name in names]
+            found.append(str(path))
+    return found
+
+
+def _private_keys() -> list[str]:
+    found = []
+    for path in Path("/ssl").glob("**/*"):
+        with contextlib.suppress(OSError):
+            if path.is_file() and b"PRIVATE KEY-----" in path.read_bytes()[: 1 << 16]:
+                found.append(str(path))
+    return found
+
+
+def _each(patterns: list[str]) -> list[str]:
+    return sorted({f for p in patterns for f in glob.glob(p, include_hidden=True)})
+
+
+def _allow_writing(path: str, allowed: bool, *, below: bool = False) -> None:
+    """Of a mount, and not of what it shows."""
+    change = struct.pack("QQQQ", 0 if allowed else 1, 1 if allowed else 0, 0, 0)
+    flags = _AT_RECURSIVE if below else 0
+    _system_call(_SYS_MOUNT_SETATTR, _AT_FDCWD, path.encode(), flags, change, len(change))
+
+
+def _cover(path: str, room: str) -> None:
+    """Put something there that is empty and stays so."""
+    cover = f"{room}/empty/{'directory' if os.path.isdir(path) else 'file'}"
+    _mount(cover, path, None, _MS_BIND)
+    _allow_writing(path, False)
+
+
+def _keep(path: str, *, writable: bool) -> None:
+    _mount(path, path, None, _MS_BIND | _MS_REC)
+    _allow_writing(path, writable, below=True)
+
+
+def _devices(patterns: list[str], root: str) -> dict[str, tuple]:
+    """Every device meant by these, with what it takes to make another one like it."""
+    found: dict[str, tuple] = {}
+    look = [f for p in patterns for f in glob.glob(p, root_dir=root)]
+    while look:
+        name = look.pop()
+        path = f"{root}/{name}"
+        with contextlib.suppress(OSError):
+            about = os.lstat(path)
+            if stat.S_ISDIR(about.st_mode):
+                look += [f"{name}/{inside}" for inside in os.listdir(path)]
+            elif stat.S_ISLNK(about.st_mode):
+                found[name] = ("link", os.readlink(path))
+            elif stat.S_ISCHR(about.st_mode):  # and no disk, whatever it is called
+                found[name] = ("device", about.st_mode, about.st_rdev, about.st_uid, about.st_gid)
+    return found
+
+
+def _make_devices(wanted: dict[str, tuple], root: str) -> None:
+    for name, (kind, *how) in wanted.items():
+        path = f"{root}/{name}"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        if kind == "link":
+            os.symlink(how[0], path)
+        else:
+            os.mknod(path, how[0], how[1])
+            os.chown(path, how[2], how[3])
+            os.chmod(path, stat.S_IMODE(how[0]))  # whatever the umask is
+
+
+def _arrange_devices(patterns: list[str]) -> None:
+    wanted = _devices([*_DEVICES, *patterns], "/dev")
+    _mount("tmpfs", "/dev", "tmpfs", _MS_NOSUID | _MS_NOEXEC, "mode=755,size=64k")
+    _make_devices(wanted, "/dev")
+    for name in ("pts", "shm"):
+        os.mkdir(f"/dev/{name}")
+    _mount("devpts", "/dev/pts", "devpts", _MS_NOSUID | _MS_NOEXEC, "newinstance,ptmxmode=0666")
+    _mount("tmpfs", "/dev/shm", "tmpfs", _MS_NOSUID | _MS_NODEV, "mode=1777")  # noqa: S108
+    for name, target in (("ptmx", "pts/ptmx"), ("fd", "/proc/self/fd"), ("stdin", "fd/0"),
+                         ("stdout", "fd/1"), ("stderr", "fd/2")):  # fmt: skip
+        os.symlink(target, f"/dev/{name}")
+
+
+def arrange(room: str, limits: dict[str, list[str]]) -> None:
+    """The mounts of a process that has its own: what it does not see, and what it cannot change."""
+    _mount("none", "/", None, _MS_REC | _MS_PRIVATE)
+    empty = Path(room) / "empty"
+    with contextlib.suppress(FileExistsError):
+        empty.mkdir()
+        (empty / "directory").mkdir()
+        (empty / "file").touch()
+
+    writable = [p for p in _each([*limits["writable"], room]) if os.access(p, os.W_OK)]
+    _allow_writing("/", False, below=True)
+    for path in writable:
+        _keep(path, writable=True)
+    # A home that outlives nothing, for there is where Python looks for code of the user's.
+    home = os.path.expanduser("~")
+    if not any(p.startswith(home + "/") for p in (sys.prefix, *writable)):
+        os.makedirs(f"{room}/home", exist_ok=True)
+        _mount(f"{room}/home", home, None, _MS_BIND)
+        _allow_writing(home, True)
+    for path in _each(limits["readonly"]):
+        _keep(path, writable=False)
+    for path in _each(limits["own"]):
+        _keep(path, writable=True)
+
+    _arrange_devices(limits["devices"])
+    _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
+    for path in filter(os.path.exists, _KERNEL):
+        _keep(path, writable=False)
+    for path in _each([*limits["hidden"], *_KERNELS_OWN]):
+        _cover(path, room)
+
+
+def watched(limits: dict[str, list[str]]) -> tuple:
+    """Differs from the last time if there is something to be put right again: whoever saves a file
+    may put a new one in its place, and the cover goes with the old one."""
+    files = []
+    for path in _each([*limits["hidden"], *limits["readonly"]]):
+        with contextlib.suppress(OSError):
+            files.append((path, os.stat(path).st_ino))
+    return tuple(files), tuple(sorted(_devices(limits["devices"], "/dev").items()))
+
+
+def put_right(pid: int, room: str, limits: dict[str, list[str]]) -> None:
+    """Do for a process what ``arrange`` would do now. For a process that ends afterwards, for it
+    does not get back from there."""
+    devices = _devices(limits["devices"], "/dev")
+    lines = Path(f"/proc/{pid}/mountinfo").read_text().splitlines()
+    mounted = {line.split()[4].encode().decode("unicode_escape") for line in lines}
+    with open(f"/proc/{pid}/ns/mnt") as mounts:
+        _call("setns", mounts.fileno(), _NEWNS)
+    there = _devices(limits["devices"], "/dev")
+    _make_devices({n: d for n, d in devices.items() if there.get(n) != d}, "/dev")
+    for name in there.keys() - devices.keys():
+        os.unlink(f"/dev/{name}")
+    for path in _each(limits["hidden"]):
+        if os.path.realpath(path) not in mounted:
+            _cover(path, room)
+    for path in _each(limits["readonly"]):
+        if os.path.realpath(path) not in mounted:
+            _keep(path, writable=False)
+
+
+# ------------------------------------------------------------------------ privileges --
+
+
+def _drop_capabilities(keep: list[str]) -> None:
+    kept = {_CAPS[k] for k in keep if k in _CAPS}
+    _libc.prctl(_PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)
+    for number in range(64):
+        if number not in kept and _libc.prctl(_PR_CAPBSET_DROP, number, 0, 0, 0) != 0:
+            break
+    bits = sum(1 << n for n in kept)
+    header = struct.pack("Ii", 0x20080522, 0)
+    data = struct.pack("IIIIII", bits & 0xFFFFFFFF, bits & 0xFFFFFFFF, 0, bits >> 32, bits >> 32, 0)
+    _call("capset", header, data)
+
+
+def _filter_calls() -> bool:
+    machine = platform.machine()
+    if machine not in _REFUSED:
+        return False
+    audit, clone = _ARCH[machine]
+    load, equal, bits, answer = 0x20, 0x15, 0x45, 0x06
+    allow, refuse, unknown = 0x7FFF0000, 0x00050000 | 1, 0x00050000 | 38
+    refused = sorted(set(_REFUSED[machine].values()))
+    program = [
+        (load, 0, 0, 4), (equal, 1, 0, audit), (answer, 0, 0, 0x80000000),
+        (load, 0, 0, 0),
+        # Its flags cannot be looked at, so there is none, and libraries take the older one.
+        (equal, 0, 1, _CLONE3), (answer, 0, 0, unknown),
+    ]  # fmt: skip
+    for number in refused:
+        program += [(equal, 0, 1, number), (answer, 0, 0, refuse)]
+    program += [
+        (equal, 0, 3, clone), (load, 0, 0, 16), (bits, 0, 1, _NEW_ANYTHING), (answer, 0, 0, refuse),
+        (answer, 0, 0, allow),
+    ]  # fmt: skip
+    code = b"".join(struct.pack("HBBI", *line) for line in program)
+    buffer = ctypes.create_string_buffer(code, len(code))
+    whole = struct.pack("HxxxxxxP", len(program), ctypes.addressof(buffer))
+    return _libc.prctl(_PR_SET_SECCOMP, 2, whole, 0, 0) == 0
+
+
+def confine(
+    room: str, limits: dict[str, list[str]], *, apart: bool, files: int = 4096
+) -> list[str]:
+    """All of it, for this process and whatever it starts. Answers with what could not be done.
+
+    ``apart`` says whether it has namespaces of its own."""
+    missing = []
+    with contextlib.suppress(OSError):
+        # If the memory runs out, better this one than Home Assistant.
+        Path("/proc/self/oom_score_adj").write_text("500")
+    if apart:
+        try:
+            arrange(room, limits)
+        except OSError as err:
+            missing.append(f"files and devices stay in reach ({err})")
+    else:
+        missing.append("files, devices and other processes stay in reach (no namespaces)")
+    with contextlib.suppress(OSError, ValueError):
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        _, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+        files = files if most == resource.RLIM_INFINITY else min(files, most)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (files, files))
+    try:
+        _drop_capabilities(limits["keep"])
+    except OSError as err:
+        missing.append(f"capabilities stay ({err})")
+    if _libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        missing.append("may gain privileges")
+    if not _filter_calls():
+        missing.append("system calls are not filtered")
+    return missing
