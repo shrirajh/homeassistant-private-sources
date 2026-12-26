@@ -252,7 +252,8 @@ async def _only_where_it_may(hass, add_on, machine: str | None, there: There | N
 
     for one in ("network", "psm_reloader"):
         assert await async_setup_component(hass, one, {})
-    await add_entry(hass)
+    entry = await add_entry(hass)
+    assert entry.state.value == "loaded", entry.reason
     first = group_of(hass)
     assert first.startswith("psm-") and first in network.groups()
 

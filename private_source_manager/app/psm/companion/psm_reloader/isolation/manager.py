@@ -122,10 +122,16 @@ class Manager:
             return None
 
         # Also one that failed: the new code may be there to mend that.
-        up = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR)
-        entries = [e for e in self._hass.config_entries.async_entries(domain) if e.state in up]
+        up = [ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR]
+        if domain not in self._hass.config.components:
+            up.append(ConfigEntryState.NOT_LOADED)  # it did not get as far as its entries
+        there = self._hass.config_entries.async_entries(
+            domain, include_ignore=False, include_disabled=False
+        )
+        entries = [e for e in there if e.state in up]
         for entry in entries:
-            await self._hass.config_entries.async_unload(entry.entry_id)
+            if entry.state is not ConfigEntryState.NOT_LOADED:
+                await self._hass.config_entries.async_unload(entry.entry_id)
         extension.async_end()
         if not entries and domain in self._hass.config.components:
             # From configuration.yaml. The new process is told of that configuration by itself.

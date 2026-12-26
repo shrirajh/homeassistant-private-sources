@@ -377,6 +377,24 @@ async def test_one_that_is_removed_is_ended(hass, add_on) -> None:
     assert await manager.async_about() == {}
 
 
+async def test_new_files_of_the_helper_wait_for_home_assistant(hass, add_on, caplog) -> None:
+    """They are replaced while it is running. What is running stays, and says why nothing starts."""
+    ours = Path(add_on.config, "custom_components/psm_reloader/isolation/guest.py")
+    add_on.install("1.0.0")
+    assert await async_setup_component(hass, "psm_reloader", {})
+    before = ours.read_bytes()
+    ours.write_bytes(before + b"\n# another version\n")
+    entry = await add_entry(hass)
+    assert entry.state is not ConfigEntryState.LOADED
+    assert "Restart Home Assistant, so that it loads them too" in caplog.text
+    ours.write_bytes(before)
+    await helper().async_reload_integration(hass, "tryout")
+    assert entry.state is ConfigEntryState.LOADED
+    ours.write_bytes(before + b"\n# another version\n")
+    await helper().async_reload_integration(hass, "tryout")
+    assert (await about(hass))["version"] == "1.0.0", "from what was loaded before"
+
+
 async def test_without_what_it_needs_the_helper_does_the_rest(hass, monkeypatch, caplog) -> None:
     """Home Assistant could not install msgpack, say."""
     monkeypatch.setitem(sys.modules, "msgpack", None)

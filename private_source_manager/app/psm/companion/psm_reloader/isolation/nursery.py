@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gc
+import hashlib
 import json
 import os
 import re
@@ -61,6 +62,19 @@ COMMON: Final = (
 )
 
 
+def _files() -> str:
+    """Tells one version of the helper's files from another."""
+    found = hashlib.sha256()
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        found.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return found.hexdigest()
+
+
+#: What this was loaded from. An update of the helper replaces the files while Home Assistant goes
+#: on with what it has loaded, and the two of them need not understand each other.
+_LOADED: Final = _files()
+
+
 # ------------------------------------------------------------------ in that process --
 
 
@@ -94,8 +108,13 @@ def run() -> None:
     control = socket.socket(fileno=int(sys.argv[1]))
     gc.disable()
     guest.prepare(list(COMMON))
+    # What else the copies want of ours. Not earlier: this loads Home Assistant's code, in which
+    # what goes across has to be replaced first.
+    with parts.part("web"):
+        from . import rules, web  # noqa: F401
     become_a_nursery()
-    control.send(json.dumps({"missing": parts.missing}).encode())
+    # Afterwards, so that it is not the same if they were replaced in the meantime.
+    control.send(json.dumps({"missing": parts.missing, "files": _files()}).encode())
     #: With what each of them has of the network, if that is less than everything.
     children: dict[int, network.Group | None] = {}
     while True:
@@ -353,7 +372,14 @@ class Nursery:
         said = await asyncio.get_running_loop().sock_recv(ours, 1 << 16)
         if not said:
             raise NurseryError("The process that loads Home Assistant's code has ended")
-        for name, why in json.loads(said)["missing"].items():
+        said = json.loads(said)
+        if said["files"] != _LOADED:
+            self.close()
+            raise NurseryError(
+                "The files of the update helper have changed since Home Assistant was started. "
+                "Restart Home Assistant, so that it loads them too"
+            )
+        for name, why in said["missing"].items():
             parts.lost(name, why)
 
     async def async_ask(
