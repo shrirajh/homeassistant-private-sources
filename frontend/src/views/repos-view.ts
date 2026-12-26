@@ -275,7 +275,7 @@ export class ReposView extends Acting {
       const held = summary.held_back?.length ?? 0;
       return `Checked ${summary.checked}, ${summary.updates.length} with updates${
         held ? `, ${held} held back by minimum age` : ""
-      }${Object.keys(summary.asking ?? {}).length ? `, ${Object.keys(summary.asking ?? {}).length} asking for more` : ""}${summary.skipped_locked ? `, ${summary.skipped_locked} skipped while locked` : ""}`;
+      }${summary.reading?.length ? `, ${summary.reading.length} being read by an AI before they are installed` : ""}${Object.keys(summary.asking ?? {}).length ? `, ${Object.keys(summary.asking ?? {}).length} asking for more` : ""}${summary.skipped_locked ? `, ${summary.skipped_locked} skipped while locked` : ""}`;
     });
   }
 }

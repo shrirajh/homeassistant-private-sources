@@ -342,10 +342,14 @@ export class AiServer extends LitElement {
             <option value="on" ?selected=${thinking === "on"}>On</option>
           </select>
         </label>
-        <label class="inline" style="margin:4px 0 12px">
+        <label class="inline" style="margin:4px 0 0">
           <input name="always" type="checkbox" .checked=${kept.always} />
           <span>Read everything that I am about to install, and every update that is found, without being asked</span>
         </label>
+        <p class="hint" style="margin:2px 0 12px 24px">
+          Automatic updates then wait until they have been read, and for you if something serious is
+          noted, if a part could not be read, or if the server does not answer.
+        </p>
         <div class="actions">
           <button class="primary" type="submit" ?disabled=${this.busy}>
             ${this.busy ? "Asking the server…" : "Save"}

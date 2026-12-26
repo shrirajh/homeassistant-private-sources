@@ -11,7 +11,7 @@ from .ai import Reviews
 from .config import Settings
 from .credentials import CredentialStore, UnknownCredential
 from .hass import HomeAssistant
-from .repos import AsksForMore, Repo, RepositoryStore
+from .repos import AsksForMore, BeingRead, Repo, RepositoryStore
 from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ class UpdateSummary:
     #: Of those, the ones that Home Assistant has loaded already.
     loaded: list[str] = field(default_factory=list)
     held_back: list[str] = field(default_factory=list)
+    #: To be installed as soon as a language model has read them, unless that speaks against it.
+    reading: list[str] = field(default_factory=list)
     #: Not installed, for they want something that nobody has said they may.
     asking: dict[str, list[str]] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
@@ -42,6 +44,7 @@ class UpdateSummary:
             "upgraded": self.upgraded,
             "loaded": self.loaded,
             "held_back": self.held_back,
+            "reading": self.reading,
             "asking": self.asking,
             "failed": self.failed,
         }
@@ -64,9 +67,18 @@ class Updater:
         self._settings = settings
         self._ai = ai
         self._locked_notice_sent = False
+        self._following: dict[str, asyncio.Task[None]] = {}
+        #: What was told since the last time that all were checked, for a notification replaces the
+        #: one before it, and these come one by one.
+        self._told = UpdateSummary()
+
+    async def close(self) -> None:
+        for task in self._following.values():
+            task.cancel()
+        await asyncio.gather(*self._following.values(), return_exceptions=True)
 
     async def run_once(self) -> UpdateSummary:
-        summary = UpdateSummary()
+        summary = self._told = UpdateSummary()
 
         for repo in self._repos.list():
             if not self._reachable(repo):
@@ -101,7 +113,7 @@ class Updater:
             if self._ai is not None and self._ai.settings()["always"]:
                 # So that there is something to read by the time somebody looks at the update.
                 with contextlib.suppress(Exception):
-                    await self._ai.start(repo.id)
+                    await self._ai.start(repo.id, unasked=True)
             if refreshed.auto_update:
                 await self._auto_update(refreshed, summary)
 
@@ -135,8 +147,17 @@ class Updater:
         return self._vault.available(credential.tier)
 
     async def _auto_update(self, repo: Repo, summary: UpdateSummary) -> None:
+        what = f"{repo.slug} {repo.available_version}"
         try:
-            result = await self._repos.install(repo.id, unattended=True)
+            result = await self._repos.install(
+                repo.id, unattended=True, ask=self._ai.verdict if self._ai is not None else None
+            )
+        except BeingRead:
+            summary.updates.remove(what)
+            summary.reading.append(what)
+            if (task := self._following.get(repo.id)) is None or task.done():
+                self._following[repo.id] = asyncio.create_task(self._when_read(repo.id))
+            return
         except AsksForMore as err:
             summary.asking[f"{repo.slug} {err.version}"] = err.more
             return
@@ -147,7 +168,23 @@ class Updater:
         summary.upgraded.append(repo.slug)
         if result.reloaded:
             summary.loaded.append(repo.slug)
-        summary.updates.remove(f"{repo.slug} {repo.available_version}")
+        summary.updates.remove(what)
+
+    async def _when_read(self, repo_id: str) -> None:
+        """Installs one as soon as it has been read. Not at the next check, which may be hours
+        away."""
+        for _ in range(3):  # another commit may have come in the meantime, which is read as well
+            await self._ai.finished(repo_id)
+            repo = self._repos.get(repo_id)
+            if not repo.auto_update or repo.pinned or not repo.update_available:
+                return  # somebody was faster, or does not want it any more
+            summary, what = self._told, f"{repo.slug} {repo.available_version}"
+            summary.reading = [w for w in summary.reading if not w.startswith(f"{repo.slug} ")]
+            summary.updates.append(what)
+            await self._auto_update(repo, summary)
+            if what not in summary.reading:
+                await self._announce(summary)
+                return
 
     async def _announce(self, summary: UpdateSummary) -> None:
         if not self._hass.available:
@@ -181,8 +218,8 @@ class Updater:
                               for what, more in summary.asking.items())  # fmt: skip
             await self._hass.notify(
                 "Updates that wait for you",
-                "These were not installed. They want something that they were not given, or have "
-                f"something new in their code that somebody should see first:\n{lines}"
+                "These were not installed. They want something that they were not given, or "
+                f"somebody should look at their code first:\n{lines}"
                 "\n\nReview them in the Private Sources panel, and install them if all is well.",
                 "psm_asking",
             )

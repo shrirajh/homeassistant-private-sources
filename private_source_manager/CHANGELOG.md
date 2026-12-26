@@ -28,6 +28,7 @@
 - **An AI can read the code** before you install or update something, if you name a server for that
   (Settings), which can be one of your own. It can only read and report. Its notes are shown next to
   the permission and the line that they are about. It decides nothing and takes nothing back.
+  Automatic updates wait until it has read them, and for you if it notes something serious.
 - **You are told** by Home Assistant itself when an extension may do more than before, and by whom.
   The history is kept.
 - **A folder of its own** for each integration, in place of the one with everybody's configuration.

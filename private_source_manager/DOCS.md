@@ -202,9 +202,9 @@ it. Name a server for that on the **Settings** tab: any that speaks as OpenAI's 
 (`https://ai.example.com/v1`), also one of your own. Without one, nothing of this happens and nothing
 is sent anywhere. **The code goes to that server**, also the code of your private repositories.
 
-It starts when you press the button on the page of an extension or in the review before an
-installation, or by itself, if you want that for everything you are about to install and for updates
-that are found. You can pause it, and it goes on where it was, also after a restart. What it has read
+Once a server is set up, it reads everything you are about to install and every update that is found,
+without being asked. You can turn that off, and start it with the button on the page of an extension
+or in the review before an installation. You can pause it, and it goes on where it was, also after a restart. What it has read
 once is not read again until the file changes. It goes through every file of the extension, and in
 the Python packages through the places where something stands out.
 
@@ -215,6 +215,11 @@ at the line in the source. What they are worth:
   Home Assistant, only the code. It runs in a process that has nothing else.
 - **It decides nothing.** It approves nothing, installs nothing, and cannot take back or hide
   anything that was found without it. If it has nothing to report, that is no proof of anything.
+- **It can hold back an automatic update.** Such an update waits until it has been read, and is
+  installed right after that. It waits for you instead if there is a serious note that the installed
+  version did not have, if there is something new that could not be read, if the AI overlooks what it
+  is tried with, or if the server does not answer. You get a notification that says which. PSM tries
+  again with each check for updates, and you can always install it yourself.
 - **Code can be written to mislead it.** Text in the code that speaks to an AI is searched for without
   it, and it is told to report that. Each time, it is also given a file in which something is plainly
   wrong, without being told. If it overlooks that, or if there is such a text, the page says not to

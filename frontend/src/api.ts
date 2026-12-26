@@ -507,6 +507,7 @@ export interface UpdateSummary {
   updates: string[];
   upgraded: string[];
   held_back?: string[];
+  reading?: string[];
   /** Updates that were not installed because they want more than they were given. */
   asking?: Record<string, string[]>;
   failed: Record<string, string>;

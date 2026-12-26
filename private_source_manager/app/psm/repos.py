@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -107,6 +107,14 @@ class AsksForMore(RepositoryError):
     def __init__(self, slug: str, version: str, more: list[str]) -> None:
         self.slug, self.version, self.more = slug, version, more
         super().__init__(f"{slug} {version} waits for somebody to look at it: {'; '.join(more)}")
+
+
+class BeingRead(RepositoryError):
+    """An update that nobody watches, and that a language model has not been through yet."""
+
+
+#: Says what speaks against a commit of a repository, or that it is ``BeingRead``.
+Ask = Callable[[str, str, Review], Awaitable[list[str]]]
 
 
 def parse_url(url: str) -> tuple[str, str, str]:
@@ -676,11 +684,12 @@ class RepositoryStore:
 
     async def install(
         self, repo_id: str, ref: str | None = None, *, access: dict[str, Any] | None = None,
-        unattended: bool = False,
+        unattended: bool = False, ask: Ask | None = None,
     ) -> InstallResult:  # fmt: skip
         """``access`` is what it may do, by somebody who has seen what it wants. Without that, the
         first install gives it what is no danger to others, and an update that wants more waits.
-        ``unattended``: nobody is there, so one with something odd in it waits as well."""
+        ``unattended``: nobody is there, so one with something odd in it waits as well, and ``ask``
+        is asked about the very commit that would be installed."""
         repo = self.get(repo_id)
         auth = self._auth_for(repo.credential_id)
         await self._git.mirror(repo_id, repo.url, auth)
@@ -710,8 +719,10 @@ class RepositoryStore:
             apart, why_not, review = False, None, None
             if category is Category.INTEGRATION or unattended:
                 review = await self._review(repo, sha, layout, staging)
-            if unattended and (odd := alarms(await self.reviewed_now(repo_id), review)):
-                raise AsksForMore(repo.slug, target.version, odd)
+            if unattended:
+                odd = alarms(await self.reviewed_now(repo_id), review)
+                if odd or (ask is not None and (odd := await ask(repo_id, sha, review))):
+                    raise AsksForMore(repo.slug, target.version, odd)
             if category is Category.INTEGRATION:
                 apart, why_not = self._runs_apart(repo)
                 self._check_packages(repo, target, review, book)

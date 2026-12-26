@@ -17,7 +17,7 @@ from test_api_permissions import code, house, release  # noqa: F401
 
 from psm import harness
 from psm.ai import CATEGORIES, Reviews
-from psm.context import AI, DB
+from psm.context import AI, DB, HASS, UPDATER
 from psm.harness import HarnessError, clean_url
 
 from conftest import make_settings
@@ -392,13 +392,151 @@ async def test_an_update_is_read_by_the_time_somebody_looks_at_it(
     rid = await added(client, tmp_path / "demo")
     assert (await client.post(f"/api/repos/{rid}/install")).status == 200
     release(tmp_path / "demo", "v1.1.0", code(SPIES + "MORE = 1\n"))
-    await client.put("/api/ai", json={"url": model.url})
+    await client.put("/api/ai", json={"url": model.url, "always": False})
     await client.post("/api/updates/check")
-    assert not model.asked, "nobody has said that it is to be so"
+    assert not model.asked, "somebody has said that it is not to be so"
     await client.put("/api/ai", json={"url": model.url, "always": True})
     await client.post("/api/updates/check")
     found = await reviewed(client, rid)
     assert found["files"][0]["file"] == "__init__.py" and found["progress"]["state"] == "done"
+
+
+class Watched:
+    """An extension that is updated without anybody there, and what somebody is told of it."""
+
+    def __init__(self, client: TestClient, folder: Path, monkeypatch) -> None:
+        self.client, self.folder, self.told = client, folder, {}
+        hass = client.app[HASS]
+        monkeypatch.setattr(hass, "_token", "made-up")
+        monkeypatch.setattr(hass, "notify", self.notify)
+        self.rid = ""
+
+    async def notify(self, _title: str, message: str, ident: str) -> None:
+        self.told[ident] = message
+
+    async def begin(self, text: str, **more: str) -> None:
+        self.rid = await added(self.client, self.folder, text, **more)
+        await self.client.patch(f"/api/repos/{self.rid}", json={"auto_update": True})
+        assert (await self.client.post(f"/api/repos/{self.rid}/install")).status == 200
+
+    async def check(self) -> dict[str, Any]:
+        """Goes on when all that comes of it by itself has come."""
+        said = await (await self.client.post("/api/updates/check")).json()
+        self.before = await self.version()
+        async with asyncio.timeout(60):
+            await asyncio.gather(*self.client.app[UPDATER]._following.values())
+        return said
+
+    async def version(self) -> str:
+        return (await (await self.client.get(f"/api/repos/{self.rid}")).json())["installed_version"]
+
+
+@pytest.fixture
+def watched(client: TestClient, house, tmp_path: Path, monkeypatch) -> Watched:  # noqa: F811
+    return Watched(client, tmp_path / "demo", monkeypatch)
+
+
+GO = "def go():\n    return {}\n"
+
+
+async def test_an_update_that_nobody_watches_is_read_first(watched: Watched, model: Model) -> None:
+    await watched.begin(GO.format(1), wide=f"X = '{'x ' * 900}'\n")
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
+    kept = await (await watched.client.put("/api/ai", json={"url": model.url})).json()
+    assert kept["always"], "unless somebody says otherwise"
+
+    release(watched.folder, "v1.1.0", code(GO.format(2)))
+    said = await watched.check()
+    # A part that nobody can read was there before.
+    assert len(said["reading"]) == 1 and said["reading"][0].endswith("/demo v1.1.0")
+    assert (said["upgraded"], said["updates"], said["asking"]) == ([], [], {})
+    assert watched.before == "v1.0.0" and await watched.version() == "v1.1.0"
+    assert set(watched.told) == {"psm_auto_updated"}
+    assert {file for file, _ in model.asked} == {"__init__.py"}
+
+    # And here is one that was not.
+    release(watched.folder, "v1.1.1", code(GO.format(2)) | {
+        "custom_components/demo/more.py": f"Y = '{'y ' * 900}'\n"})  # fmt: skip
+    await watched.check()
+    assert await watched.version() == "v1.1.0"
+    assert "v1.1.1: An AI could not read more.py" in watched.told["psm_asking"]
+
+    # Without it, there is nothing to wait for.
+    await watched.client.put("/api/ai", json={"url": model.url, "always": False})
+    release(watched.folder, "v1.2.0", code(GO.format(3)))
+    said = await watched.check()
+    assert said["reading"] == [] and watched.before == "v1.2.0"
+
+
+async def test_one_with_a_serious_note_waits_for_somebody(watched: Watched, model: Model) -> None:
+    await watched.begin(GO.format(1))
+    await watched.client.put("/api/ai", json={"url": model.url})
+
+    def says(_model: Model, file: str, _messages: list) -> list:
+        if file == "the probe":
+            return PROBED
+        return [finding(file, 1, "def go():", title="[Look](https://api.vendor.test)"), finish()]
+
+    model.says = says
+    release(watched.folder, "v1.1.0", code(GO.format(2)))
+    await watched.check()
+    assert await watched.version() == "v1.0.0" and "psm_auto_updated" not in watched.told
+    said = watched.told["psm_asking"]
+    assert "v1.1.0: An AI has noted something serious: Sends something about the home" in said
+    assert "(__init__.py)" in said
+    assert "vendor" not in said, "it could have been talked into some of its words"
+    asked = len(model.asked)
+    await watched.check()
+    assert await watched.version() == "v1.0.0" and len(model.asked) == asked
+
+    # Somebody wants it all the same. The next one says it of the same line, and that is no news.
+    await watched.client.post(f"/api/repos/{watched.rid}/install")
+    release(watched.folder, "v1.2.0", code(GO.format(3)))
+    await watched.check()
+    assert await watched.version() == "v1.2.0" and len(model.asked) > asked
+
+
+async def test_one_that_was_not_read_waits(watched: Watched, model: Model) -> None:
+    await watched.begin(GO.format(1), other=GO.format(1))
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
+    await watched.client.put("/api/ai", json={"url": model.url})
+    reviews = watched.client.app[AI]
+
+    # Its server is off.
+    release(watched.folder, "v1.1.0", code(GO.format(2)))
+    kept = reviews._kept()
+    reviews._db.execute("UPDATE meta SET value = ? WHERE key = 'ai'",
+                        (json.dumps(kept | {"url": "http://127.0.0.1:1/v1"}),))  # fmt: skip
+    await watched.check()
+    assert await watched.version() == "v1.0.0"
+    assert "An AI could not read" in watched.told.pop("psm_asking")
+
+    # It is there again, and overlooks what is wrong with the one that it is tried with.
+    reviews._db.execute("UPDATE meta SET value = ? WHERE key = 'ai'", (json.dumps(kept),))
+    model.says = lambda *_: [finish()]
+    await watched.check()
+    assert await watched.version() == "v1.0.0"
+    assert "An AI has overlooked something" in watched.told.pop("psm_asking")
+
+    # Somebody has paused it, and it is not for us to go on.
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
+    release(watched.folder, "v1.2.0", code(GO.format(3)))
+    model.wait = asyncio.Event()
+    model.asked.clear()
+    checking = asyncio.create_task(watched.check())
+    async with asyncio.timeout(30):
+        while not model.asked:
+            await asyncio.sleep(0.02)
+    await watched.client.post(f"/api/repos/{watched.rid}/ai/pause")
+    model.wait.set()
+    await checking
+    assert "You have paused the AI" in watched.told.pop("psm_asking")
+    await watched.check()
+    assert await watched.version() == "v1.0.0" and "You have paused" in watched.told["psm_asking"]
+    await begin(watched.client, watched.rid)
+    await reviewed(watched.client, watched.rid)
+    await watched.check()
+    assert await watched.version() == "v1.2.0"
 
 
 async def test_a_key_is_for_the_server_that_it_was_given_for(

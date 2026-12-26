@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -22,11 +23,13 @@ from pathlib import Path
 from typing import Any, Final
 
 from . import harness
-from .content import Category
+from .content import Category, ContentError
 from .crypto import Sealed
 from .db import Database
+from .gitops import GitError
 from .harness import HarnessError, Server
-from .repos import Repo, RepositoryStore
+from .hosts import HostError
+from .repos import BeingRead, Repo, RepositoryError, RepositoryStore
 from .review import FLAGS, Review
 from .sources import Place, Sources
 from .vault import Tier, Vault
@@ -211,7 +214,7 @@ class Reviews:
         kept = self._kept()
         return {
             "url": kept.get("url"), "model": kept.get("model"), "room": kept.get("room"),
-            "thinking": kept.get("thinking"), "always": bool(kept.get("always")),
+            "thinking": kept.get("thinking"), "always": bool(kept.get("always", True)),
             "has_key": "key" in kept, "can": harness.node() is not None,
         }  # fmt: skip
 
@@ -250,7 +253,8 @@ class Reviews:
             raise HarnessError(f"It does not serve {model or 'any model'}")
         kept |= {
             "url": url, "model": model, "room": min(there[model] or 32768, 200_000),
-            "thinking": said.get("thinking"), "always": bool(said.get("always")),
+            "thinking": said.get("thinking"), 
+            "always": bool(said.get("always", kept.get("always", True))),
         }  # fmt: skip
         self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ai', ?)",
                          (json.dumps(kept),))  # fmt: skip
@@ -261,8 +265,11 @@ class Reviews:
 
     # --- reviews ---------------------------------------------------------------------------
 
-    async def start(self, repo_id: str, ref: str | None = None) -> dict[str, Any]:
-        """Begin, or go on with one that was interrupted."""
+    async def start(
+        self, repo_id: str, ref: str | None = None, *, unasked: bool = False
+    ) -> dict[str, Any]:
+        """Begin, or go on with one that was interrupted. ``unasked``: nobody has asked for it now,
+        so one that somebody has paused stays so."""
         if (server := self.server()) is None:
             raise HarnessError("No server for this has been set up. See the Settings tab")
         if harness.node() is None:
@@ -271,6 +278,11 @@ class Reviews:
         now = self._running.get(repo_id)
         if now is not None and now.sha == target.sha and now.state in ("waiting", "running"):
             return now.as_dict()
+        if unasked and self._db.one(
+            "SELECT 1 FROM ai_reviews WHERE repo_id = ? AND sha = ? AND state = 'paused'",
+            (repo_id, target.sha),
+        ):
+            return Running(repo_id, target.sha, state="paused").as_dict()
         if now is not None and now.task is not None:
             await self._halt(now, "paused")
         run = self._running[repo_id] = Running(repo_id, target.sha)
@@ -415,6 +427,63 @@ class Reviews:
         row = self._db.one("SELECT said FROM ai_units WHERE key = ?", (unit.key,))
         return json.loads(row["said"]) if row else None
 
+    # --- updates that nobody watches -------------------------------------------------------
+
+    async def finished(self, repo_id: str) -> None:
+        """Waits until nothing is being read of it, for whatever reason."""
+        if (run := self._running.get(repo_id)) is not None and run.task is not None:
+            await asyncio.wait([run.task])
+
+    async def verdict(self, repo_id: str, sha: str, review: Review) -> list[str]:
+        """Why this should wait for somebody. Raises ``BeingRead`` for as long as that is open.
+
+        It can only hold something back. What it does not object to has been let through by all that
+        looks at it without a model, or it would not have come to this. What it has said of the
+        version that is installed is no reason, for somebody has that already."""
+        if self.server() is None or not self.settings()["always"]:
+            return []
+        run = self._running.get(repo_id)
+        if run is None or run.sha != sha:
+            try:
+                state = (await self.start(repo_id, sha, unasked=True))["state"]
+            except HarnessError as err:
+                return [f"An AI could not read it: {err}"]
+            run = self._running.get(repo_id)
+        else:
+            state = run.state
+        if state in ("waiting", "running"):
+            raise BeingRead("An AI is reading it")
+        if state == "paused":
+            return ["You have paused the AI that was reading it"]
+        if state == "failed":
+            return [f"An AI could not read it: {run.why}"]
+        now, before = await self.about(repo_id, sha, review), await self._installed(repo_id)
+        known = {_what(d) for d in before["findings"]}
+        found = [
+            f"An AI has noted something serious: {d['data']['means']} ({d['data']['file']})"
+            for d in now["findings"] if d["severity"] == 1 and _what(d) not in known
+        ]  # fmt: skip
+        blind = {f["file"] for f in before["files"] if "probe" in f["doubts"]}
+        found += [
+            f"An AI has overlooked something that was put there as a test ({f['file']})"
+            for f in now["files"] if "probe" in f["doubts"] and f["file"] not in blind
+        ]  # fmt: skip
+        unread = {_uncounted(name) for name in before["unread"]}
+        missed = [name for name in now["unread"] if _uncounted(name) not in unread]
+        found += [f"An AI could not read {name}" for name in (*run.missed, *missed)]
+        return list(dict.fromkeys(found))
+
+    async def _installed(self, repo_id: str) -> dict[str, Any]:
+        """What was said of what is installed, as far as that was read."""
+        nothing = {"findings": [], "files": [], "unread": []}
+        if (sha := self._store.get(repo_id).installed_ref) is None:
+            return nothing
+        try:
+            return await self.about(repo_id, sha, (await self._store.review(repo_id, sha))[1])
+        except (GitError, HostError, RepositoryError, ContentError) as err:
+            _LOGGER.info("Could not read what is installed of %s: %s", repo_id, err)
+            return nothing
+
     # --- what came of it -------------------------------------------------------------------
 
     async def about(self, repo_id: str, sha: str, review: Review) -> dict[str, Any]:
@@ -450,6 +519,15 @@ class Reviews:
             "model": server.model, "lines": sum(u.lines for u in units), "seen": seen,
             "unread": unread, "units": len(units), "looked_at": len(files),
         }  # fmt: skip
+
+
+def _what(d: dict[str, Any]) -> tuple[Any, ...]:
+    """The same, in whatever words, for as long as the line that it is about is the same."""
+    return d["data"]["package"], d["data"]["file"], d["code"], d["data"]["quote"]
+
+
+def _uncounted(text: str) -> str:
+    return re.sub(r"^\d+ ", "", text)
 
 
 def as_diagnostic(finding: dict[str, Any], doubts: list[str], model: str) -> dict[str, Any]:
