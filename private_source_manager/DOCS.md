@@ -65,8 +65,8 @@ from inside. Those that replace parts of Home Assistant while it runs are the us
 off for them.
 
 Integrations that were installed before version 0.6.0, and those taken over from HACS, stay where
-they are until you choose **Move it to a process of its own** in their details. Moving one, in
-either direction, takes one restart of Home Assistant, for the old code is still running inside it.
+they are until you move them, under **Process** in their details. Moving one, in either direction,
+takes one restart of Home Assistant, for the old code is still running inside it.
 
 ### What it may do
 
