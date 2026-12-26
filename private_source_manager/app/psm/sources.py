@@ -49,7 +49,7 @@ class Place:
 
 
 def _name(text: str) -> str:
-    return re.sub(r"[^\w.!+-]", "_", text)
+    return re.sub(r"[^\w.!+-]|^\.", "_", text)  # and no folder above, or a hidden one
 
 
 class Sources:

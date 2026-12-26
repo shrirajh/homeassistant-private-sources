@@ -289,8 +289,8 @@ def test_what_is_installed_already_stays_as_it_is(tmp_path: Path) -> None:
 class Reads(Reviewer):
     """Finds what the test says, and packages of the age that it says."""
 
-    def __init__(self, found: dict, uploaded: datetime | None = None) -> None:
-        super().__init__(Path())
+    def __init__(self, cache: Path, found: dict, uploaded: datetime | None = None) -> None:
+        super().__init__(cache)
         self.found, self.uploaded, self.times = found, uploaded, 0
 
     async def review(self, category: Category, folders: list[Path]) -> Review:
@@ -308,7 +308,7 @@ WANTS = {"permissions": {"dbus": ["a.py:1"]}, "devices": {"serial": ["a.py:2"]},
 async def test_the_first_install_gives_what_harms_nobody_and_keeps_the_rest(
     store: RepositoryStore, source: Path
 ) -> None:
-    store._reviewer = Reads(WANTS, LONG_AGO)
+    store._reviewer = Reads(source.parent / "cache", WANTS, LONG_AGO)
     repo = await store.add(source.as_uri())
     _, review = await store.review(repo.id)
     await store.install(repo.id)
@@ -324,7 +324,7 @@ async def test_the_first_install_gives_what_harms_nobody_and_keeps_the_rest(
 async def test_an_update_that_wants_more_waits_for_somebody(
     store: RepositoryStore, targets: Targets, source: Path
 ) -> None:
-    store._reviewer = Reads(WANTS, LONG_AGO)
+    store._reviewer = Reads(source.parent / "cache", WANTS, LONG_AGO)
     repo = await store.add(source.as_uri())
     allowed = {"permissions": ["dbus"], "devices": [], "network": {"internet": "all"}}
     await store.install(repo.id, access=allowed)
@@ -357,7 +357,8 @@ async def test_one_that_changes_home_assistant_from_inside_waits_for_a_decision(
     store: RepositoryStore, targets: Targets, source: Path
 ) -> None:
     """It may be a guard, that would do nothing in a process of its own and say all is well."""
-    store._reviewer = Reads({"changes": {"tunnel.Connector": ["patch.py:3"]}})
+    changes = {"tunnel.Connector": ["patch.py:3"]}
+    store._reviewer = Reads(source.parent / "cache", {"changes": changes})
     repo = await store.add(source.as_uri())
     with pytest.raises(AsksForMore, match=r"Changing tunnel\.Connector"):
         await store.install(repo.id)
@@ -376,7 +377,7 @@ async def test_the_minimum_age_is_for_its_packages_too(
 ) -> None:
     store._clock = lambda: datetime.now(UTC) + timedelta(days=30)
     yesterday = store._clock() - timedelta(days=1)
-    store._reviewer = Reads({}, yesterday)
+    store._reviewer = Reads(source.parent / "cache", {}, yesterday)
     repo = await store.add(source.as_uri(), min_age_days=7)
     store._db.execute("UPDATE ref_sightings SET first_seen = '2020-01-01T00:00:00+00:00'")
     with pytest.raises(
@@ -384,7 +385,7 @@ async def test_the_minimum_age_is_for_its_packages_too(
     ):
         await store.install(repo.id)
     store._db.execute("DELETE FROM reviews")
-    store._reviewer = Reads({}, None)
+    store._reviewer = Reads(source.parent / "cache", {}, None)
     with pytest.raises(RepositoryError, match="how long that has been public is unknown"):
         await store.install(repo.id)
     store.add_exception(repo.id, subprocess.run(
