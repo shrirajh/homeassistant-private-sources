@@ -1,0 +1,1099 @@
+"""Python objects across a process boundary.
+
+Both ends hold a ``Link`` over one socket. What crosses is copied if nobody could tell (immutable
+values, and mutable ones that nobody else holds), and is otherwise a reference: a proxy of a class
+made for it, with the special methods the real one has, that reports the real ``__class__``, comes
+back as the very same object, and is the same proxy every time it arrives. Functions arrive as real
+functions, and ``async def`` ones as real ``async def`` ones, since callers look at that.
+
+Three rules carry the isolation:
+
+* The guest may block on the host. The host never waits for the guest without a deadline, and a
+  guest that misses it is killed. Where nobody looks at what a callback returns, the host does not
+  wait at all.
+* While the guest waits, it serves what the host asks *as part of that same call*, and nothing
+  else. So a callback into the caller works, and unrelated code does not run in between two
+  statements that have no ``await`` between them. The host, while it waits, also serves whatever
+  the guest is standing still for: both may have begun to ask at the same moment, and then one of
+  them has to give way.
+* Permissions are looked at by the host, on every access. The guest owns its own process, so
+  nothing checked in there means anything."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import datetime as dt
+import decimal
+import enum
+import functools
+import importlib
+import inspect
+import itertools
+import pathlib
+import select
+import socket
+import ssl
+import struct
+import sys
+import threading
+import time
+import traceback
+import types
+import uuid
+import weakref
+from collections import deque
+from collections.abc import Callable
+from typing import Any, Final
+
+import msgpack
+
+__all__ = ["GuestLost", "Link", "Policy", "RemoteError", "is_remote"]
+
+
+class GuestLost(ConnectionError):
+    """The process an object lived in is gone, or was ended for not answering."""
+
+
+class RemoteError(Exception):
+    """An exception of a class that does not exist on this side."""
+
+
+# What a value is, where msgpack has no word for it. Every list on the wire begins with one.
+(
+    _TUPLE,
+    _LIST,
+    _DICT,
+    _SET,
+    _FROZENSET,
+    _MINE,
+    _YOURS,
+    _MEMBER,
+    _ENUM,
+    _NAMED,
+    _RECORD,
+    _SMALL,
+    _BIG,
+    _PROXYMAP,
+    _ERROR,
+    _SINGLETON,
+    _ADAPTED,
+) = range(17)
+
+# Frames: [kind, id, chain, ...]
+_CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG = range(9)
+
+# What is asked of an object.
+_GET, _SET_, _DEL, _INVOKE, _INVOKE_MEMBER, _SPECIAL, _IMPORT = range(7)
+
+_SPECIALS: Final = (
+    "__len__", "__getitem__", "__setitem__", "__delitem__", "__contains__", "__iter__",
+    "__next__", "__reversed__", "__call__", "__enter__", "__exit__", "__bool__", "__int__",
+    "__float__", "__index__", "__str__", "__repr__", "__eq__", "__ne__", "__lt__", "__le__",
+    "__gt__", "__ge__", "__add__", "__radd__", "__iadd__", "__sub__", "__rsub__", "__mul__",
+    "__rmul__", "__truediv__", "__floordiv__", "__mod__", "__or__", "__ror__", "__ior__",
+    "__and__", "__xor__", "__neg__", "__abs__", "__format__", "__fspath__", "__bytes__",
+    "__divmod__", "__pow__", "__round__",
+)  # fmt: skip
+_ASYNC_SPECIALS: Final = ("__aenter__", "__aexit__", "__anext__")
+
+_SMALL_TYPES: Final[dict[type, tuple[int, Callable, Callable]]] = {
+    dt.datetime: (0, dt.datetime.isoformat, dt.datetime.fromisoformat),
+    dt.date: (1, dt.date.isoformat, dt.date.fromisoformat),
+    dt.time: (2, dt.time.isoformat, dt.time.fromisoformat),
+    dt.timedelta: (3, lambda v: [v.days, v.seconds, v.microseconds], lambda v: dt.timedelta(*v)),
+    uuid.UUID: (4, str, uuid.UUID),
+    decimal.Decimal: (5, str, decimal.Decimal),
+    pathlib.PosixPath: (6, str, pathlib.Path),
+    pathlib.PurePosixPath: (7, str, pathlib.PurePosixPath),
+    complex: (8, lambda v: [v.real, v.imag], lambda v: complex(*v)),
+    range: (9, lambda v: [v.start, v.stop, v.step], lambda v: range(*v)),
+    slice: (10, lambda v: [v.start, v.stop, v.step], lambda v: slice(*v)),
+    types.EllipsisType: (11, lambda _v: None, lambda _v: ...),
+    types.NotImplementedType: (12, lambda _v: None, lambda _v: NotImplemented),
+}
+#: Bytes in one message. Larger than anything that makes sense, and smaller than memory.
+_LARGEST: Final = 64 << 20
+
+_CONTAINERS: Final = (
+    dict, list, set, tuple, frozenset, deque, type({}.keys()), type({}.values()), type({}.items()),
+)  # fmt: skip
+_SMALL_BACK: Final = {code: back for code, _to, back in _SMALL_TYPES.values()}
+
+
+def _kind_of(function: Any) -> str:
+    """How something callable wants to be called: ``c`` awaited, ``b`` a callback, ``s`` plainly."""
+    inner = function
+    while isinstance(inner, functools.partial):
+        inner = inner.func
+    if inspect.iscoroutinefunction(inner):
+        return "c"
+    return "b" if getattr(inner, "_hass_callback", False) is True else "s"
+
+
+# ------------------------------------------------------------------- permissions --
+
+
+class Policy:
+    """What the guest may do with what it can reach. Looked at by the host only.
+
+    This one keeps Python's own machinery out of reach: from a function there is a way to its
+    globals, and from there to everything, so it ends here whatever else is allowed. ``modules``
+    are the ones it may import from the host, ``patch`` whether it may replace what is in them,
+    and ``hidden`` names attributes by the class they belong to, as ``"HomeAssistant.auth"``."""
+
+    _MACHINERY = (
+        types.CodeType, types.FrameType, types.TracebackType, types.CellType,
+    )  # fmt: skip
+    _HARMLESS = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
+
+    def __init__(
+        self, *, modules: tuple[str, ...] = (), patch: bool = False,
+        hidden: frozenset[str] = frozenset(), only: dict[str, frozenset[str]] | None = None,
+    ) -> None:  # fmt: skip
+        #: Classes of which nothing but these attributes is to be had.
+        self._only = only or {}
+        self._modules = modules
+        self._patch = patch
+        self._hidden = hidden
+
+    def attribute(self, owner: Any, name: str, *, change: bool = False) -> None:
+        if name.startswith("__") and name.endswith("__") and name not in self._HARMLESS:
+            raise PermissionError(f"{name} is not available across the boundary")
+        for cls in type(owner).__mro__:
+            if f"{cls.__name__}.{name}" in self._hidden or (
+                (some := self._only.get(cls.__name__)) is not None and (change or name not in some)
+            ):
+                raise PermissionError(f"This extension has no permission for {cls.__name__}.{name}")
+        if change and isinstance(owner, (types.ModuleType, type)) and not self._patch:
+            raise PermissionError(f"This extension may not patch {owner.__name__}")
+
+    def value(self, found: Any) -> Any:
+        if isinstance(found, self._MACHINERY):
+            raise PermissionError(f"{type(found).__name__} objects stay where they are")
+        if isinstance(found, types.ModuleType):
+            self.module(found.__name__)
+        return found
+
+    def module(self, name: str) -> None:
+        if not any(name == m or name.startswith(m + ".") for m in self._modules):
+            raise PermissionError(f"This extension has no permission for the module {name}")
+
+
+class _Anything(Policy):
+    """What the guest applies to the host: nothing. It is the host's to use."""
+
+    def attribute(self, owner: Any, name: str, *, change: bool = False) -> None: ...
+    def value(self, found: Any) -> Any:
+        return found
+
+    def module(self, name: str) -> None: ...
+
+
+# ------------------------------------------------------------------------ proxies --
+
+
+class _Ref:
+    """Stands for an object on the other side."""
+
+    __slots__ = ("__weakref__", "_psm_id", "_psm_link")
+
+    def __getattribute__(self, name: str) -> Any:
+        if name.startswith("_psm_"):
+            return object.__getattribute__(self, name)
+        cls = type(self)
+        if name == "__class__":
+            return cls._psm_class or cls
+        link, ref = (
+            object.__getattribute__(self, "_psm_link"),
+            object.__getattribute__(self, "_psm_id"),
+        )
+        kind = cls._psm_methods.get(name)
+        if kind is not None:
+            return _member(link, self, ref, name, kind)
+        return link._ask(_GET, ref, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        self._psm_link._ask(_SET_, self._psm_id, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        self._psm_link._ask(_DEL, self._psm_id, name)
+
+    def __hash__(self) -> int:
+        return hash((id(self._psm_link), self._psm_id))
+
+    def __dir__(self) -> list[str]:
+        return sorted(type(self)._psm_methods)
+
+
+def _special(name: str) -> Callable:
+    def call(self: Any, *args: Any) -> Any:
+        return self._psm_link._ask(_SPECIAL, self._psm_id, name, args)
+
+    call.__name__ = name
+    return call
+
+
+def _iterate(self: Any) -> Any:
+    # For a plain container this is all there is in it, fetched at once. Or else an iterator.
+    found = self._psm_link._ask(_SPECIAL, self._psm_id, "__iter__", ())
+    return iter(found) if type(found) is list else found
+
+
+def _async_special(name: str) -> Callable:
+    async def call(self: Any, *args: Any) -> Any:
+        return await self._psm_link._ask_async(_SPECIAL, self._psm_id, name, args)
+
+    call.__name__ = name
+    return call
+
+
+def _await(self: Any) -> Any:
+    return self._psm_link._ask_async(_SPECIAL, self._psm_id, "__await__", ()).__await__()
+
+
+def _equal(self: Any, other: Any) -> Any:
+    return self is other or self._psm_link._ask(_SPECIAL, self._psm_id, "__eq__", (other,))
+
+
+def _function(link: Link, kind: str, ask: tuple, name: str) -> Callable:
+    """A real function that calls the one over there."""
+    if kind == "c":
+
+        async def remote(*args: Any, **kwargs: Any) -> Any:
+            return await link._ask_async(*ask, args, kwargs)
+
+    elif kind == "b":
+
+        def remote(*args: Any, **kwargs: Any) -> Any:
+            return link._ask_callback(*ask, args, kwargs)
+
+        remote._hass_callback = True
+    else:
+
+        def remote(*args: Any, **kwargs: Any) -> Any:
+            return link._ask(*ask, args, kwargs)
+
+    remote.__name__ = remote.__qualname__ = name
+    remote._psm_link = link
+    return remote
+
+
+def _member(link: Link, owner: _Ref, ref: int, name: str, kind: str) -> Callable:
+    made = _function(link, kind, (_INVOKE_MEMBER, ref, name), name)
+    made._psm_member = (owner, name)  # and keeps its owner alive, as a bound method does
+    return made
+
+
+def is_remote(value: Any) -> bool:
+    return issubclass(type(value), _Ref) or hasattr(value, "_psm_link")
+
+
+# --------------------------------------------------------------------------- link --
+
+
+class _Export:
+    __slots__ = ("count", "key", "value")
+
+    def __init__(self, value: Any, key: Any) -> None:
+        self.value, self.key, self.count = value, key, 0
+
+
+class Link:
+    """One end. Everything on it happens in the thread of the event loop it belongs to; other
+    threads may use the proxies, and are passed through that one."""
+
+    def __init__(
+        self,
+        sock: socket.socket,
+        *,
+        host: bool,
+        policy: Policy | None = None,
+        deadline: float | None = None,
+        share: float = 0.005,
+        importable: Callable[[str], bool] = lambda _module: False,
+        lost: Callable[[str], None] | None = None,
+    ) -> None:
+        self._sock = sock
+        self._sealed = isinstance(sock, ssl.SSLSocket)
+        sock.setblocking(False)
+        if sock.family != getattr(socket, "AF_UNIX", None):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):
+            with contextlib.suppress(OSError):
+                sock.setsockopt(socket.SOL_SOCKET, option, 1 << 20)
+        self._host = host
+        self._policy = policy or (Policy() if host else _Anything())
+        self._deadline = deadline
+        self._share = share
+        self._importable = importable
+        self._on_lost = lost
+        self._loop = asyncio.get_running_loop()
+        self._thread = threading.get_ident()
+        self._ids = itertools.count(1 if host else 2, 2)
+        self._poll = select.poll()
+        self._poll.register(sock, select.POLLIN)
+
+        self._in = bytearray()
+        self._out = bytearray()
+        self._writing = False
+        self._frames: deque[list] = deque()
+        self._draining = False
+        self._waiting: dict[int, Any] = {}
+        self._tasks: dict[int, asyncio.Task] = {}
+        #: The call being served now, if the other side is standing still for it.
+        self._chain = 0
+
+        self._exports: dict[int, _Export] = {}
+        self._exported: dict[Any, int] = {}
+        self._imports: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+        self._received: dict[int, int] = {}
+        self._dead: deque[tuple[int, int]] = deque()
+        self._types: dict[int, type] = {}
+        self._told: dict[type, int] = {}
+        self.singletons: dict[str, Any] = {}
+        self._records: dict[type, tuple[Callable, Callable]] = {}
+        #: Classes the other side needs an object of its own for: how to describe one here, and,
+        #: over there, what to make of the description.
+        self._adapters: list[tuple[type, str, Callable[[Any], Any]]] = []
+        self._adapt: dict[str, Callable[[Any, Any], Any]] = {}
+        self._adapted: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+        self._markers: dict[int, tuple[str, str]] = {}
+        #: Inside something that is copied as a whole.
+        self._copying = False
+        #: What undoes a registration of the guest's, while it has not been undone.
+        self.undo: set[Callable[[], Any]] = set()
+
+        self.closed = ""
+        self.heard_at = time.monotonic()
+        #: Seconds of this side's event loop spent on the other side's requests.
+        self.served = 0.0
+        self._loop.add_reader(sock.fileno(), self._readable)
+
+    # --- what crosses ---------------------------------------------------------
+
+    def record(self, cls: type, take: Callable[[Any], tuple], make: Callable[..., Any]) -> None:
+        """Copy instances of this class, by what ``take`` makes of them. On both sides."""
+        self._records[cls] = (take, make)
+
+    def adapter(self, cls: type, name: str, describe: Callable[[Any], Any]) -> None:
+        self._adapters.append((cls, name, describe))
+
+    def adapts(self, name: str, make: Callable[[Any, Any], Any]) -> None:
+        self._adapt[name] = make
+
+    def _whole(self, values: Any) -> list:
+        before, self._copying = self._copying, True
+        try:
+            return [self._box(v) for v in values]
+        finally:
+            self._copying = before
+
+    def _box(self, value: Any) -> Any:
+        kind = type(value)
+        if value is None or kind in (bool, str, float, bytes):
+            return value
+        if kind is int:
+            return value if -(1 << 63) <= value < (1 << 64) else [_BIG, str(value)]
+        if issubclass(kind, _Ref):
+            if value._psm_link is self:
+                return [_YOURS, value._psm_id]
+            return self._export(value)
+        if kind is types.FunctionType and value.__dict__.get("_psm_link") is self:
+            if (member := value.__dict__.get("_psm_member")) is not None:
+                return [_MEMBER, member[0]._psm_id, member[1]]
+            return [_YOURS, value._psm_id]
+        if kind is tuple:
+            return [_TUPLE, *map(self._box, value)]
+        if (small := _SMALL_TYPES.get(kind)) is not None:
+            return [_SMALL, small[0], small[1](value)]
+        if isinstance(value, enum.Enum) and self._shared(kind):
+            # Several flags together, or none, have no name.
+            which = value.value if isinstance(value, enum.Flag) else value.name
+            return [_ENUM, kind.__module__, kind.__qualname__, which]
+        if kind is frozenset:
+            return [_FROZENSET, *map(self._box, value)]
+        if kind is types.MappingProxyType:  # only to be read, and so is what is in it
+            return [_PROXYMAP, *self._whole(x for pair in value.items() for x in pair)]
+        if (there := getattr(value, "_psm_original", None)) is not None and there._psm_link is self:
+            return [_YOURS, there._psm_id]
+        if (kind is object or kind.__name__ == "sentinel") and (marker := self._marker(value)):
+            return [_NAMED, *marker]
+        for name, one in self.singletons.items():
+            if value is one:
+                return [_SINGLETON, name]
+        if (how := self._records.get(kind)) is not None:
+            return [_RECORD, kind.__module__, kind.__qualname__, *self._whole(how[0](value))]
+        if isinstance(value, BaseException):
+            return self._box_error(value)
+        if (named := getattr(value, "_psm_import", None)) is not None:
+            return [_NAMED, *named]
+        if isinstance(value, str) and not isinstance(value, enum.Enum):
+            return str.__str__(value)
+        if isinstance(value, enum.Enum) and isinstance(value, (str, int)):
+            return value.value  # one the other side does not have, and equal to this
+        if isinstance(value, tuple) and hasattr(kind, "_fields") and self._shared(kind):
+            return [_RECORD, kind.__module__, kind.__qualname__, *map(self._box, value)]
+        for cls, name, describe in self._adapters:
+            if isinstance(value, cls):
+                return [_ADAPTED, name, self._export(value), self._copied(describe(value))]
+        if not self._host and kind is types.GeneratorType:
+            return [_LIST, *map(self._box, value)]  # it is gone through once, so why not here
+        if (not self._host or self._copying) and kind in (dict, list, set):
+            # The host is not to come back for the contents: that would be waiting for the guest.
+            return self._copy(value)
+        if (isinstance(value, type) or kind is types.FunctionType) and self._shared(value):
+            return [_NAMED, value.__module__, value.__qualname__]
+        if (
+            dataclasses.is_dataclass(kind)
+            and kind.__dataclass_params__.frozen
+            and self._shared(kind)
+        ):
+            fields = [getattr(value, f.name) for f in dataclasses.fields(kind)]
+            return [_RECORD, kind.__module__, kind.__qualname__, *self._whole(fields)]
+        return self._export(value)
+
+    def _copied(self, value: Any) -> Any:
+        return self._whole((value,))[0]
+
+    def _copy(self, value: Any) -> list:
+        if type(value) is dict:
+            return [_DICT, *(self._box(x) for pair in value.items() for x in pair)]
+        return [_LIST if type(value) is list else _SET, *map(self._box, value)]
+
+    def _shared(self, thing: Any) -> bool:
+        """Whether the other side has this very class or function under the same name."""
+        module, name = getattr(thing, "__module__", None), getattr(thing, "__qualname__", "<")
+        if not module or "<" in name:
+            return False
+        if module != "builtins" and not self._importable(module):
+            return False
+        return _find(module, name) is thing
+
+    def _marker(self, value: Any) -> tuple[str, str] | None:
+        """Where a value that only stands for itself is kept. Its identity is all it has."""
+        if (found := self._markers.get(id(value))) is None:
+            found = next(
+                ((name, key) for name, module in list(sys.modules.items()) if self._importable(name)
+                 for key, held in list(vars(module).items()) if held is value), None,
+            )  # fmt: skip
+            if found is not None:
+                self._markers[id(value)] = found
+        return found
+
+    def _export(self, value: Any) -> list:
+        key: Any = id(value)
+        if isinstance(value, types.MethodType):
+            key = (id(value.__self__), id(value.__func__))  # made anew by every access
+        ref = self._exported.get(key)
+        if ref is None:
+            ref = next(self._ids)
+            self._exports[ref] = _Export(value, key)
+            self._exported[key] = ref
+        self._exports[ref].count += 1
+
+        if isinstance(value, (types.FunctionType, types.MethodType, types.BuiltinFunctionType,
+                              functools.partial)):  # fmt: skip
+            name = getattr(value, "__name__", "partial")
+            hung = {k: v for k, v in getattr(value, "__dict__", {}).items()
+                    if not k.startswith(("__", "_psm_")) and k != "_hass_callback"}  # fmt: skip
+            more = [self._copied(hung)] if hung and not isinstance(value, functools.partial) else []
+            return [_MINE, ref, 0, _kind_of(value), name, *more]
+        kind = type(value)
+        known = self._told.get(kind)
+        if known is not None:
+            return [_MINE, ref, known, None, None]
+        known = self._told[kind] = len(self._told) + 1
+        return [_MINE, ref, known, self._describe(kind), None]
+
+    @staticmethod
+    def _describe(kind: type) -> list:
+        methods = {}
+        for name in dir(kind):
+            if name.startswith("__") and name.endswith("__"):
+                continue
+            found = inspect.getattr_static(kind, name, None)
+            if isinstance(found, (staticmethod, classmethod)):
+                found = found.__func__
+            if isinstance(found, types.FunctionType):
+                methods[name] = _kind_of(found)
+            elif isinstance(found, (types.MethodDescriptorType, types.BuiltinFunctionType)):
+                methods[name] = "s"
+        specials = [n for n in _SPECIALS if getattr(kind, n, None) is not None
+                    and (n not in ("__str__", "__repr__", "__eq__", "__ne__", "__format__",
+                                   "__lt__", "__le__", "__gt__", "__ge__")
+                         or getattr(kind, n) is not getattr(object, n))]  # fmt: skip
+        specials += [n for n in (*_ASYNC_SPECIALS, "__await__", "__aiter__") if hasattr(kind, n)]
+        bases = [[c.__module__, c.__qualname__] for c in kind.__mro__[:-1]]
+        return [kind.__name__, bases, methods, specials]
+
+    def _proxy_class(self, about: list) -> type:
+        name, bases, methods, specials = about
+        body: dict[str, Any] = {"__slots__": (), "_psm_methods": methods}
+        for special in specials:
+            if special == "__await__":
+                body[special] = _await
+            elif special == "__iter__":
+                body[special] = _iterate
+            elif special == "__aiter__":
+                body[special] = lambda self: self
+            elif special in _ASYNC_SPECIALS:
+                body[special] = _async_special(special)
+            else:
+                body[special] = _special(special)
+        if "__eq__" in body:
+            body["__eq__"] = _equal
+            body["__hash__"] = _Ref.__hash__
+        body.setdefault("__repr__", lambda self: f"<{name} in another process>")
+        # The nearest class both sides have, so that isinstance() says what it would over there.
+        body["_psm_class"] = next(
+            (
+                c
+                for m, q in bases
+                if (m == "builtins" or self._importable(m)) and (c := _find(m, q))
+            ),
+            None,
+        )
+        return type(name, (_Ref,), body)
+
+    def _import(self, ref: int, kind: int, about: Any, name: str | None, hung: Any = None) -> Any:
+        found = self._imports.get(ref)
+        self._received[ref] = self._received.get(ref, 0) + 1
+        if kind and about is not None:
+            self._types[kind] = self._proxy_class(about)
+        if found is not None:
+            return found
+        if kind:
+            made = object.__new__(self._types[kind])
+            object.__setattr__(made, "_psm_link", self)
+            object.__setattr__(made, "_psm_id", ref)
+        else:
+            made = _function(self, about, (_INVOKE, ref), name or "remote")
+            made._psm_id = ref
+            if hung is not None:
+                made.__dict__.update(self._unbox(hung))
+        self._imports[ref] = made
+        weakref.finalize(made, self._forget, ref).atexit = False
+        return made
+
+    def _forget(self, ref: int) -> None:
+        """A proxy is gone. May run in any thread and at any moment, so it only makes a note."""
+        if (count := self._received.pop(ref, 0)) and not self.closed:
+            self._dead.append((ref, count))
+
+    def _unbox(self, value: Any) -> Any:
+        if type(value) is not list:
+            return value
+        tag, rest = value[0], value[1:]
+        match tag:
+            case 0:
+                return tuple(map(self._unbox, rest))
+            case 1:
+                return list(map(self._unbox, rest))
+            case 2 | 13:
+                items = iter(rest)
+                made = {self._unbox(k): self._unbox(next(items)) for k in items}
+                return made if tag == _DICT else types.MappingProxyType(made)
+            case 3:
+                return set(map(self._unbox, rest))
+            case 4:
+                return frozenset(map(self._unbox, rest))
+            case 5:
+                return self._import(*rest)
+            case 6:
+                return self._exports[rest[0]].value
+            case 7:
+                owner = self._exports[rest[0]].value
+                self._policy.attribute(owner, rest[1])
+                return self._policy.value(getattr(owner, rest[1]))
+            case 8:
+                cls = self._named(rest[0], rest[1], enum.Enum)
+                return cls(rest[2]) if issubclass(cls, enum.Flag) else cls[rest[2]]
+            case 9:
+                return self._named(rest[0], rest[1])
+            case 10:
+                return self._make_record(rest)
+            case 11:
+                return _SMALL_BACK[rest[0]](rest[1])
+            case 12:
+                return int(rest[0])
+            case 14:
+                return self._unbox_error(rest)
+            case 15:
+                return self.singletons[rest[0]]
+            case 16:
+                original = self._unbox(rest[1])
+                about = self._unbox(rest[2])
+                if (made := self._adapted.get(original._psm_id)) is None:
+                    made = self._adapt[rest[0]](original, about)
+                    self._adapted[original._psm_id] = made
+                return made
+        raise ValueError(f"Unknown value {tag}")
+
+    def _named(self, module: str, name: str, base: type | None = None) -> Any:
+        if module != "builtins" and not self._importable(module):
+            raise PermissionError(f"{module} is not shared across the boundary")
+        found = _find(module, name)
+        if found is None or (base and not (isinstance(found, type) and issubclass(found, base))):
+            raise LookupError(f"{module}.{name} does not exist on this side")
+        if self._host and not isinstance(found, type):
+            self._policy.module(module)  # a function by its name is one the guest may import
+        return found
+
+    def _make_record(self, rest: list) -> Any:
+        cls = self._named(rest[0], rest[1], object)
+        values = [self._unbox(v) for v in rest[2:]]
+        if (how := self._records.get(cls)) is not None:
+            return how[1](*values)
+        if issubclass(cls, tuple) and hasattr(cls, "_make"):
+            return cls._make(values)
+        if not dataclasses.is_dataclass(cls):
+            raise PermissionError(f"{cls.__name__} does not travel by value")
+        made = object.__new__(cls)
+        for field, found in zip(dataclasses.fields(cls), values, strict=True):
+            object.__setattr__(made, field.name, found)
+        return made
+
+    def _box_error(self, err: BaseException) -> list:
+        kind = type(err)
+        shared = self._shared(kind)
+        text = "".join(traceback.format_exception(err, limit=-12))
+        more = {k: v for k, v in vars(err).items() if not k.startswith("__")} if shared else {}
+        return [_ERROR, kind.__module__ if shared else "", kind.__qualname__,
+                self._box(tuple(err.args)), self._copy(more), str(err), text]  # fmt: skip
+
+    def _unbox_error(self, rest: list) -> BaseException:
+        module, name, args, more, said, text = rest
+        try:
+            cls = self._named(module, name, Exception) if module else None
+            if (module, name) == ("asyncio.exceptions", "CancelledError"):
+                cls = asyncio.CancelledError
+        except (LookupError, PermissionError):
+            cls = None
+        if cls is None:
+            made: BaseException = RemoteError(f"{name}: {said}")
+        else:
+            made = cls.__new__(cls)
+            made.args = self._unbox(args)
+            for key, value in self._unbox(more).items():
+                with contextlib.suppress(AttributeError):
+                    setattr(made, key, value)
+        made.add_note(f"In the other process:\n{text}")
+        return made
+
+    # --- asking -----------------------------------------------------------------
+
+    def _ask(self, *what: Any) -> Any:
+        """And stand still until there is an answer."""
+        self._alive()
+        if threading.get_ident() != self._thread:
+            return self._ask_from_afar(what)
+        ident, chain = next(self._ids), self._chain
+        self._send([_CALL, ident, chain or ident, *self._boxed(what)])
+        before, self._chain = self._chain, chain or ident
+        try:
+            return self._stand_still(ident, chain or ident)
+        finally:
+            self._chain = before
+
+    def _ask_from_afar(self, what: tuple) -> Any:
+        async def there() -> Any:
+            return await self._ask_async(*what)
+
+        waiting = asyncio.run_coroutine_threadsafe(there(), self._loop)
+        try:
+            return waiting.result(self._deadline and self._deadline * 10)
+        except TimeoutError:
+            if waiting.done():
+                raise
+            waiting.cancel()
+            raise GuestLost("No answer from the other process") from None
+
+    def _ask_callback(self, *what: Any) -> Any:
+        """Call something that returns nothing anybody looks at.
+
+        If the other side is standing still for us it runs right now, as it would in one process.
+        Otherwise it is told, in order, and nobody waits."""
+        if self._chain or not self._host:
+            return self._ask(*what)
+        if threading.get_ident() != self._thread:
+            self._loop.call_soon_threadsafe(self._ask_callback, *what)
+        elif not self.closed:
+            self._send([_POST, 0, 0, *self._boxed(what)])
+        return None
+
+    async def _ask_async(self, *what: Any) -> Any:
+        self._alive()
+        ident = next(self._ids)
+        waiting = self._waiting[ident] = self._loop.create_future()
+        self._send([_ACALL, ident, 0, *self._boxed(what)])
+        try:
+            return await waiting
+        except asyncio.CancelledError:
+            if ident in self._waiting and not self.closed:
+                self._send([_CANCEL, ident, 0])
+            raise
+        finally:
+            self._waiting.pop(ident, None)
+
+    def _boxed(self, what: tuple) -> list:
+        op, *rest = what
+        if op in (_INVOKE, _INVOKE_MEMBER):
+            *head, args, kwargs = rest
+            return [
+                op,
+                *head,
+                [self._box(a) for a in args],
+                {k: self._box(v) for k, v in kwargs.items()},
+            ]
+        if op == _SPECIAL:
+            return [op, rest[0], rest[1], [self._box(a) for a in rest[2]]]
+        return [op, *(self._box(r) for r in rest)]
+
+    def _alive(self) -> None:
+        if self.closed:
+            raise GuestLost(self.closed)
+
+    def _stand_still(self, ident: int, chain: int) -> Any:
+        until = None if self._deadline is None else time.monotonic() + self._deadline
+        put_off: list[list] = []
+        try:
+            while True:
+                while self._frames:
+                    frame = self._frames.popleft()
+                    if frame[0] in (_OK, _FAIL) and frame[1] == ident:
+                        if frame[0] == _FAIL:
+                            raise self._unbox(frame[2])
+                        return self._unbox(frame[2])
+                    if frame[0] == _CALL and (self._host or frame[2] == chain):
+                        self._serve(frame)
+                    elif frame[0] == _RELEASE:
+                        self._released(frame)
+                    else:
+                        put_off.append(frame)
+                left = None if until is None else until - time.monotonic()
+                if left is not None and left <= 0:
+                    self.close(f"No answer within {self._deadline:g} s")
+                self._alive()
+                self._poll.modify(self._sock, select.POLLIN | (select.POLLOUT if self._out else 0))
+                if self._poll.poll(None if left is None else max(1, int(left * 1000))):
+                    self._write()
+                    self._read()
+        finally:
+            self._frames.extendleft(reversed(put_off))
+            if self._frames:
+                # Those, or what came in the same piece as the answer. The socket will not say
+                # again that there is something.
+                self._drain_soon()
+
+    # --- being asked -------------------------------------------------------------
+
+    def _readable(self) -> None:
+        self._read()
+        if self._frames and not self._draining:
+            self._drain()
+
+    def _drain_soon(self, after: float = 0.0) -> None:
+        if not self._draining:
+            self._draining = True
+            if after:
+                self._loop.call_later(after, self._drain)
+            else:
+                self._loop.call_soon(self._drain)
+
+    def _drain(self) -> None:
+        """Serve what has come in, for no longer than this side's share.
+
+        Everybody else on this loop gets at least as long as the guest just had. One that asks
+        without end slows itself down, and not the house."""
+        self._draining = False
+        began = time.monotonic()
+        while self._frames and not self.closed:
+            frame = self._frames.popleft()
+            try:
+                self._handle(frame)
+            except Exception as err:
+                self.close(f"Nonsense from the other process: {err!r}")
+                return
+            if self._host and (spent := time.monotonic() - began) > self._share and self._frames:
+                self._drain_soon(spent)
+                break
+        self.served += time.monotonic() - began
+        self._tidy()
+
+    def _handle(self, frame: list) -> None:
+        kind = frame[0]
+        if kind == _CALL:
+            self._serve(frame)
+        elif kind == _POST:
+            try:
+                self._do(frame[3:])
+            except Exception:
+                self._loop.call_exception_handler(
+                    {"message": "Error in a callback", "exception": sys.exception()}
+                )
+        elif kind == _ACALL:
+            task = asyncio.Task(self._serve_async(frame), loop=self._loop, eager_start=True)
+            if not task.done():
+                self._tasks[frame[1]] = task
+                task.add_done_callback(lambda _t, i=frame[1]: self._tasks.pop(i, None))
+        elif kind in (_OK, _FAIL):
+            waiting = self._waiting.pop(frame[1], None)
+            if waiting is not None and not waiting.done():
+                answer = self._unbox(frame[2])
+                if kind == _OK:
+                    waiting.set_result(answer)
+                elif isinstance(answer, asyncio.CancelledError):
+                    waiting.cancel()
+                else:
+                    waiting.set_exception(answer)
+        elif kind == _CANCEL:
+            if (task := self._tasks.get(frame[1])) is not None:
+                task.cancel()
+        elif kind == _RELEASE:
+            self._released(frame)
+        elif kind == _PING:
+            self._send([_PONG, 0, 0])
+
+    def _serve(self, frame: list) -> None:
+        before, self._chain = self._chain, frame[2]
+        try:
+            if frame[3] == _IMPORT:
+                # The very one from here, where its name may mean something else over there.
+                self._send([_OK, frame[1], self._export(self._do(frame[3:]))])
+            else:
+                self._reply(frame[1], self._do(frame[3:]))
+        except Exception as err:
+            self._send([_FAIL, frame[1], self._box_error(err)])
+        finally:
+            self._chain = before
+
+    async def _serve_async(self, frame: list) -> None:
+        # Nobody stands still for this one, whatever it was started from.
+        try:
+            before, self._chain = self._chain, 0
+            try:
+                found = self._do(frame[3:])
+            finally:
+                self._chain = before
+            if frame[3] == _IMPORT:
+                self._send([_OK, frame[1], self._export(found)])
+                return
+            if inspect.isawaitable(found):
+                found = await found
+            if not self.closed:
+                self._reply(frame[1], found)
+        except (Exception, asyncio.CancelledError) as err:
+            if not self.closed:
+                self._send([_FAIL, frame[1], self._box_error(err)])
+
+    def _reply(self, ident: int, found: Any) -> None:
+        # Something nobody but us has a hold of was made for the one who asked, and a copy is as
+        # good as the thing itself.
+        if type(found) in (dict, list, set) and sys.getrefcount(found) <= _HELD_BY_REPLY:
+            self._send([_OK, ident, self._copy(found)])
+        else:
+            self._send([_OK, ident, self._box(found)])
+
+    def _do(self, what: list) -> Any:
+        op = what[0]
+        if op == _IMPORT:
+            self._policy.module(what[1])
+            module = importlib.import_module(what[1])
+            return self._policy.value(getattr(module, what[2])) if what[2] else module
+        owner = self._exports[what[1]].value
+        if op == _INVOKE:
+            args = [self._unbox(a) for a in what[2]]
+            more = {k: self._unbox(v) for k, v in what[3].items()}
+            return self._undoable(owner(*args, **more), args, more)
+        name = what[2]
+        if op == _SPECIAL:
+            args = tuple(map(self._unbox, what[3]))
+            if name == "__await__":
+                return owner
+            if name in _ASYNC_SPECIALS:
+                return getattr(type(owner), name)(owner, *args)
+            if name not in _SPECIALS:
+                raise PermissionError(f"{name} is not available across the boundary")
+            if name == "__iter__" and type(owner) in _CONTAINERS:
+                return list(owner)
+            return self._policy.value(getattr(type(owner), name)(owner, *args))
+        self._policy.attribute(owner, name, change=op in (_SET_, _DEL))
+        if op == _GET:
+            return self._policy.value(getattr(owner, name))
+        if op == _INVOKE_MEMBER:
+            method = self._policy.value(getattr(owner, name))
+            args = [self._unbox(a) for a in what[3]]
+            more = {k: self._unbox(v) for k, v in what[4].items()}
+            return self._undoable(method(*args, **more), args, more)
+        if op == _SET_:
+            return setattr(owner, name, self._unbox(what[3]))
+        return delattr(owner, name)
+
+    def _undoable(self, found: Any, args: list, more: dict) -> Any:
+        """Given a callback, Home Assistant returns what takes it away again.
+
+        The guest would call that when it is done. If it dies before, somebody else has to."""
+        if (
+            not self._host
+            or not isinstance(found, (types.FunctionType, types.MethodType, functools.partial))
+            or not any(is_remote(a) and callable(a) for a in (*args, *more.values()))
+        ):
+            return found
+        done = False
+
+        def undo() -> None:
+            nonlocal done
+            if not done:
+                done = True
+                self.undo.discard(undo)
+                found()
+
+        undo._hass_callback = True
+        self.undo.add(undo)
+        return undo
+
+    def _released(self, frame: list) -> None:
+        for ref, count in frame[3]:
+            if (held := self._exports.get(ref)) is not None:
+                held.count -= count
+                if held.count <= 0:
+                    del self._exports[ref]
+                    self._exported.pop(held.key, None)
+
+    def _tidy(self) -> None:
+        if self._dead and not self.closed:
+            gone = []
+            while self._dead:
+                gone.append(list(self._dead.popleft()))
+            self._send([_RELEASE, 0, 0, gone])
+
+    # --- the other side's modules and health ---------------------------------------
+
+    def fetch(self, module: str, name: str = "") -> Any:
+        """Something out of a module over there, or the module itself."""
+        return self._ask(_IMPORT, module, name)
+
+    async def fetch_async(self, module: str, name: str = "") -> Any:
+        return await self._ask_async(_IMPORT, module, name)
+
+    def ping(self) -> None:
+        if not self.closed:
+            self._send([_PING, 0, 0])
+            self._tidy()
+
+    # --- the socket -------------------------------------------------------------------
+
+    def _send(self, frame: list) -> None:
+        if self.closed:
+            return
+        data = msgpack.packb(frame, use_bin_type=True)
+        self._out += struct.pack("<I", len(data)) + data
+        self._write()
+
+    def _write(self) -> None:
+        while self._out:
+            try:
+                sent = self._sock.send(self._out)
+            except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                break
+            except OSError as err:
+                self.close(f"The other process is gone: {err}")
+                return
+            del self._out[:sent]
+        if bool(self._out) != self._writing:
+            self._writing = bool(self._out)
+            if self._writing:
+                self._loop.add_writer(self._sock.fileno(), self._write)
+            else:
+                self._loop.remove_writer(self._sock.fileno())
+
+    def _read(self) -> None:
+        try:
+            while data := self._sock.recv(1 << 18):
+                self._in += data
+                # Over TLS a record is all there is at once, and more may be waiting inside.
+                if len(data) < 1 << 18 and not self._sealed:
+                    break
+            else:
+                self.close("The other process ended")
+                return
+        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+            pass
+        except OSError as err:
+            self.close(f"The other process is gone: {err}")
+            return
+        self.heard_at = time.monotonic()
+        at = 0
+        while len(self._in) - at >= 4:
+            (size,) = struct.unpack_from("<I", self._in, at)
+            if size > _LARGEST:
+                self.close(f"A message of {size} bytes from the other process")
+                return
+            if len(self._in) - at - 4 < size:
+                break
+            try:
+                with memoryview(self._in) as all_of_it:
+                    frame = msgpack.unpackb(all_of_it[at + 4 : at + 4 + size], strict_map_key=False)
+            except (ValueError, TypeError) as err:
+                self.close(f"Nonsense from the other process: {err!r}")
+                return
+            self._frames.append(frame)
+            at += 4 + size
+        del self._in[:at]
+
+    def close(self, why: str) -> None:
+        """Let go of everything. Whoever waits for an answer hears that there will be none."""
+        if self.closed:
+            return
+        self.closed = why
+        self._loop.remove_reader(self._sock.fileno())
+        if self._writing:
+            self._loop.remove_writer(self._sock.fileno())
+        self._sock.close()
+        waiting, self._waiting = self._waiting, {}
+        for future in waiting.values():
+            if not future.done():
+                future.set_exception(GuestLost(why))
+                future.exception()
+        for task in list(self._tasks.values()):
+            task.cancel()
+        self._frames.clear()
+        self._exports.clear()
+        self._exported.clear()
+        if self._on_lost is not None:
+            self._on_lost(why)
+
+
+def _find(module: str, name: str) -> Any:
+    found = sys.modules.get(module)
+    if found is None:
+        try:
+            found = importlib.import_module(module)
+        except ImportError:
+            return None
+    for part in name.split("."):
+        found = getattr(found, part, None)
+    return found
+
+
+def _measure() -> int:
+    """How many hold on to a value that only ``_reply`` was handed: it differs by Python version."""
+    seen = []
+
+    class Probe(Link):
+        def __init__(self) -> None: ...
+        def _reply(self, _ident: int, found: Any) -> None:
+            seen.append(sys.getrefcount(found))
+
+        def _do(self, _what: list) -> Any:
+            return []
+
+    probe = Probe()
+    probe._chain = 0
+    probe._serve([_CALL, 0, 0, None])
+    return seen[0]
+
+
+_HELD_BY_REPLY: Final = _measure()

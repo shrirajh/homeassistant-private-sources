@@ -1,0 +1,406 @@
+"""One extension, in a process of its own.
+
+It gets a real ``HomeAssistant``: the event loop, tasks and executor are this process's, while the
+states, services, bus, registries and configuration are those of the main process. The extension's
+code is the ordinary code, imported under its ordinary name."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import faulthandler
+import importlib
+import importlib.machinery
+import inspect
+import signal
+import socket
+import sys
+import types
+from typing import Any
+
+from .link import Link, _kind_of
+from .shared import importable, teach
+
+# Classes are the same everywhere and are used here, for extensions make subclasses of them.
+# Functions of these modules have to do with what Home Assistant knows, and run where it is.
+_REMOTE_HELPERS = frozenset(
+    {"area_registry", "category_registry", "condition", "device_registry", "discovery",
+     "discovery_flow", "dispatcher", "entity_registry", "floor_registry", "instance_id",
+     "issue_registry", "label_registry", "llm", "network", "recorder", "restore_state", "script",
+     "service", "start", "system_info", "template", "translation", "trigger"}
+)  # fmt: skip
+#: Of a module that is otherwise fine here, the functions that watch what happens over there.
+_REMOTE_FUNCTIONS = {
+    "homeassistant.helpers.event": lambda n: (
+        n.startswith("async_track_")
+        and not n.startswith(("async_track_time", "async_track_point", "async_track_utc"))
+    ),
+}
+#: Functions that only prepare something of the extension's own.
+_LOCAL = ("homeassistant.components.websocket_api.decorators",
+          "homeassistant.components.websocket_api.messages")  # fmt: skip
+
+
+#: What this one extension wants from the main process besides.
+_wanted: frozenset[str] = frozenset()
+
+
+def _is_remote(module: str) -> Any:
+    if module in _wanted:
+        return lambda n: not n.startswith("_")
+    if module in _LOCAL or module.startswith("custom_components"):
+        return None
+    if module in _REMOTE_FUNCTIONS:
+        return _REMOTE_FUNCTIONS[module]
+    parts = module.split(".")
+    if parts[:2] == ["homeassistant", "components"] and len(parts) > 2:
+        return lambda n: not n.startswith("_")
+    if (
+        parts[:2] == ["homeassistant", "helpers"]
+        and len(parts) == 3
+        and parts[2] in _REMOTE_HELPERS
+    ):
+        return lambda n: not n.startswith("_")
+    return None
+
+
+class _Finder:
+    """Puts the functions of the main process where a module's own would be."""
+
+    def __init__(self, link: Link) -> None:
+        self._link = link
+
+    def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
+        remote = _is_remote(name)
+        if remote is None:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        if spec is None or spec.loader is None:
+            return None
+        run = spec.loader.exec_module
+
+        def exec_module(module: types.ModuleType) -> None:
+            run(module)
+            for key, found in list(vars(module).items()):
+                if type(found) is types.FunctionType and found.__module__ == name and remote(key):
+                    setattr(module, key, self._stub(name, key, found))
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+    def _stub(self, module: str, name: str, local: types.FunctionType) -> types.FunctionType:
+        link, there = self._link, None
+
+        def original() -> Any:
+            nonlocal there
+            if there is None:
+                there = link.fetch(module, name)
+            return there
+
+        if _kind_of(local) == "c":
+
+            async def remote(*args: Any, **kwargs: Any) -> Any:
+                return await original()(*args, **kwargs)
+        else:
+
+            def remote(*args: Any, **kwargs: Any) -> Any:
+                return original()(*args, **kwargs)
+
+        remote.__name__, remote.__qualname__ = name, name
+        remote.__module__, remote.__doc__ = module, local.__doc__
+        if getattr(local, "_hass_callback", False):
+            remote._hass_callback = True
+        remote._psm_import = (module, name)
+        return remote
+
+
+class _Data(dict):
+    """``hass.data``: what belongs to this extension is here, and the rest where it always was."""
+
+    def __init__(self, domain: str, there: Any, private: frozenset[str]) -> None:
+        super().__init__()
+        self._domain, self._there, self._private = domain, there, private
+
+    def _here(self, key: Any) -> bool:
+        return key in self._private or key == self._domain or str(key).startswith(self._domain)
+
+    def __missing__(self, key: Any) -> Any:
+        if self._here(key):
+            raise KeyError(key)
+        return self._there[key]
+
+    def __contains__(self, key: Any) -> bool:
+        return super().__contains__(key) or (not self._here(key) and key in self._there)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        if self._here(key):
+            super().__setitem__(key, value)
+        else:
+            self._there[key] = value
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        if self._here(key):
+            return super().setdefault(key, default)
+        return self._there.setdefault(key, default)
+
+    def pop(self, key: Any, *default: Any) -> Any:
+        return super().pop(key, *default) if self._here(key) else self._there.pop(key, *default)
+
+
+class Runtime:
+    """What the main process asks of this one, apart from the extension itself."""
+
+    def __init__(self, link: Link, domain: str) -> None:
+        self.link, self.domain = link, domain
+        self.hass: Any = None
+
+    async def async_begin(self, there: Any, config_dir: str, front: Any, web_at: str) -> None:
+        from homeassistant import config_entries, core
+        from homeassistant.helpers import aiohttp_client, entity, frame, httpx_client
+
+        class GuestHass(core.HomeAssistant):
+            """This process's loop, and everything else from the main one."""
+
+            @property
+            def state(self) -> Any:
+                return there.state
+
+            @state.setter
+            def state(self, value: Any) -> None: ...
+
+            @property
+            def is_running(self) -> bool:
+                return there.is_running
+
+            @property
+            def is_stopping(self) -> bool:
+                return there.is_stopping
+
+        self.hass = hass = GuestHass(config_dir)
+        private = {str(v) for m in (aiohttp_client, httpx_client) for k, v in vars(m).items()
+                   if k.startswith("DATA_") and isinstance(v, str)}  # fmt: skip
+        hass.data = _Data(self.domain, there.data, frozenset(private | {"storage_manager"}))
+        for name in ("bus", "services", "states", "config", "config_entries"):
+            setattr(hass, name, getattr(there, name))
+        if there.http is not None:
+            from .web import Back
+
+            hass.http = Back(hass, front, there.http)
+            await hass.http.async_listen(web_at)
+        type(hass).auth = property(lambda _self: there.auth)
+        teach(self.link, hass)
+        frame.async_setup(hass)
+
+        self._current_entry = config_entries.current_entry
+        from homeassistant.helpers import entity_platform
+
+        self._current_platform = entity_platform.current_platform
+        self._unwatched = {}
+        self.link.adapter(entity.Entity, "entity", self._describe_entity)
+        entity.Entity._async_write_ha_state = lambda of: self._write(of)
+
+    # --- the extension's modules -----------------------------------------------------
+
+    async def async_load(self, module: str) -> dict[str, Any]:
+        """What a module of the extension has to offer Home Assistant."""
+        found = await self.hass.async_add_executor_job(importlib.import_module, module)
+        offered = {}
+        for name, value in vars(found).items():
+            if name.startswith("_") or isinstance(value, types.ModuleType):
+                continue
+            if isinstance(value, types.FunctionType):
+                if value.__module__ == module:
+                    offered[name] = value
+            elif isinstance(value, type):
+                continue
+            elif name.isupper():
+                offered[name] = value
+        if module.endswith(".config_flow"):
+            offered["_psm_flow"] = self._describe_flow()
+        return offered
+
+    # --- being set up ------------------------------------------------------------------
+
+    def _describe_flow(self) -> dict[str, Any]:
+        from homeassistant.config_entries import HANDLERS, ConfigFlow
+
+        kind = HANDLERS[self.domain]
+        return {
+            "name": kind.__name__, "version": kind.VERSION, "minor": kind.MINOR_VERSION,
+            "steps": [n for n in dir(kind) if n.startswith("async_step_")
+                      and getattr(kind, n) is not getattr(ConfigFlow, n, None)],
+            "options": kind.async_get_options_flow is not ConfigFlow.async_get_options_flow,
+        }  # fmt: skip
+
+    async def async_flow(self, entry: Any) -> Any:
+        """A new flow: to add an entry, or for the options of one there is."""
+        from homeassistant.config_entries import HANDLERS
+
+        kind = HANDLERS[self.domain]
+        return kind() if entry is None else kind.async_get_options_flow(entry)
+
+    def flow_steps(self, flow: Any) -> list[str]:
+        return [n for n in dir(type(flow)) if n.startswith("async_step_")]
+
+    async def async_step(self, flow: Any, about: dict[str, Any], step: str, args: tuple) -> Any:
+        flow.hass = self.hass
+        for name, value in about.items():
+            setattr(flow, name, value)
+        return await getattr(flow, step)(*args)
+
+    async def async_call(
+        self, module: str, name: str, entry: Any, platform: Any, args: tuple
+    ) -> Any:
+        """Run one of the functions Home Assistant looks for, in the context it would have."""
+        if entry is not None:
+            self._current_entry.set(entry)
+        if platform is not None:
+            self._current_platform.set(platform)
+        function = getattr(sys.modules[module], name)
+        if inspect.iscoroutinefunction(function):
+            return await function(*args)
+        return await self.hass.async_add_executor_job(function, *args)
+
+    # --- entities --------------------------------------------------------------------
+
+    def _describe_entity(self, entity: Any) -> dict[str, Any]:
+        """The class Home Assistant should have one of, and what this one does itself."""
+        kind = type(entity)
+        base = next(
+            c for c in kind.__mro__
+            if c.__module__.startswith(
+                ("homeassistant.components.", "homeassistant.helpers.entity"))
+            and c.__name__.endswith("Entity") and not c.__module__.endswith("update_coordinator")
+        )  # fmt: skip
+        own: dict[str, Any] = {}
+        for cls in kind.__mro__[: kind.__mro__.index(base)]:
+            if importable(cls.__module__) and not cls.__name__.endswith("CoordinatorEntity"):
+                continue
+            for name, value in vars(cls).items():
+                own.setdefault(name, value)
+        values = [n for n, v in own.items() if not n.startswith("_") and hasattr(v, "__get__")
+                  and not isinstance(v, (types.FunctionType, staticmethod, classmethod))
+                  ]  # fmt: skip
+        methods = {n: _kind_of(v) for n, v in own.items()
+                   if not n.startswith("_") and isinstance(v, types.FunctionType)}  # fmt: skip
+        entity._psm_values, entity._psm_sent = values, {}
+        return {
+            "name": kind.__name__, "base": (base.__module__, base.__qualname__), "values": values,
+            "methods": methods, "now": self._changes(entity),
+        }  # fmt: skip
+
+    def _changes(self, entity: Any) -> dict[str, Any]:
+        """What is different from what the main process was told last."""
+        now: dict[str, Any] = {}
+        for name in dir(type(entity)):
+            if name.startswith("_attr_"):
+                with contextlib.suppress(AttributeError):
+                    now[name] = getattr(entity, name)
+        for name in entity._psm_values:
+            now[name] = getattr(entity, name)
+        about = getattr(entity, "entity_description", None)
+        if about is not None and about is not entity._psm_sent.get("described"):
+            now["entity_description"] = self._description(about)
+            entity._psm_sent["described"] = about
+        if (ident := getattr(entity, "entity_id", None)) is not None and entity.hass is None:
+            now["entity_id"] = ident
+        sent = entity._psm_sent
+        changed = {k: v for k, v in now.items() if k not in sent or sent[k] != v}
+        # Compared by value next time, so not with something that is changed in place.
+        sent.update(
+            {k: v.copy() if type(v) in (dict, list, set) else v for k, v in changed.items()}
+        )
+        return changed
+
+    @staticmethod
+    def _description(about: Any) -> tuple[str, str, dict[str, Any]]:
+        """Home Assistant's part of a description that the extension may have added fields to.
+
+        Its classes make instances of another one, kept in ``_dataclass``, and that has no name
+        anybody could find it by."""
+        for cls in type(about).__mro__:
+            if "_dataclass" not in vars(cls):
+                named = next((c for m in list(sys.modules.values())
+                              if getattr(m, "__name__", "").startswith("homeassistant.")
+                              for c in list(vars(m).values())
+                              if isinstance(c, type) and vars(c).get("_dataclass") is cls),
+                             None)  # fmt: skip
+                if named is None:
+                    continue
+                cls = named
+            fields = {f.name: getattr(about, f.name) for f in dataclasses.fields(cls._dataclass)}
+            return cls.__module__, cls.__qualname__, fields
+        raise TypeError(f"{type(about).__name__} is not a description Home Assistant knows")
+
+    def _write(self, entity: Any) -> None:
+        there = getattr(entity, "_psm_there", None)
+        if there is not None and (changed := self._changes(entity)) is not None:
+            there(changed)
+
+    async def async_added(
+        self, entity: Any, there: Any, entity_id: str, platform: Any, registered: Any
+    ) -> None:
+        from homeassistant.helpers.entity import EntityPlatformState
+
+        entity.hass, entity.entity_id, entity.platform = self.hass, entity_id, platform
+        entity.registry_entry = registered
+        entity._psm_there = there
+        entity._platform_state = EntityPlatformState.ADDED
+        entity._verified_state_writable = True
+        await entity.async_added_to_hass()
+        self._write(entity)
+
+    async def async_removed(self, entity: Any) -> None:
+        from homeassistant.helpers.entity import EntityPlatformState
+
+        await entity.async_will_remove_from_hass()
+        entity._call_on_remove_callbacks()
+        entity._psm_there = None
+        entity._platform_state = EntityPlatformState.REMOVED
+
+    async def async_method(self, entity: Any, name: str, args: tuple, kwargs: dict) -> Any:
+        """Something of an entity's, on the loop or off it as Home Assistant would have it."""
+        method = getattr(entity, name)
+        if inspect.iscoroutinefunction(method) or getattr(method, "_hass_callback", False):
+            found = method(*args, **kwargs)
+            found = await found if inspect.isawaitable(found) else found
+        else:
+            found = await self.hass.async_add_executor_job(lambda: method(*args, **kwargs))
+        return found
+
+    async def async_updated(self, entity: Any) -> dict[str, Any]:
+        await self.async_method(
+            entity, "async_update" if hasattr(entity, "async_update") else "update", (), {}
+        )
+        return self._changes(entity)
+
+
+runtime: Runtime | None = None
+
+
+def run() -> None:
+    """``python -c "from isolation import guest; guest.run()" FD DOMAIN CODE [MODULE...]``"""
+    global runtime, _wanted
+    descriptor, domain, code = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+    _wanted = frozenset(sys.argv[4:])
+    # From C, so that it also works when Python no longer gets a turn.
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
+    sys.path.insert(0, code)
+
+    async def main() -> None:
+        global runtime
+        over = asyncio.Event()
+        link = Link(socket.socket(fileno=descriptor), host=False, importable=importable,
+                    lost=lambda _why: over.set())  # fmt: skip
+        sys.meta_path.insert(0, _Finder(link))
+        runtime = Runtime(link, domain)
+        await over.wait()
+
+    asyncio.run(main())

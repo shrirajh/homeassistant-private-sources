@@ -1,0 +1,173 @@
+"""The extension's own web endpoints.
+
+The worker has a web server of its own, so a request there is a real one, and an answer can be a
+file, a stream or a websocket. It listens where only Home Assistant can reach it. Home Assistant has
+the address everybody knows, checks who is asking, and passes the bytes on in both directions."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import secrets
+from typing import Any, Final
+
+import aiohttp
+from aiohttp import web
+
+#: Between the two servers only. Taken out of whatever comes from outside.
+_SECRET: Final = "X-PSM-Secret"  # noqa: S105 - the name of the header
+_USER: Final = "X-PSM-User"
+_HOP: Final = frozenset(
+    {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+     "transfer-encoding", "upgrade", "host", "authorization", _SECRET.lower(), _USER.lower()}
+)  # fmt: skip
+_METHODS: Final = ("get", "post", "put", "patch", "delete", "head", "options")
+
+
+class Front:
+    """In Home Assistant: the addresses, and the way through."""
+
+    def __init__(self, hass: Any, socket_path: str) -> None:
+        self._hass, self._path = hass, socket_path
+        self.secret = secrets.token_hex(32)
+        self._routes: set[tuple[str, str]] = set()
+        self._session: aiohttp.ClientSession | None = None
+
+    def moved(self, socket_path: str) -> None:
+        """Another process has taken over, and the addresses stay what they are."""
+        self._path = socket_path
+        self.close()
+
+    def close(self) -> None:
+        session, self._session = self._session, None
+        if session is not None:
+            self._hass.async_create_task(session.close())
+
+    def _through(self) -> aiohttp.ClientSession:
+        if self._session is None:
+            self._session = aiohttp.ClientSession(
+                connector=aiohttp.UnixConnector(self._path), auto_decompress=False,
+                timeout=aiohttp.ClientTimeout(total=None, connect=5),
+            )  # fmt: skip
+        return self._session
+
+    async def async_user(self, ident: str) -> Any:
+        return await self._hass.auth.async_get_user(ident)
+
+    def offer(
+        self, urls: list[str], name: str, requires_auth: bool, cors: bool, methods: list[str]
+    ) -> None:
+        """Answer at these addresses. Those there already are left alone: a second route for the
+        same one would never be reached."""
+        from homeassistant.helpers.http import HomeAssistantView
+
+        new = [
+            m for m in methods if m in _METHODS and any((u, m) not in self._routes for u in urls)
+        ]
+        if not new:
+            return
+        self._routes.update((u, m) for u in urls for m in new)
+
+        async def passed_on(_view: Any, request: web.Request, **_match: str) -> web.StreamResponse:
+            return await self._pass(request)
+
+        body: dict[str, Any] = {
+            "url": urls[0], "extra_urls": urls[1:], "name": name, "requires_auth": requires_auth,
+            "cors_allowed": cors, **dict.fromkeys(new, passed_on),
+        }  # fmt: skip
+        self._hass.http.register_view(type("IsolatedView", (HomeAssistantView,), body))
+
+    async def _pass(self, request: web.Request) -> web.StreamResponse:
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP}
+        headers[_SECRET] = self.secret
+        if (user := request.get("hass_user")) is not None:
+            headers[_USER] = user.id
+        address = f"http://extension{request.rel_url.raw_path_qs}"
+        if request.headers.get("Upgrade", "").lower() == "websocket":
+            return await self._pass_websocket(request, address, headers)
+        try:
+            async with self._through().request(
+                request.method, address, headers=headers, allow_redirects=False,
+                data=request.content if request.body_exists else None,
+            ) as answer:  # fmt: skip
+                response = web.StreamResponse(status=answer.status, reason=answer.reason)
+                for key, value in answer.headers.items():
+                    if key.lower() not in _HOP:
+                        response.headers.add(key, value)
+                await response.prepare(request)
+                async for piece in answer.content.iter_any():
+                    await response.write(piece)
+                await response.write_eof()
+                return response
+        except aiohttp.ClientConnectionError as err:
+            raise web.HTTPServiceUnavailable(text="The extension is not running") from err
+
+    async def _pass_websocket(
+        self, request: web.Request, address: str, headers: dict
+    ) -> web.WebSocketResponse:
+        headers = {k: v for k, v in headers.items() if not k.lower().startswith("sec-websocket")}
+        async with self._through().ws_connect(address, headers=headers) as there:
+            here = web.WebSocketResponse()
+            await here.prepare(request)
+
+            async def pump(source: Any, target: Any) -> None:
+                async for message in source:
+                    if message.type is aiohttp.WSMsgType.TEXT:
+                        await target.send_str(message.data)
+                    elif message.type is aiohttp.WSMsgType.BINARY:
+                        await target.send_bytes(message.data)
+
+            pumps = [
+                asyncio.ensure_future(pump(here, there)),
+                asyncio.ensure_future(pump(there, here)),
+            ]
+            await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            for one in pumps:
+                one.cancel()
+                with contextlib.suppress(asyncio.CancelledError, ConnectionError):
+                    await one
+            await here.close()
+            return here
+
+
+class Back:
+    """In the worker: what ``hass.http`` is there."""
+
+    def __init__(self, hass: Any, front: Any, there: Any) -> None:
+        self._hass, self._front, self._there = hass, front, there
+        self._secret = front.secret
+        self.app = web.Application(middlewares=[self._who], client_max_size=16 << 20)
+        self.app["hass"] = hass
+        with contextlib.suppress(ImportError):
+            from homeassistant.helpers.http import KEY_HASS
+
+            self.app[KEY_HASS] = hass
+        self._runner: web.AppRunner | None = None
+
+    async def async_listen(self, path: str) -> None:
+        self.app._router.freeze = lambda: None  # views come later, as they do in Home Assistant
+        self._runner = web.AppRunner(self.app, access_log=None)
+        await self._runner.setup()
+        await web.UnixSite(self._runner, path).start()
+
+    @web.middleware
+    async def _who(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        if not secrets.compare_digest(request.headers.get(_SECRET, ""), self._secret):
+            raise web.HTTPForbidden
+        # Home Assistant has let it through, so whatever the view asks for has been seen to.
+        request["ha_authenticated"] = True
+        if (ident := request.headers.get(_USER)) is not None:
+            request["hass_user"] = await self._front.async_user(ident)
+        return await handler(request)
+
+    def register_view(self, view: Any) -> None:
+        view = view() if isinstance(view, type) else view
+        view.register(self._hass, self.app, self.app.router)
+        self._front.offer(
+            [view.url, *view.extra_urls], view.name, view.requires_auth, view.cors_allowed,
+            [m for m in _METHODS if hasattr(view, m)],
+        )  # fmt: skip
+
+    def __getattr__(self, name: str) -> Any:
+        """Anything else is Home Assistant's: files it can serve by itself, and what it knows."""
+        return getattr(self._there, name)

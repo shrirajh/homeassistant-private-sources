@@ -45,6 +45,16 @@ docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
 Keep `VERSION` in its `__init__.py` equal to the `version` in its `manifest.json`; the add-on
 compares the copy it ships with the one Home Assistant runs.
 
+### Extensions in processes of their own
+
+`companion/psm_reloader/isolation` runs an extension outside Home Assistant (not used by the add-on
+yet). `link.py` carries Python objects across, `guest.py` is the extension's process, `host.py` and
+`web.py` are Home Assistant's side. Its tests need Linux and Home Assistant with `msgpack`:
+
+```bash
+python -m pytest -o asyncio_mode=auto --rootdir=isolation_tests isolation_tests
+```
+
 ## Changing dependencies
 
 `pyproject.toml` and `uv.lock` are the source of truth. After any dependency change,

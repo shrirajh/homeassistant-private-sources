@@ -1,0 +1,507 @@
+"""Home Assistant's side: starts the processes, stands in for the extensions, and cleans up."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import logging
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any, Final
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow, OptionsFlow
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_platform
+
+from .link import GuestLost, Link, Policy, _find
+from .shared import importable, teach
+from .web import Front
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Seconds that Home Assistant stands still for an extension at the very most.
+DEADLINE: Final = 1.0
+#: Seconds without a sign of life from its event loop.
+SILENCE: Final = 5.0
+PING_EVERY: Final = 1.0
+STARTING: Final = 60.0
+#: Between one restart and the next, for one that keeps dying. After the last, somebody has to look.
+PAUSES: Final = (0.0, 5.0, 30.0)
+#: Seconds after which it counts as having been well.
+WELL: Final = 60.0
+
+_BOOT = "import sys; sys.path.insert(0, sys.argv.pop(1)); from isolation import guest; guest.run()"
+
+_extensions: dict[str, Extension] = {}
+
+
+class Extension:
+    """One extension: its process, whenever it has one."""
+
+    def __init__(
+        self, hass: HomeAssistant, domain: str, code: Path, *, policy: Policy | None = None,
+        remote: tuple[str, ...] = (), deadline: float = DEADLINE, silence: float = SILENCE,
+        ping_every: float = PING_EVERY,
+    ) -> None:  # fmt: skip
+        #: Modules whose functions it wants to run in Home Assistant, though its own would do for
+        #: most: one that looks into Home Assistant's TLS context, rather than having one.
+        self._remote = remote
+        self.hass, self.domain, self.code = hass, domain, code
+        self._policy = policy or Policy(
+            modules=("homeassistant",),
+            # Who there is, and not how they sign in.
+            only={"AuthManager": frozenset({"async_get_user", "async_get_users"})},
+            hidden=frozenset({"User.credentials", "User.refresh_tokens"}),
+        )
+        self._front: Front | None = None
+        self._room: tempfile.TemporaryDirectory | None = None
+        self._deadline, self._silence, self._ping_every = deadline, silence, ping_every
+        self.link: Link | None = None
+        self.runtime: Any = None
+        self.process: subprocess.Popen | None = None
+        self._starting: asyncio.Task | None = None
+        self._pinging: asyncio.TimerHandle | None = None
+        self._says: Any = None
+        self._setup: tuple | None = None
+        self._loaded: set[str] = set()
+        #: Which process set an entry up, for that is the only one that can take it down again.
+        self._entries: dict[str, Link] = {}
+        self._classes: dict[tuple, type] = {}
+        self._well_since = 0.0
+        self._deaths = 0
+        self.stopping = False
+        _extensions[domain] = self
+
+    # --- the process -------------------------------------------------------------------
+
+    async def async_ready(self) -> Any:
+        """The process, started if there is none."""
+        if self.runtime is not None:
+            return self.runtime
+        if self._starting is None:
+            self._starting = self.hass.async_create_background_task(
+                self._start(), f"psm-isolated-{self.domain}"
+            )
+            self._starting.add_done_callback(self._started)
+        return await asyncio.shield(self._starting)
+
+    def _started(self, _task: asyncio.Task) -> None:
+        self._starting = None
+
+    async def _start(self) -> Any:
+        ours, theirs = socket.socketpair()
+        self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
+        command = [
+            sys.executable, "-c", _BOOT, str(Path(__file__).parents[1]), str(theirs.fileno()),
+            self.domain, str(self.code), *self._remote,
+        ]  # fmt: skip
+        with theirs:
+            self.process = process = await self.hass.async_add_executor_job(
+                functools.partial(
+                    subprocess.Popen,
+                    command,
+                    pass_fds=[theirs.fileno()],
+                    stdin=subprocess.DEVNULL,
+                    stderr=self._says,
+                )
+            )
+        link = Link(
+            ours, host=True, policy=self._policy, deadline=self._deadline, importable=importable,
+            lost=self._lost,
+        )  # fmt: skip
+        link.adapts("entity", self._entity)
+        self.link = link
+        try:
+            async with asyncio.timeout(STARTING):
+                runtime = await link.fetch_async("isolation.guest", "runtime")
+                await runtime.async_begin(self.hass, self.hass.config.config_dir, *self._web())
+                teach(link, self.hass)
+                self._loaded.clear()
+                if self._setup is not None:
+                    await self._call(runtime, *self._setup)
+        except TimeoutError:
+            link.close(f"Not ready within {STARTING:g} s")
+            raise GuestLost(link.closed) from None
+        self.runtime = runtime
+        self._well_since = time.monotonic()
+        self._ping(link)
+        _LOGGER.info("%s runs in process %d", self.domain, process.pid)
+        return runtime
+
+    def _web(self) -> tuple[Front, str]:
+        """Where this process is to listen. In a directory that nobody else may look into."""
+        if self._room is None:
+            self._room = tempfile.TemporaryDirectory(prefix="psm-")
+        path = f"{self._room.name}/{self.process.pid}"
+        if self._front is None:
+            self._front = Front(self.hass, path)
+        else:
+            self._front.moved(path)
+        return self._front, path
+
+    def _ping(self, link: Link) -> None:
+        if link.closed:
+            return
+        silent = time.monotonic() - link.heard_at
+        if silent > self._silence:
+            link.close(f"Not responding for {silent:.0f} s")
+            return
+        link.ping()
+        self._pinging = self.hass.loop.call_later(self._ping_every, self._ping, link)
+
+    @callback
+    def _lost(self, why: str) -> None:
+        """The process is gone or has to go. Nothing of it may be left in here."""
+        link, process, says = self.link, self.process, self._says
+        well = self.runtime is not None and time.monotonic() - self._well_since > WELL
+        self.link = self.runtime = self.process = None
+        if self._pinging is not None:
+            self._pinging.cancel()
+        for undo in list(link.undo if link and not self.hass.is_stopping else ()):
+            with contextlib.suppress(Exception):
+                undo()
+        for ident, by in self._entries.items():
+            entry = self.hass.config_entries.async_get_entry(ident)
+            if by is link and entry is not None and entry._on_unload:
+                # Nobody is there any more to be told of the unloading.
+                entry._on_unload[:] = [f for f in entry._on_unload
+                                       if getattr(f, "_psm_link", None) is not link]  # fmt: skip
+        if process is not None:
+            self.hass.async_add_executor_job(self._end, process, says, why, self.stopping)
+        if self.stopping:
+            return
+
+        for platform in entity_platform.async_get_platforms(self.hass, self.domain):
+            for entity in list(platform.entities.values()):
+                entity.async_write_ha_state()  # which now says that it is unavailable
+        self._deaths = 1 if well else self._deaths + 1
+        lost = [i for i, by in self._entries.items() if by is link]
+        if self._deaths > len(PAUSES):
+            _LOGGER.error("%s has failed %d times in a row and is not started again. Reload it to "
+                          "try once more", self.domain, self._deaths)  # fmt: skip
+            self._deaths = 0
+            return
+        if lost:
+            self.hass.loop.call_later(PAUSES[self._deaths - 1], self._reload, lost)
+
+    @callback
+    def _reload(self, entries: list[str]) -> None:
+        for ident in entries:
+            entry = self.hass.config_entries.async_get_entry(ident)
+            if entry is not None and entry.state is ConfigEntryState.LOADED and not self.stopping:
+                self.hass.config_entries.async_schedule_reload(ident)
+
+    def _end(self, process: subprocess.Popen, says: Any, why: str, wanted: bool) -> None:
+        """Kill it, having asked what it was doing. In a thread."""
+        if process.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                if not wanted:
+                    process.send_signal(signal.SIGUSR1)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        process.wait(0.2)
+                process.kill()
+        code = process.wait()
+        with says:
+            says.seek(0)
+            said = says.read().decode("utf-8", "replace")[-8000:]
+        if not wanted:
+            _LOGGER.error(
+                "%s was ended (%s, exit %s). Its last words:\n%s", self.domain, why, code, said
+            )
+
+    async def async_renew(self) -> None:
+        """Start again with the code there is now. Home Assistant goes on meanwhile."""
+        mine = [i for i, by in self._entries.items() if by is self.link]
+        for ident in mine:
+            await self.hass.config_entries.async_unload(ident)
+        if self.link is not None:
+            self.stopping = True
+            try:
+                self.link.close("Making room for another version")
+            finally:
+                self.stopping = False
+        for ident in mine:
+            await self.hass.config_entries.async_setup(ident)
+
+    async def async_stop(self) -> None:
+        self.stopping = True
+        if self.link is not None:
+            self.link.close("Home Assistant is stopping")
+        if self._front is not None:
+            self._front.close()
+        if self._room is not None:
+            await self.hass.async_add_executor_job(self._room.cleanup)
+        _extensions.pop(self.domain, None)
+
+    # --- standing in for its modules ------------------------------------------------------
+
+    async def _load(self, module: str) -> dict[str, Any]:
+        runtime = await self.async_ready()
+        offered = await runtime.async_load(module)
+        self._loaded.add(module)
+        return offered
+
+    def load(self, module: str) -> dict[str, Any]:
+        """From the thread that Home Assistant imports in."""
+        if threading.get_ident() == self.hass.loop_thread_id:
+            raise ImportError(
+                f"{module} runs in another process and cannot be imported on the loop"
+            )
+        return asyncio.run_coroutine_threadsafe(self._load(module), self.hass.loop).result(
+            STARTING * 2
+        )
+
+    async def _call(self, runtime: Any, module: str, name: str, args: tuple) -> Any:
+        if module not in self._loaded:
+            await runtime.async_load(module)
+            self._loaded.add(module)
+        entry = next((a for a in args if isinstance(a, ConfigEntry)), None)
+        return await runtime.async_call(
+            module, name, entry, entity_platform.current_platform.get(), args
+        )
+
+    async def async_call(self, module: str, name: str, args: tuple) -> Any:
+        """One of the functions Home Assistant looks for in an integration."""
+        package = module.count(".") == 1
+        entry = next((a for a in args if isinstance(a, ConfigEntry)), None)
+        if (
+            package
+            and name == "async_unload_entry"
+            and self._entries.get(entry.entry_id) is not self.link
+        ):
+            # Set up by a process that is no more, and what it had is gone with it. What is left
+            # are the entities in here.
+            self._entries.pop(entry.entry_id, None)
+            mine = [p for p in entity_platform.async_get_platforms(self.hass, self.domain)
+                    if p.config_entry is entry]  # fmt: skip
+            return await self.hass.config_entries.async_unload_platforms(
+                entry, {p.domain for p in mine}
+            )
+        runtime = await self.async_ready()
+        if package and name in ("async_setup", "setup"):
+            self._setup = (module, name, args)
+        found = await self._call(runtime, module, name, args)
+        if package and name == "async_setup_entry":
+            self._entries[entry.entry_id] = self.link
+        elif package and name == "async_unload_entry" and found:
+            self._entries.pop(entry.entry_id, None)
+        return found
+
+    # --- being set up -----------------------------------------------------------------------
+
+    def flow(self, about: dict[str, Any]) -> type[ConfigFlow]:
+        """Home Assistant's own flow, whose steps are taken over there."""
+        body: dict[str, Any] = {"VERSION": about["version"], "MINOR_VERSION": about["minor"],
+                                "_psm_extension": self, "_psm_original": None}  # fmt: skip
+        for step in about["steps"]:
+            body[step] = _step(step)
+        if about["options"]:
+
+            def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+                made = _IsolatedOptions()
+                made._psm_extension, made._psm_entry = self, config_entry
+                return made
+
+            body["async_get_options_flow"] = staticmethod(callback(async_get_options_flow))
+        return type(ConfigFlow)(about["name"], (ConfigFlow,), body, domain=self.domain)
+
+    # --- entities -----------------------------------------------------------------------------
+
+    def _entity(self, original: Any, about: dict[str, Any]) -> Any:
+        """Home Assistant's own entity for one of the extension's."""
+        base = _find(*about["base"])
+        key = (about["name"], base, tuple(about["values"]), tuple(about["methods"].items()))
+        if (cls := self._classes.get(key)) is None:
+            body: dict[str, Any] = {"_psm_values": frozenset(about["values"])}
+            for name in about["values"]:
+                body[name] = property(functools.partial(_mirrored, name=name))
+            for name, kind in about["methods"].items():
+                if name not in _LIFE:
+                    body[name] = _forwarded(name, kind)
+            if {"async_update", "update"} & about["methods"].keys():
+                body["async_update"] = _async_update
+            cls = self._classes[key] = type(base)(about["name"], (_IsolatedEntity, base), body)
+        made = cls()
+        made._psm_original, made._psm_extension, made._psm_now = original, self, {}
+        made._psm_take(about["now"])
+        return made
+
+
+async def _take_step(self: Any, step: str, args: tuple) -> Any:
+    runtime = await self._psm_extension.async_ready()
+    if self._psm_original is None or self._psm_original._psm_link.closed:
+        self._psm_original = await runtime.async_flow(getattr(self, "_psm_entry", None))
+    about = {n: getattr(self, n) for n in ("flow_id", "handler", "context", "init_data", "cur_step")
+             if hasattr(self, n)}  # fmt: skip
+    return await runtime.async_step(self._psm_original, about, step, args)
+
+
+def _step(name: str) -> Any:
+    async def step(self: Any, *args: Any) -> Any:
+        return await _take_step(self, name, args)
+
+    step.__name__ = name
+    return step
+
+
+class _IsolatedOptions(OptionsFlow):
+    """Which steps there are is not known before the first, so whatever is asked for is one."""
+
+    _psm_extension: Extension
+    _psm_original: Any = None
+    _psm_entry: ConfigEntry
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("async_step_"):
+            return lambda *args: _take_step(self, name, args)
+        raise AttributeError(name)
+
+
+_LIFE = frozenset({"async_added_to_hass", "async_will_remove_from_hass", "async_update", "update"})
+
+
+def _mirrored(self: Any, *, name: str) -> Any:
+    return self._psm_now.get(name)
+
+
+def _forwarded(name: str, kind: str) -> Any:
+    if kind == "c":
+
+        async def forwarded(self: Any, *args: Any, **kwargs: Any) -> Any:
+            return await self._psm_ask(name, args, kwargs)
+    else:
+
+        def forwarded(self: Any, *args: Any, **kwargs: Any) -> Any:
+            if threading.get_ident() == self.hass.loop_thread_id:
+                return getattr(self._psm_original, name)(*args, **kwargs)
+            return asyncio.run_coroutine_threadsafe(
+                self._psm_ask(name, args, kwargs), self.hass.loop
+            ).result()
+
+    forwarded.__name__ = name
+    return forwarded
+
+
+async def _async_update(self: Any) -> None:
+    self._psm_take(await self._psm_extension.runtime.async_updated(self._psm_original))
+
+
+class _IsolatedEntity:
+    """What Home Assistant has and shows, of an entity whose code is elsewhere."""
+
+    _psm_original: Any
+    _psm_extension: Extension
+    _psm_now: dict[str, Any]
+    _psm_values: frozenset[str]
+
+    async def _psm_ask(self, name: str, args: tuple, kwargs: dict) -> Any:
+        if (runtime := self._psm_extension.runtime) is None:
+            raise GuestLost(f"{self._psm_extension.domain} is not running")
+        return await runtime.async_method(self._psm_original, name, args, kwargs)
+
+    def _psm_take(self, changed: dict[str, Any]) -> None:
+        for name, value in changed.items():
+            if name in self._psm_values:
+                self._psm_now[name] = value
+            elif name == "entity_description":
+                self.entity_description = _find(value[0], value[1])(**value[2])
+            else:
+                setattr(self, name, value)
+
+    @callback
+    def _psm_changed(self, changed: dict[str, Any]) -> None:
+        self._psm_take(changed)
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        if self._psm_original._psm_link.closed:
+            return False
+        return self._psm_now["available"] if "available" in self._psm_now else super().available
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        await self._psm_extension.runtime.async_added(
+            self._psm_original,
+            self._psm_changed,
+            self.entity_id,
+            self.platform,
+            self.registry_entry,
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        if not self._psm_original._psm_link.closed:
+            await self._psm_extension.runtime.async_removed(self._psm_original)
+        await super().async_will_remove_from_hass()
+
+
+# --- in custom_components ---------------------------------------------------------------------
+
+
+def stand_in(names: dict[str, Any]) -> None:
+    """Fill the module this is called from with what the real one offers."""
+    module = names["__name__"]
+    extension = _extensions.get(module.split(".")[1])
+    if extension is None:
+        raise ImportError(
+            f"{module} runs in a process of its own, and nothing is there to start it"
+        )
+    offered = extension.load(module)
+    if (about := offered.pop("_psm_flow", None)) is not None:
+        names[about["name"]] = extension.flow(about)
+    for name, found in offered.items():
+        names[name] = _standing_in(extension, module, name, found) if callable(found) and hasattr(
+            found, "_psm_link") and not isinstance(found, type) else found  # fmt: skip
+
+
+def _standing_in(extension: Extension, module: str, name: str, found: Any) -> Any:
+    if (
+        asyncio.iscoroutinefunction(found)
+        if sys.version_info < (3, 14)
+        else found.__code__.co_flags & 0x80
+    ):
+
+        async def standing_in(*args: Any) -> Any:
+            return await extension.async_call(module, name, args)
+    else:
+
+        def standing_in(*args: Any) -> Any:
+            return asyncio.run_coroutine_threadsafe(
+                extension.async_call(module, name, args), extension.hass.loop
+            ).result()
+
+    standing_in.__name__ = name
+    return standing_in
+
+
+STAND_IN = '''"""Stands in for this integration, which runs in a process of its own."""
+
+from {helper}.isolation.host import stand_in
+
+stand_in(globals())
+'''
+
+
+def write_stand_in(
+    code: Path, target: Path, helper: str = "custom_components.psm_reloader"
+) -> None:
+    """What Home Assistant finds in custom_components instead of the extension itself."""
+    import shutil
+
+    for path in sorted(code.rglob("*")):
+        inside = path.relative_to(code)
+        if "__pycache__" in inside.parts or path.is_dir():
+            continue
+        there = target / inside
+        there.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix == ".py":
+            there.write_text(STAND_IN.format(helper=helper), encoding="utf-8")
+        else:
+            shutil.copy2(path, there)

@@ -1,0 +1,246 @@
+"""What runs in the other process in these tests. Ordinary code: nothing in it knows about a link."""
+
+import asyncio
+import functools
+import json
+import time
+
+link = None  # for the tests that look behind the curtain
+kept = {}
+
+
+class Thing:
+    kind = "thing"
+
+    def __init__(self, name):
+        self.name = name
+        self.items = [1, 2]
+
+    def rename(self, name):
+        self.name = name
+        return self
+
+    async def slowly(self, value):
+        await asyncio.sleep(0.01)
+        return value, self.name
+
+    def __len__(self):
+        return len(self.items)
+
+
+def make(name):
+    return Thing(name)
+
+
+def same(thing):
+    kept.setdefault("thing", thing)
+    return kept["thing"] is thing
+
+
+def use_everything(world):
+    out = {}
+    out["isinstance"] = isinstance(world, type(world)), type(world).__name__
+    out["len"] = len(world)
+    out["contains"] = "b" in world, "z" in world
+    out["iterated"] = sorted(world)
+    out["item"] = world["a"]
+    world["new"] = 3
+    del world["b"]
+    with world as inside:
+        out["with"] = inside is world
+    out["identity"] = world.child is world.child, world.child.parent is world
+    out["equal"] = world.child == world.child
+    world.colour = "red"
+    try:
+        world.fail(7)
+    except KeyError as err:
+        out["error"] = err.args, "In the other process" in err.__notes__[0]
+    out["default"] = getattr(world, "nothing", "missing"), hasattr(world, "nothing")
+    out["dict is a dict"] = isinstance(world.settings, dict), dict(world.settings)
+    out["changed in place"] = world.settings.setdefault("list", []).append(5)
+    return out
+
+
+def call_back(world, value):
+    """Synchronous, into this process again, while this very function has not returned."""
+    seen = []
+
+    def inner(x):
+        seen.append(x)
+        return x * 2
+
+    return world.apply(inner, value), seen
+
+
+def nested(world, depth):
+    return 0 if depth == 0 else 1 + world.apply(functools.partial(nested, world), depth - 1)
+
+
+def spin(seconds=1e9):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        json.dumps(list(range(500)))
+    return "done"
+
+
+async def spin_soon():
+    asyncio.get_running_loop().call_soon(spin)
+    await asyncio.sleep(60)
+
+
+async def cancelled_properly(world):
+    try:
+        await asyncio.sleep(60)
+    except asyncio.CancelledError:
+        world.colour = "cancelled"
+        raise
+
+
+async def awaits_the_host(world, value):
+    first = await world.later(value)
+    try:
+        await world.later_fails()
+    except ValueError as err:
+        return first, str(err)
+
+
+async def cancels_the_host(world):
+    task = asyncio.create_task(world.forever())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        return "cancelled"
+
+
+async def from_a_thread(world):
+    return await asyncio.to_thread(lambda: (world["a"], len(world)))
+
+
+async def flood(world, seconds):
+    count, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        world["a"]
+        count += 1
+    return count
+
+
+async def flood_without_waiting(world, seconds):
+    count, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        await asyncio.gather(*(world.later(i) for i in range(200)))
+        count += 200
+    return count
+
+
+def listen(world):
+    heard = kept.setdefault("heard", [])
+
+    def callback(value):
+        heard.append(value)
+
+    callback._hass_callback = True
+    return world.listen(callback)
+
+
+def heard():
+    return list(kept.get("heard", []))
+
+
+def atomic(world, rounds):
+    """No await in here, so nothing else of ours may run in the middle of it."""
+    kept["inside"] = True
+    try:
+        for _ in range(rounds):
+            world["a"]
+    finally:
+        kept["inside"] = False
+
+
+def was_inside():
+    return kept.get("inside", False)
+
+
+async def chatter(world, seconds):
+    """Asks all the time, and does let others in between."""
+    count, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        world["a"]
+        count += 1
+        await asyncio.sleep(0)
+    return count
+
+
+def ask_and_rest(world):
+    # From a timer, so that nobody is going through what has come in at that moment.
+    asyncio.get_running_loop().call_later(0.05, lambda: kept.update(answer=world.together()))
+
+
+def answer():
+    return kept.get("answer")
+
+
+def exports():
+    return len(link._exports)
+
+
+class Forged:
+    def __init__(self, *message):
+        self.message = message
+
+
+def forge():
+    """What code that means harm would do: leave the proxies aside and write its own messages."""
+    honest = link._box
+    link._box = lambda value: list(value.message) if type(value) is Forged else honest(value)
+
+
+def escape(world, how):
+    forge()
+    get, _call, special = 0, 3, 5
+    if how == "class":
+        return link._ask(get, world._psm_id, "__class__")
+    if how == "init":
+        return link._ask(get, world._psm_id, "__init__")
+    if how == "globals":
+        return link._ask(get, world.plain._psm_id, "__globals__")
+    if how == "subclasses":
+        return link._ask(special, world._psm_id, "__subclasshook__", ())
+    if how == "bound":  # through a method that was never asked for
+        return world.echo(Forged(7, world._psm_id, "__reduce__"))
+    if how == "eval by name":
+        return world.apply(Forged(9, "builtins", "eval"), "1+1")
+    if how == "function by name":
+        return world.apply(Forged(9, "asyncio.subprocess", "create_subprocess_shell"), "true")
+    if how == "code":
+        return world.code
+    if how == "hidden":
+        return world.secret
+    if how == "module":
+        return link.fetch("os")
+    if how == "patch":
+        link.fetch("collections").OrderedDict = None
+        return "patched"
+
+
+def bench(world, rounds):
+    out = {}
+    for name, what in (
+        ("item", lambda: world["a"]),
+        ("attribute", lambda: world.number),
+        ("method", lambda: world.echo(1)),
+        ("callback into us and back", lambda: world.apply(int, 5)),
+    ):
+        began = time.perf_counter()
+        for _ in range(rounds):
+            what()
+        out[name] = (time.perf_counter() - began) / rounds * 1e6
+    return out
+
+
+def raw(data):
+    link._sock.send(data)
+
+
+raw._hass_callback = True
