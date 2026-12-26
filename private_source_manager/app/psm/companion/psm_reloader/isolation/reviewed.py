@@ -108,23 +108,30 @@ class Reviewed:
         self.entities = frozenset(_whole()["entities"])
         #: Names in ``hass.data`` for what is no object with a class to go by.
         self.kept = frozenset(_whole()["kept"])
+        looked_at = frozenset(self.members)
         for was, now in (moved or {}).items():
-            self._move(was, now)
+            self._move(was, now, looked_at)
         _whole.cache_clear()  # it is large, and all that is needed is in here
 
-    def _move(self, was: str, now: str) -> None:
+    def _move(self, was: str, now: str, looked_at: frozenset[str]) -> None:
+        """A class that is on the list where it is now stays as it is there: it is the same one, and
+        was looked at in both places, or it was another one."""
         old, _, name = was.partition(":")
         new = now.partition(":")[0]
         for some in (self.functions, self.here, self.by_name):
             if name in some.get(old, ()):
                 some[new] = some.get(new, frozenset()) | {name}
-        for some in (self.members, self.changed):
-            if f"{old}.{name}" in some:
-                some[f"{new}.{name}"] = some[f"{old}.{name}"]
-        if f"{old}.{name}" in self.entities:
-            self.entities |= {f"{new}.{name}"}
-        self.behind_actions |= {f"{new}:{b.partition(':')[2]}" for b in self.behind_actions
-                                if b.startswith(f"{old}:{name}")}  # fmt: skip
+        before, after = f"{old}.{name}", f"{new}.{name}"
+        if after not in looked_at:
+            for some in (self.members, self.changed):
+                if before in some:
+                    some[after] = some.get(after, frozenset()) | some[before]
+            if before in self.entities:
+                self.entities |= {after}
+        for ref in tuple(self.behind_actions):
+            module, _, inside = ref.partition(":")
+            if module == old and inside.partition(".")[0] == name:
+                self.behind_actions |= {f"{new}:{inside}"}
 
     def has(self, kind: type, name: str) -> bool:
         """Whether this may be had of an instance of this class, or of one that it is made of."""

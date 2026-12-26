@@ -185,6 +185,26 @@ def test_something_that_moves_is_still_the_same(house: Path, listed) -> None:
     assert reviewed.places(trace.Source(house), whole)[1] == [f"{was}:CameraEntity"]
 
 
+def test_what_was_looked_at_where_it_is_now_stays_as_it_is(house: Path, listed) -> None:
+    """A class of which there were two, or which was in one place in one version and in another in
+    the next. Each has its own entry, and then the first is gone."""
+    entity = CAMERA[CAMERA.index("class CameraEntity") :]
+    change(house, "components/camera/__init__.py", entity, "from .entity import CameraEntity\n")
+    write(house, {"components/camera/entity.py": entity})
+    whole = json.loads(reviewed.LIST.read_text("utf-8"))
+    was, now = "homeassistant.components.camera", "homeassistant.components.camera.entity"
+    whole["members"][f"{now}.CameraEntity"] = {"model": None}
+    whole["behind_actions"] |= {f"{was}:CameraEntity.go": [], f"{was}:CameraEntityToo.go": []}
+    reviewed.LIST.write_text(json.dumps(whole), "utf-8")
+    moved, _gone = reviewed.places(trace.Source(house), whole)
+    assert moved == {f"{was}:CameraEntity": f"{now}:CameraEntity"}
+    found = reviewed.Reviewed(moved)
+    assert found.members[f"{now}.CameraEntity"] == {"model"}, "neither lost nor added to"
+    assert f"{now}.CameraEntity" not in found.entities, "which it was not found fit for there"
+    assert f"{now}:CameraEntity.go" in found.behind_actions
+    assert f"{now}:CameraEntityToo.go" not in found.behind_actions, "that did not move"
+
+
 def test_what_cannot_be_followed_is_said(house: Path) -> None:
     """That is not the same as nothing having been found."""
     write(house, {"components/camera/odd.py": """
