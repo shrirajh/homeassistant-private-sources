@@ -60,8 +60,10 @@ class Model:
         self.says: Answer = lambda *_: [finish()]
         self.wait: asyncio.Event | None = None
         self.url = ""
+        self.keys: list[str | None] = []
 
-    async def models(self, _request: web.Request) -> web.Response:
+    async def models(self, request: web.Request) -> web.Response:
+        self.keys.append(request.headers.get("Authorization"))
         return web.json_response(
             {"data": [{"id": "made-up", "max_model_len": 32000}, {"id": "other"}]}
         )
@@ -198,6 +200,12 @@ async def test_what_it_says_is_put_next_to_what_was_found(
     assert {d["source"] for d in all_} == {"code", "ai"}
     assert {"runs-text", "tells-others"} <= {d["code"] for d in all_ if d["source"] == "code"}
 
+    # And for somebody else to look into: the findings first, and this as what it is.
+    whole = (await (await client.get(f"/api/repos/{rid}/report")).json())["text"]
+    found_, said_ = whole.index("## Findings"), whole.index("## What another language model")
+    assert found_ < said_ < whole.index("### A1. Sends where the house is")
+    assert "Nobody has checked this" in whole
+
 
 async def test_what_was_said_is_kept_until_the_file_changes(
     client: TestClient,
@@ -321,6 +329,27 @@ async def test_a_server_that_is_none(client: TestClient, model: Model) -> None:
     listed = await (await client.post("/api/ai/models", json={"url": model.url})).json()
     assert listed["models"] == ["made-up", "other"]
     assert (await (await client.put("/api/ai", json={"url": ""})).json())["url"] is None
+
+
+async def test_a_key_is_for_the_server_that_it_was_given_for(
+    client: TestClient, model: Model
+) -> None:
+    def asked() -> str | None:
+        return model.keys.pop()
+
+    await client.put("/api/ai", json={"url": model.url, "key": "hunter2"})
+    assert asked() == "Bearer hunter2"
+    # Nobody has to enter it again to change something else, or to look.
+    kept = await (await client.put("/api/ai", json={"url": model.url, "always": True})).json()
+    assert asked() == "Bearer hunter2" and kept["has_key"] and kept["always"]
+    await client.post("/api/ai/models", json={"url": model.url})
+    assert asked() == "Bearer hunter2"
+    # Another server does not get it, and it is gone then.
+    other = model.url.replace("127.0.0.1", "localhost")
+    await client.post("/api/ai/models", json={"url": other})
+    assert asked() is None
+    kept = await (await client.put("/api/ai", json={"url": other})).json()
+    assert asked() is None and not kept["has_key"]
 
 
 def test_it_is_held(tmp_path: Path) -> None:

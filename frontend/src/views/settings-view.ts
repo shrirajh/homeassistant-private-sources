@@ -11,6 +11,7 @@ import {
   type Machines,
 } from "../api";
 import { base, tokens } from "../styles";
+import "./ai-view";
 
 @customElement("psm-settings-view")
 export class SettingsView extends LitElement {
@@ -126,6 +127,7 @@ export class SettingsView extends LitElement {
         </form>
       </div>
 
+      <psm-ai-settings></psm-ai-settings>
       ${this.machines ? this.renderMachines(this.machines) : nothing}
 
       <div class="card">

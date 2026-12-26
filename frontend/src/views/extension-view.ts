@@ -31,6 +31,7 @@ import {
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
 import { Acting, installed } from "./acting";
+import "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
 import "./source-view";
@@ -195,16 +196,18 @@ export class ExtensionView extends Acting {
       ${one.flags.length
         ? html`<section class="card group">
             <header>
-              <h2 class="grow">In its pages and cards</h2>
+              <h2 class="grow">What stands out</h2>
               <button class="small" @click=${() => this.askSomebody()}>Copy the whole report for an AI</button>
             </header>
             <p class="hint">
-              Nothing can limit a page, so this is only what stands out in its code. A page that wants
-              to hide something can.
+              This is about what no permission can hold: what it does with what it may have, over
+              connections of its own, and in pages and cards. It is a guess, and code that wants to hide
+              something can.
             </p>
             <psm-flags .flags=${one.flags}></psm-flags>
           </section>`
         : nothing}
+      <psm-ai .rid=${this.rid} .ref=${repo.installed_ref ?? ""}></psm-ai>
       ${this.renderBlocked(one)}
       ${one.how === "enforced" && rest.length
         ? html`<details class="card">

@@ -1,6 +1,6 @@
-(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const i of document.querySelectorAll('link[rel="modulepreload"]'))n(i);new MutationObserver(i=>{for(const a of i)if(a.type==="childList")for(const o of a.addedNodes)o.tagName==="LINK"&&o.rel==="modulepreload"&&n(o)}).observe(document,{childList:!0,subtree:!0});function s(i){const a={};return i.integrity&&(a.integrity=i.integrity),i.referrerPolicy&&(a.referrerPolicy=i.referrerPolicy),i.crossOrigin==="use-credentials"?a.credentials="include":i.crossOrigin==="anonymous"?a.credentials="omit":a.credentials="same-origin",a}function n(i){if(i.ep)return;i.ep=!0;const a=s(i);fetch(i.href,a)}})();const we=globalThis,De=we.ShadowRoot&&(we.ShadyCSS===void 0||we.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Ie=Symbol(),Be=new WeakMap;let ut=class{constructor(t,s,n){if(this._$cssResult$=!0,n!==Ie)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=s}get styleSheet(){let t=this.o;const s=this.t;if(De&&t===void 0){const n=s!==void 0&&s.length===1;n&&(t=Be.get(s)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),n&&Be.set(s,t))}return t}toString(){return this.cssText}};const kt=e=>new ut(typeof e=="string"?e:e+"",void 0,Ie),V=(e,...t)=>{const s=e.length===1?e[0]:t.reduce((n,i,a)=>n+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+e[a+1],e[0]);return new ut(s,e,Ie)},_t=(e,t)=>{if(De)e.adoptedStyleSheets=t.map(s=>s instanceof CSSStyleSheet?s:s.styleSheet);else for(const s of t){const n=document.createElement("style"),i=we.litNonce;i!==void 0&&n.setAttribute("nonce",i),n.textContent=s.cssText,e.appendChild(n)}},Fe=De?e=>e:e=>e instanceof CSSStyleSheet?(t=>{let s="";for(const n of t.cssRules)s+=n.cssText;return kt(s)})(e):e;const{is:At,defineProperty:St,getOwnPropertyDescriptor:Ct,getOwnPropertyNames:Et,getOwnPropertySymbols:Pt,getPrototypeOf:Ot}=Object,Ae=globalThis,We=Ae.trustedTypes,Tt=We?We.emptyScript:"",Rt=Ae.reactiveElementPolyfillSupport,pe=(e,t)=>e,ke={toAttribute(e,t){switch(t){case Boolean:e=e?Tt:null;break;case Object:case Array:e=e==null?e:JSON.stringify(e)}return e},fromAttribute(e,t){let s=e;switch(t){case Boolean:s=e!==null;break;case Number:s=e===null?null:Number(e);break;case Object:case Array:try{s=JSON.parse(e)}catch{s=null}}return s}},Ne=(e,t)=>!At(e,t),Ve={attribute:!0,type:String,converter:ke,reflect:!1,useDefault:!1,hasChanged:Ne};Symbol.metadata??=Symbol("metadata"),Ae.litPropertyMetadata??=new WeakMap;let ae=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,s=Ve){if(s.state&&(s.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((s=Object.create(s)).wrapped=!0),this.elementProperties.set(t,s),!s.noAccessor){const n=Symbol(),i=this.getPropertyDescriptor(t,n,s);i!==void 0&&St(this.prototype,t,i)}}static getPropertyDescriptor(t,s,n){const{get:i,set:a}=Ct(this.prototype,t)??{get(){return this[s]},set(o){this[s]=o}};return{get:i,set(o){const d=i?.call(this);a?.call(this,o),this.requestUpdate(t,d,n)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??Ve}static _$Ei(){if(this.hasOwnProperty(pe("elementProperties")))return;const t=Ot(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(pe("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(pe("properties"))){const s=this.properties,n=[...Et(s),...Pt(s)];for(const i of n)this.createProperty(i,s[i])}const t=this[Symbol.metadata];if(t!==null){const s=litPropertyMetadata.get(t);if(s!==void 0)for(const[n,i]of s)this.elementProperties.set(n,i)}this._$Eh=new Map;for(const[s,n]of this.elementProperties){const i=this._$Eu(s,n);i!==void 0&&this._$Eh.set(i,s)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){const s=[];if(Array.isArray(t)){const n=new Set(t.flat(1/0).reverse());for(const i of n)s.unshift(Fe(i))}else t!==void 0&&s.push(Fe(t));return s}static _$Eu(t,s){const n=s.attribute;return n===!1?void 0:typeof n=="string"?n:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){const t=new Map,s=this.constructor.elementProperties;for(const n of s.keys())this.hasOwnProperty(n)&&(t.set(n,this[n]),delete this[n]);t.size>0&&(this._$Ep=t)}createRenderRoot(){const t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return _t(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,s,n){this._$AK(t,n)}_$ET(t,s){const n=this.constructor.elementProperties.get(t),i=this.constructor._$Eu(t,n);if(i!==void 0&&n.reflect===!0){const a=(n.converter?.toAttribute!==void 0?n.converter:ke).toAttribute(s,n.type);this._$Em=t,a==null?this.removeAttribute(i):this.setAttribute(i,a),this._$Em=null}}_$AK(t,s){const n=this.constructor,i=n._$Eh.get(t);if(i!==void 0&&this._$Em!==i){const a=n.getPropertyOptions(i),o=typeof a.converter=="function"?{fromAttribute:a.converter}:a.converter?.fromAttribute!==void 0?a.converter:ke;this._$Em=i;const d=o.fromAttribute(s,a.type);this[i]=d??this._$Ej?.get(i)??d,this._$Em=null}}requestUpdate(t,s,n,i=!1,a){if(t!==void 0){const o=this.constructor;if(i===!1&&(a=this[t]),n??=o.getPropertyOptions(t),!((n.hasChanged??Ne)(a,s)||n.useDefault&&n.reflect&&a===this._$Ej?.get(t)&&!this.hasAttribute(o._$Eu(t,n))))return;this.C(t,s,n)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,s,{useDefault:n,reflect:i,wrapped:a},o){n&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,o??s??this[t]),a!==!0||o!==void 0)||(this._$AL.has(t)||(this.hasUpdated||n||(s=void 0),this._$AL.set(t,s)),i===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(s){Promise.reject(s)}const t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(const[i,a]of this._$Ep)this[i]=a;this._$Ep=void 0}const n=this.constructor.elementProperties;if(n.size>0)for(const[i,a]of n){const{wrapped:o}=a,d=this[i];o!==!0||this._$AL.has(i)||d===void 0||this.C(i,void 0,a,d)}}let t=!1;const s=this._$AL;try{t=this.shouldUpdate(s),t?(this.willUpdate(s),this._$EO?.forEach(n=>n.hostUpdate?.()),this.update(s)):this._$EM()}catch(n){throw t=!1,this._$EM(),n}t&&this._$AE(s)}willUpdate(t){}_$AE(t){this._$EO?.forEach(s=>s.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(s=>this._$ET(s,this[s])),this._$EM()}updated(t){}firstUpdated(t){}};ae.elementStyles=[],ae.shadowRootOptions={mode:"open"},ae[pe("elementProperties")]=new Map,ae[pe("finalized")]=new Map,Rt?.({ReactiveElement:ae}),(Ae.reactiveElementVersions??=[]).push("2.1.2");const Ue=globalThis,Ge=e=>e,_e=Ue.trustedTypes,Ke=_e?_e.createPolicy("lit-html",{createHTML:e=>e}):void 0,mt="$lit$",F=`lit$${Math.random().toFixed(9).slice(2)}$`,gt="?"+F,Ht=`<${gt}>`,ee=document,ue=()=>ee.createComment(""),me=e=>e===null||typeof e!="object"&&typeof e!="function",je=Array.isArray,Dt=e=>je(e)||typeof e?.[Symbol.iterator]=="function",Ce=`[ 	
-\f\r]`,he=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,Ye=/-->/g,Je=/>/g,Y=RegExp(`>|${Ce}(?:([^\\s"'>=/]+)(${Ce}*=${Ce}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`,"g"),Ze=/'/g,Qe=/"/g,ft=/^(?:script|style|textarea|title)$/i,It=e=>(t,...s)=>({_$litType$:e,strings:t,values:s}),r=It(1),R=Symbol.for("lit-noChange"),l=Symbol.for("lit-nothing"),Xe=new WeakMap,X=ee.createTreeWalker(ee,129);function vt(e,t){if(!je(e)||!e.hasOwnProperty("raw"))throw Error("invalid template strings array");return Ke!==void 0?Ke.createHTML(t):t}const Nt=(e,t)=>{const s=e.length-1,n=[];let i,a=t===2?"<svg>":t===3?"<math>":"",o=he;for(let d=0;d<s;d++){const c=e[d];let h,g,f=-1,j=0;for(;j<c.length&&(o.lastIndex=j,g=o.exec(c),g!==null);)j=o.lastIndex,o===he?g[1]==="!--"?o=Ye:g[1]!==void 0?o=Je:g[2]!==void 0?(ft.test(g[2])&&(i=RegExp("</"+g[2],"g")),o=Y):g[3]!==void 0&&(o=Y):o===Y?g[0]===">"?(o=i??he,f=-1):g[1]===void 0?f=-2:(f=o.lastIndex-g[2].length,h=g[1],o=g[3]===void 0?Y:g[3]==='"'?Qe:Ze):o===Qe||o===Ze?o=Y:o===Ye||o===Je?o=he:(o=Y,i=void 0);const B=o===Y&&e[d+1].startsWith("/>")?" ":"";a+=o===he?c+Ht:f>=0?(n.push(h),c.slice(0,f)+mt+c.slice(f)+F+B):c+F+(f===-2?d:B)}return[vt(e,a+(e[s]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),n]};class ge{constructor({strings:t,_$litType$:s},n){let i;this.parts=[];let a=0,o=0;const d=t.length-1,c=this.parts,[h,g]=Nt(t,s);if(this.el=ge.createElement(h,n),X.currentNode=this.el.content,s===2||s===3){const f=this.el.content.firstChild;f.replaceWith(...f.childNodes)}for(;(i=X.nextNode())!==null&&c.length<d;){if(i.nodeType===1){if(i.hasAttributes())for(const f of i.getAttributeNames())if(f.endsWith(mt)){const j=g[o++],B=i.getAttribute(f).split(F),be=/([.?@])?(.*)/.exec(j);c.push({type:1,index:a,name:be[2],strings:B,ctor:be[1]==="."?jt:be[1]==="?"?Lt:be[1]==="@"?Mt:Se}),i.removeAttribute(f)}else f.startsWith(F)&&(c.push({type:6,index:a}),i.removeAttribute(f));if(ft.test(i.tagName)){const f=i.textContent.split(F),j=f.length-1;if(j>0){i.textContent=_e?_e.emptyScript:"";for(let B=0;B<j;B++)i.append(f[B],ue()),X.nextNode(),c.push({type:2,index:++a});i.append(f[j],ue())}}}else if(i.nodeType===8)if(i.data===gt)c.push({type:2,index:a});else{let f=-1;for(;(f=i.data.indexOf(F,f+1))!==-1;)c.push({type:7,index:a}),f+=F.length-1}a++}}static createElement(t,s){const n=ee.createElement("template");return n.innerHTML=t,n}}function oe(e,t,s=e,n){if(t===R)return t;let i=n!==void 0?s._$Co?.[n]:s._$Cl;const a=me(t)?void 0:t._$litDirective$;return i?.constructor!==a&&(i?._$AO?.(!1),a===void 0?i=void 0:(i=new a(e),i._$AT(e,s,n)),n!==void 0?(s._$Co??=[])[n]=i:s._$Cl=i),i!==void 0&&(t=oe(e,i._$AS(e,t.values),i,n)),t}class Ut{constructor(t,s){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=s}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){const{el:{content:s},parts:n}=this._$AD,i=(t?.creationScope??ee).importNode(s,!0);X.currentNode=i;let a=X.nextNode(),o=0,d=0,c=n[0];for(;c!==void 0;){if(o===c.index){let h;c.type===2?h=new $e(a,a.nextSibling,this,t):c.type===1?h=new c.ctor(a,c.name,c.strings,this,t):c.type===6&&(h=new zt(a,this,t)),this._$AV.push(h),c=n[++d]}o!==c?.index&&(a=X.nextNode(),o++)}return X.currentNode=ee,i}p(t){let s=0;for(const n of this._$AV)n!==void 0&&(n.strings!==void 0?(n._$AI(t,n,s),s+=n.strings.length-2):n._$AI(t[s])),s++}}class $e{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,s,n,i){this.type=2,this._$AH=l,this._$AN=void 0,this._$AA=t,this._$AB=s,this._$AM=n,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode;const s=this._$AM;return s!==void 0&&t?.nodeType===11&&(t=s.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,s=this){t=oe(this,t,s),me(t)?t===l||t==null||t===""?(this._$AH!==l&&this._$AR(),this._$AH=l):t!==this._$AH&&t!==R&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):Dt(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==l&&me(this._$AH)?this._$AA.nextSibling.data=t:this.T(ee.createTextNode(t)),this._$AH=t}$(t){const{values:s,_$litType$:n}=t,i=typeof n=="number"?this._$AC(t):(n.el===void 0&&(n.el=ge.createElement(vt(n.h,n.h[0]),this.options)),n);if(this._$AH?._$AD===i)this._$AH.p(s);else{const a=new Ut(i,this),o=a.u(this.options);a.p(s),this.T(o),this._$AH=a}}_$AC(t){let s=Xe.get(t.strings);return s===void 0&&Xe.set(t.strings,s=new ge(t)),s}k(t){je(this._$AH)||(this._$AH=[],this._$AR());const s=this._$AH;let n,i=0;for(const a of t)i===s.length?s.push(n=new $e(this.O(ue()),this.O(ue()),this,this.options)):n=s[i],n._$AI(a),i++;i<s.length&&(this._$AR(n&&n._$AB.nextSibling,i),s.length=i)}_$AR(t=this._$AA.nextSibling,s){for(this._$AP?.(!1,!0,s);t!==this._$AB;){const n=Ge(t).nextSibling;Ge(t).remove(),t=n}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}}class Se{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,s,n,i,a){this.type=1,this._$AH=l,this._$AN=void 0,this.element=t,this.name=s,this._$AM=i,this.options=a,n.length>2||n[0]!==""||n[1]!==""?(this._$AH=Array(n.length-1).fill(new String),this.strings=n):this._$AH=l}_$AI(t,s=this,n,i){const a=this.strings;let o=!1;if(a===void 0)t=oe(this,t,s,0),o=!me(t)||t!==this._$AH&&t!==R,o&&(this._$AH=t);else{const d=t;let c,h;for(t=a[0],c=0;c<a.length-1;c++)h=oe(this,d[n+c],s,c),h===R&&(h=this._$AH[c]),o||=!me(h)||h!==this._$AH[c],h===l?t=l:t!==l&&(t+=(h??"")+a[c+1]),this._$AH[c]=h}o&&!i&&this.j(t)}j(t){t===l?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}}class jt extends Se{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===l?void 0:t}}class Lt extends Se{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==l)}}class Mt extends Se{constructor(t,s,n,i,a){super(t,s,n,i,a),this.type=5}_$AI(t,s=this){if((t=oe(this,t,s,0)??l)===R)return;const n=this._$AH,i=t===l&&n!==l||t.capture!==n.capture||t.once!==n.once||t.passive!==n.passive,a=t!==l&&(n===l||i);i&&this.element.removeEventListener(this.name,this,n),a&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}}class zt{constructor(t,s,n){this.element=t,this.type=6,this._$AN=void 0,this._$AM=s,this.options=n}get _$AU(){return this._$AM._$AU}_$AI(t){oe(this,t)}}const qt=Ue.litHtmlPolyfillSupport;qt?.(ge,$e),(Ue.litHtmlVersions??=[]).push("3.3.3");const Bt=(e,t,s)=>{const n=s?.renderBefore??t;let i=n._$litPart$;if(i===void 0){const a=s?.renderBefore??null;n._$litPart$=i=new $e(t.insertBefore(ue(),a),a,void 0,s??{})}return i._$AI(e),i};const Le=globalThis;let _=class extends ae{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){const t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){const s=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=Bt(s,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return R}};_._$litElement$=!0,_.finalized=!0,Le.litElementHydrateSupport?.({LitElement:_});const Ft=Le.litElementPolyfillSupport;Ft?.({LitElement:_});(Le.litElementVersions??=[]).push("4.2.2");const E=e=>(t,s)=>{s!==void 0?s.addInitializer(()=>{customElements.define(e,t)}):customElements.define(e,t)};const Wt={attribute:!0,type:String,converter:ke,reflect:!1,hasChanged:Ne},Vt=(e=Wt,t,s)=>{const{kind:n,metadata:i}=s;let a=globalThis.litPropertyMetadata.get(i);if(a===void 0&&globalThis.litPropertyMetadata.set(i,a=new Map),n==="setter"&&((e=Object.create(e)).wrapped=!0),a.set(s.name,e),n==="accessor"){const{name:o}=s;return{set(d){const c=t.get.call(this);t.set.call(this,d),this.requestUpdate(o,c,e,!0,d)},init(d){return d!==void 0&&this.C(o,void 0,e,d),d}}}if(n==="setter"){const{name:o}=s;return function(d){const c=this[o];t.call(this,d),this.requestUpdate(o,c,e,!0,d)}}throw Error("Unsupported decorator location: "+n)};function v(e){return(t,s)=>typeof s=="object"?Vt(e,t,s):((n,i,a)=>{const o=i.hasOwnProperty(a);return i.constructor.createProperty(a,n),o?Object.getOwnPropertyDescriptor(i,a):void 0})(e,t,s)}function p(e){return v({...e,state:!0,attribute:!1})}const Gt=(e,t,s)=>(s.configurable=!0,s.enumerable=!0,Reflect.decorate&&typeof t!="object"&&Object.defineProperty(e,t,s),s);function se(e,t){return(s,n,i)=>{const a=o=>o.renderRoot?.querySelector(e)??null;return Gt(s,n,{get(){return a(this)}})}}class P extends Error{constructor(t,s,n,i){super(n),this.status=t,this.code=s,this.detail=i,this.name="ApiError"}}async function m(e,t="GET",s){const n=await fetch(e,{method:t,headers:{"Content-Type":"application/json"},body:s===void 0?void 0:JSON.stringify(s)}),i=await n.text();let a={};if(i)try{a=JSON.parse(i)}catch{a={error:i.slice(0,200)}}if(!n.ok)throw new P(n.status,String(a.code??"Error"),String(a.error??n.statusText),a.detail?String(a.detail):void 0);return a}function et(e){const t=Object.entries(e).filter(s=>!!s[1]);return new URLSearchParams(t).toString()}const u={info:()=>m("api/info"),theme:e=>m(`api/theme?dark=${e?1:0}`),vault:{status:()=>m("api/vault"),setPassphrase:e=>m("api/vault/passphrase","POST",{passphrase:e}),change:(e,t)=>m("api/vault/passphrase","PUT",{current:e,new:t}),remove:e=>m("api/vault/passphrase","DELETE",{passphrase:e}),unlock:e=>m("api/vault/unlock","POST",{passphrase:e}),lock:()=>m("api/vault/lock","POST")},credentials:{list:()=>m("api/credentials"),create:e=>m("api/credentials","POST",e),remove:e=>m(`api/credentials/${e}`,"DELETE"),rotate:e=>m(`api/credentials/${e}/rotate`,"POST"),setTier:(e,t)=>m(`api/credentials/${e}/tier`,"PUT",{tier:t}),test:(e,t)=>m(`api/credentials/${e}/test`,"POST",{url:t})},repos:{list:()=>m("api/repos"),add:e=>m("api/repos","POST",e),patch:(e,t)=>m(`api/repos/${e}`,"PATCH",t),remove:(e,t=!1)=>m(`api/repos/${e}?entries=${t?1:0}`,"DELETE"),refs:e=>m(`api/repos/${e}/refs`),releases:e=>m(`api/repos/${e}/releases`),refresh:e=>m(`api/repos/${e}/refresh`,"POST"),install:(e,t,s)=>m(`api/repos/${e}/install`,"POST",{ref:t,access:s}),review:(e,t)=>m(`api/repos/${e}/review${t?`?ref=${encodeURIComponent(t)}`:""}`),process:e=>m(`api/repos/${e}/process`),processes:()=>m("api/processes"),allow:(e,t)=>m(`api/repos/${e}/allow`,"POST",{allowed_by:t}),refuse:(e,t,s=!0)=>m(`api/repos/${e}/refuse`,"POST",{names:t,refused:s}),permissions:e=>m(`api/repos/${e}/permissions`),source:(e,t,s)=>m(`api/repos/${e}/source?${et({file:t.file,package:t.package,ref:s})}`),report:(e,t,s)=>m(`api/repos/${e}/report?${et({ref:t,finding:s})}`),entries:e=>m(`api/repos/${e}/entries`),setAccess:(e,t)=>m(`api/repos/${e}/access`,"PUT",t),setMachine:(e,t)=>m(`api/repos/${e}/machine`,"PUT",{machine:t}),uninstall:(e,t=!1)=>m(`api/repos/${e}/uninstall`,"POST",{entries:t}),addException:(e,t,s)=>m(`api/repos/${e}/age-exceptions`,"POST",{sha:t,note:s}),removeException:(e,t)=>m(`api/repos/${e}/age-exceptions/${t}`,"DELETE")},access:()=>m("api/access"),choices:()=>m("api/access/choices"),history:()=>m("api/access/history"),permissions:()=>m("api/permissions"),machines:{list:()=>m("api/machines"),pair:e=>m("api/machines","POST",e),forget:e=>m(`api/machines/${encodeURIComponent(e)}`,"DELETE")},hacs:{list:()=>m("api/hacs"),takeOver:e=>m(`api/hacs/${encodeURIComponent(e)}/take-over`,"POST")},certificates:{list:()=>m("api/certificates"),add:e=>m("api/certificates","POST",{pem:e}),remove:e=>m(`api/certificates/${e}`,"DELETE")},hosts:{scan:(e,t=22)=>m("api/hosts/scan","POST",{host:e,port:t}),trust:e=>m("api/hosts/trust","POST",{lines:e})},updates:{check:()=>m("api/updates/check","POST")},core:{restart:()=>m("api/core/restart","POST")},helper:{status:()=>m("api/helper"),install:()=>m("api/helper/install","POST")}},D=V`
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const i of document.querySelectorAll('link[rel="modulepreload"]'))n(i);new MutationObserver(i=>{for(const a of i)if(a.type==="childList")for(const o of a.addedNodes)o.tagName==="LINK"&&o.rel==="modulepreload"&&n(o)}).observe(document,{childList:!0,subtree:!0});function s(i){const a={};return i.integrity&&(a.integrity=i.integrity),i.referrerPolicy&&(a.referrerPolicy=i.referrerPolicy),i.crossOrigin==="use-credentials"?a.credentials="include":i.crossOrigin==="anonymous"?a.credentials="omit":a.credentials="same-origin",a}function n(i){if(i.ep)return;i.ep=!0;const a=s(i);fetch(i.href,a)}})();const Se=globalThis,Le=Se.ShadowRoot&&(Se.ShadyCSS===void 0||Se.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Me=Symbol(),Ye=new WeakMap;let vt=class{constructor(t,s,n){if(this._$cssResult$=!0,n!==Me)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=s}get styleSheet(){let t=this.o;const s=this.t;if(Le&&t===void 0){const n=s!==void 0&&s.length===1;n&&(t=Ye.get(s)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),n&&Ye.set(s,t))}return t}toString(){return this.cssText}};const Ct=e=>new vt(typeof e=="string"?e:e+"",void 0,Me),W=(e,...t)=>{const s=e.length===1?e[0]:t.reduce((n,i,a)=>n+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+e[a+1],e[0]);return new vt(s,e,Me)},Et=(e,t)=>{if(Le)e.adoptedStyleSheets=t.map(s=>s instanceof CSSStyleSheet?s:s.styleSheet);else for(const s of t){const n=document.createElement("style"),i=Se.litNonce;i!==void 0&&n.setAttribute("nonce",i),n.textContent=s.cssText,e.appendChild(n)}},Ke=Le?e=>e:e=>e instanceof CSSStyleSheet?(t=>{let s="";for(const n of t.cssRules)s+=n.cssText;return Ct(s)})(e):e;const{is:Pt,defineProperty:Tt,getOwnPropertyDescriptor:Ot,getOwnPropertyNames:Rt,getOwnPropertySymbols:Ht,getPrototypeOf:It}=Object,Te=globalThis,Je=Te.trustedTypes,Dt=Je?Je.emptyScript:"",Nt=Te.reactiveElementPolyfillSupport,fe=(e,t)=>e,Ee={toAttribute(e,t){switch(t){case Boolean:e=e?Dt:null;break;case Object:case Array:e=e==null?e:JSON.stringify(e)}return e},fromAttribute(e,t){let s=e;switch(t){case Boolean:s=e!==null;break;case Number:s=e===null?null:Number(e);break;case Object:case Array:try{s=JSON.parse(e)}catch{s=null}}return s}},ze=(e,t)=>!Pt(e,t),Ze={attribute:!0,type:String,converter:Ee,reflect:!1,useDefault:!1,hasChanged:ze};Symbol.metadata??=Symbol("metadata"),Te.litPropertyMetadata??=new WeakMap;let de=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,s=Ze){if(s.state&&(s.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((s=Object.create(s)).wrapped=!0),this.elementProperties.set(t,s),!s.noAccessor){const n=Symbol(),i=this.getPropertyDescriptor(t,n,s);i!==void 0&&Tt(this.prototype,t,i)}}static getPropertyDescriptor(t,s,n){const{get:i,set:a}=Ot(this.prototype,t)??{get(){return this[s]},set(o){this[s]=o}};return{get:i,set(o){const d=i?.call(this);a?.call(this,o),this.requestUpdate(t,d,n)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??Ze}static _$Ei(){if(this.hasOwnProperty(fe("elementProperties")))return;const t=It(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(fe("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(fe("properties"))){const s=this.properties,n=[...Rt(s),...Ht(s)];for(const i of n)this.createProperty(i,s[i])}const t=this[Symbol.metadata];if(t!==null){const s=litPropertyMetadata.get(t);if(s!==void 0)for(const[n,i]of s)this.elementProperties.set(n,i)}this._$Eh=new Map;for(const[s,n]of this.elementProperties){const i=this._$Eu(s,n);i!==void 0&&this._$Eh.set(i,s)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){const s=[];if(Array.isArray(t)){const n=new Set(t.flat(1/0).reverse());for(const i of n)s.unshift(Ke(i))}else t!==void 0&&s.push(Ke(t));return s}static _$Eu(t,s){const n=s.attribute;return n===!1?void 0:typeof n=="string"?n:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){const t=new Map,s=this.constructor.elementProperties;for(const n of s.keys())this.hasOwnProperty(n)&&(t.set(n,this[n]),delete this[n]);t.size>0&&(this._$Ep=t)}createRenderRoot(){const t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return Et(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,s,n){this._$AK(t,n)}_$ET(t,s){const n=this.constructor.elementProperties.get(t),i=this.constructor._$Eu(t,n);if(i!==void 0&&n.reflect===!0){const a=(n.converter?.toAttribute!==void 0?n.converter:Ee).toAttribute(s,n.type);this._$Em=t,a==null?this.removeAttribute(i):this.setAttribute(i,a),this._$Em=null}}_$AK(t,s){const n=this.constructor,i=n._$Eh.get(t);if(i!==void 0&&this._$Em!==i){const a=n.getPropertyOptions(i),o=typeof a.converter=="function"?{fromAttribute:a.converter}:a.converter?.fromAttribute!==void 0?a.converter:Ee;this._$Em=i;const d=o.fromAttribute(s,a.type);this[i]=d??this._$Ej?.get(i)??d,this._$Em=null}}requestUpdate(t,s,n,i=!1,a){if(t!==void 0){const o=this.constructor;if(i===!1&&(a=this[t]),n??=o.getPropertyOptions(t),!((n.hasChanged??ze)(a,s)||n.useDefault&&n.reflect&&a===this._$Ej?.get(t)&&!this.hasAttribute(o._$Eu(t,n))))return;this.C(t,s,n)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,s,{useDefault:n,reflect:i,wrapped:a},o){n&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,o??s??this[t]),a!==!0||o!==void 0)||(this._$AL.has(t)||(this.hasUpdated||n||(s=void 0),this._$AL.set(t,s)),i===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(s){Promise.reject(s)}const t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(const[i,a]of this._$Ep)this[i]=a;this._$Ep=void 0}const n=this.constructor.elementProperties;if(n.size>0)for(const[i,a]of n){const{wrapped:o}=a,d=this[i];o!==!0||this._$AL.has(i)||d===void 0||this.C(i,void 0,a,d)}}let t=!1;const s=this._$AL;try{t=this.shouldUpdate(s),t?(this.willUpdate(s),this._$EO?.forEach(n=>n.hostUpdate?.()),this.update(s)):this._$EM()}catch(n){throw t=!1,this._$EM(),n}t&&this._$AE(s)}willUpdate(t){}_$AE(t){this._$EO?.forEach(s=>s.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(s=>this._$ET(s,this[s])),this._$EM()}updated(t){}firstUpdated(t){}};de.elementStyles=[],de.shadowRootOptions={mode:"open"},de[fe("elementProperties")]=new Map,de[fe("finalized")]=new Map,Nt?.({ReactiveElement:de}),(Te.reactiveElementVersions??=[]).push("2.1.2");const Fe=globalThis,Qe=e=>e,Pe=Fe.trustedTypes,Xe=Pe?Pe.createPolicy("lit-html",{createHTML:e=>e}):void 0,$t="$lit$",V=`lit$${Math.random().toFixed(9).slice(2)}$`,bt="?"+V,jt=`<${bt}>`,ie=document,$e=()=>ie.createComment(""),be=e=>e===null||typeof e!="object"&&typeof e!="function",We=Array.isArray,Ut=e=>We(e)||typeof e?.[Symbol.iterator]=="function",Re=`[ 	
+\f\r]`,me=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,et=/-->/g,tt=/>/g,Q=RegExp(`>|${Re}(?:([^\\s"'>=/]+)(${Re}*=${Re}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),st=/'/g,it=/"/g,yt=/^(?:script|style|textarea|title)$/i,Lt=e=>(t,...s)=>({_$litType$:e,strings:t,values:s}),r=Lt(1),D=Symbol.for("lit-noChange"),l=Symbol.for("lit-nothing"),nt=new WeakMap,se=ie.createTreeWalker(ie,129);function wt(e,t){if(!We(e)||!e.hasOwnProperty("raw"))throw Error("invalid template strings array");return Xe!==void 0?Xe.createHTML(t):t}const Mt=(e,t)=>{const s=e.length-1,n=[];let i,a=t===2?"<svg>":t===3?"<math>":"",o=me;for(let d=0;d<s;d++){const c=e[d];let u,g,f=-1,L=0;for(;L<c.length&&(o.lastIndex=L,g=o.exec(c),g!==null);)L=o.lastIndex,o===me?g[1]==="!--"?o=et:g[1]!==void 0?o=tt:g[2]!==void 0?(yt.test(g[2])&&(i=RegExp("</"+g[2],"g")),o=Q):g[3]!==void 0&&(o=Q):o===Q?g[0]===">"?(o=i??me,f=-1):g[1]===void 0?f=-2:(f=o.lastIndex-g[2].length,u=g[1],o=g[3]===void 0?Q:g[3]==='"'?it:st):o===it||o===st?o=Q:o===et||o===tt?o=me:(o=Q,i=void 0);const B=o===Q&&e[d+1].startsWith("/>")?" ":"";a+=o===me?c+jt:f>=0?(n.push(u),c.slice(0,f)+$t+c.slice(f)+V+B):c+V+(f===-2?d:B)}return[wt(e,a+(e[s]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),n]};class ye{constructor({strings:t,_$litType$:s},n){let i;this.parts=[];let a=0,o=0;const d=t.length-1,c=this.parts,[u,g]=Mt(t,s);if(this.el=ye.createElement(u,n),se.currentNode=this.el.content,s===2||s===3){const f=this.el.content.firstChild;f.replaceWith(...f.childNodes)}for(;(i=se.nextNode())!==null&&c.length<d;){if(i.nodeType===1){if(i.hasAttributes())for(const f of i.getAttributeNames())if(f.endsWith($t)){const L=g[o++],B=i.getAttribute(f).split(V),_e=/([.?@])?(.*)/.exec(L);c.push({type:1,index:a,name:_e[2],strings:B,ctor:_e[1]==="."?Ft:_e[1]==="?"?Wt:_e[1]==="@"?qt:Oe}),i.removeAttribute(f)}else f.startsWith(V)&&(c.push({type:6,index:a}),i.removeAttribute(f));if(yt.test(i.tagName)){const f=i.textContent.split(V),L=f.length-1;if(L>0){i.textContent=Pe?Pe.emptyScript:"";for(let B=0;B<L;B++)i.append(f[B],$e()),se.nextNode(),c.push({type:2,index:++a});i.append(f[L],$e())}}}else if(i.nodeType===8)if(i.data===bt)c.push({type:2,index:a});else{let f=-1;for(;(f=i.data.indexOf(V,f+1))!==-1;)c.push({type:7,index:a}),f+=V.length-1}a++}}static createElement(t,s){const n=ie.createElement("template");return n.innerHTML=t,n}}function he(e,t,s=e,n){if(t===D)return t;let i=n!==void 0?s._$Co?.[n]:s._$Cl;const a=be(t)?void 0:t._$litDirective$;return i?.constructor!==a&&(i?._$AO?.(!1),a===void 0?i=void 0:(i=new a(e),i._$AT(e,s,n)),n!==void 0?(s._$Co??=[])[n]=i:s._$Cl=i),i!==void 0&&(t=he(e,i._$AS(e,t.values),i,n)),t}class zt{constructor(t,s){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=s}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){const{el:{content:s},parts:n}=this._$AD,i=(t?.creationScope??ie).importNode(s,!0);se.currentNode=i;let a=se.nextNode(),o=0,d=0,c=n[0];for(;c!==void 0;){if(o===c.index){let u;c.type===2?u=new ke(a,a.nextSibling,this,t):c.type===1?u=new c.ctor(a,c.name,c.strings,this,t):c.type===6&&(u=new Bt(a,this,t)),this._$AV.push(u),c=n[++d]}o!==c?.index&&(a=se.nextNode(),o++)}return se.currentNode=ie,i}p(t){let s=0;for(const n of this._$AV)n!==void 0&&(n.strings!==void 0?(n._$AI(t,n,s),s+=n.strings.length-2):n._$AI(t[s])),s++}}class ke{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,s,n,i){this.type=2,this._$AH=l,this._$AN=void 0,this._$AA=t,this._$AB=s,this._$AM=n,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode;const s=this._$AM;return s!==void 0&&t?.nodeType===11&&(t=s.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,s=this){t=he(this,t,s),be(t)?t===l||t==null||t===""?(this._$AH!==l&&this._$AR(),this._$AH=l):t!==this._$AH&&t!==D&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):Ut(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==l&&be(this._$AH)?this._$AA.nextSibling.data=t:this.T(ie.createTextNode(t)),this._$AH=t}$(t){const{values:s,_$litType$:n}=t,i=typeof n=="number"?this._$AC(t):(n.el===void 0&&(n.el=ye.createElement(wt(n.h,n.h[0]),this.options)),n);if(this._$AH?._$AD===i)this._$AH.p(s);else{const a=new zt(i,this),o=a.u(this.options);a.p(s),this.T(o),this._$AH=a}}_$AC(t){let s=nt.get(t.strings);return s===void 0&&nt.set(t.strings,s=new ye(t)),s}k(t){We(this._$AH)||(this._$AH=[],this._$AR());const s=this._$AH;let n,i=0;for(const a of t)i===s.length?s.push(n=new ke(this.O($e()),this.O($e()),this,this.options)):n=s[i],n._$AI(a),i++;i<s.length&&(this._$AR(n&&n._$AB.nextSibling,i),s.length=i)}_$AR(t=this._$AA.nextSibling,s){for(this._$AP?.(!1,!0,s);t!==this._$AB;){const n=Qe(t).nextSibling;Qe(t).remove(),t=n}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}}class Oe{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,s,n,i,a){this.type=1,this._$AH=l,this._$AN=void 0,this.element=t,this.name=s,this._$AM=i,this.options=a,n.length>2||n[0]!==""||n[1]!==""?(this._$AH=Array(n.length-1).fill(new String),this.strings=n):this._$AH=l}_$AI(t,s=this,n,i){const a=this.strings;let o=!1;if(a===void 0)t=he(this,t,s,0),o=!be(t)||t!==this._$AH&&t!==D,o&&(this._$AH=t);else{const d=t;let c,u;for(t=a[0],c=0;c<a.length-1;c++)u=he(this,d[n+c],s,c),u===D&&(u=this._$AH[c]),o||=!be(u)||u!==this._$AH[c],u===l?t=l:t!==l&&(t+=(u??"")+a[c+1]),this._$AH[c]=u}o&&!i&&this.j(t)}j(t){t===l?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}}class Ft extends Oe{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===l?void 0:t}}class Wt extends Oe{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==l)}}class qt extends Oe{constructor(t,s,n,i,a){super(t,s,n,i,a),this.type=5}_$AI(t,s=this){if((t=he(this,t,s,0)??l)===D)return;const n=this._$AH,i=t===l&&n!==l||t.capture!==n.capture||t.once!==n.once||t.passive!==n.passive,a=t!==l&&(n===l||i);i&&this.element.removeEventListener(this.name,this,n),a&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}}class Bt{constructor(t,s,n){this.element=t,this.type=6,this._$AN=void 0,this._$AM=s,this.options=n}get _$AU(){return this._$AM._$AU}_$AI(t){he(this,t)}}const Vt=Fe.litHtmlPolyfillSupport;Vt?.(ye,ke),(Fe.litHtmlVersions??=[]).push("3.3.3");const Gt=(e,t,s)=>{const n=s?.renderBefore??t;let i=n._$litPart$;if(i===void 0){const a=s?.renderBefore??null;n._$litPart$=i=new ke(t.insertBefore($e(),a),a,void 0,s??{})}return i._$AI(e),i};const qe=globalThis;let b=class extends de{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){const t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){const s=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=Gt(s,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return D}};b._$litElement$=!0,b.finalized=!0,qe.litElementHydrateSupport?.({LitElement:b});const Yt=qe.litElementPolyfillSupport;Yt?.({LitElement:b});(qe.litElementVersions??=[]).push("4.2.2");const x=e=>(t,s)=>{s!==void 0?s.addInitializer(()=>{customElements.define(e,t)}):customElements.define(e,t)};const Kt={attribute:!0,type:String,converter:Ee,reflect:!1,hasChanged:ze},Jt=(e=Kt,t,s)=>{const{kind:n,metadata:i}=s;let a=globalThis.litPropertyMetadata.get(i);if(a===void 0&&globalThis.litPropertyMetadata.set(i,a=new Map),n==="setter"&&((e=Object.create(e)).wrapped=!0),a.set(s.name,e),n==="accessor"){const{name:o}=s;return{set(d){const c=t.get.call(this);t.set.call(this,d),this.requestUpdate(o,c,e,!0,d)},init(d){return d!==void 0&&this.C(o,void 0,e,d),d}}}if(n==="setter"){const{name:o}=s;return function(d){const c=this[o];t.call(this,d),this.requestUpdate(o,c,e,!0,d)}}throw Error("Unsupported decorator location: "+n)};function v(e){return(t,s)=>typeof s=="object"?Jt(e,t,s):((n,i,a)=>{const o=i.hasOwnProperty(a);return i.constructor.createProperty(a,n),o?Object.getOwnPropertyDescriptor(i,a):void 0})(e,t,s)}function h(e){return v({...e,state:!0,attribute:!1})}const Zt=(e,t,s)=>(s.configurable=!0,s.enumerable=!0,Reflect.decorate&&typeof t!="object"&&Object.defineProperty(e,t,s),s);function ae(e,t){return(s,n,i)=>{const a=o=>o.renderRoot?.querySelector(e)??null;return Zt(s,n,{get(){return a(this)}})}}class y extends Error{constructor(t,s,n,i){super(n),this.status=t,this.code=s,this.detail=i,this.name="ApiError"}}async function m(e,t="GET",s){const n=await fetch(e,{method:t,headers:{"Content-Type":"application/json"},body:s===void 0?void 0:JSON.stringify(s)}),i=await n.text();let a={};if(i)try{a=JSON.parse(i)}catch{a={error:i.slice(0,200)}}if(!n.ok)throw new y(n.status,String(a.code??"Error"),String(a.error??n.statusText),a.detail?String(a.detail):void 0);return a}function ge(e){const t=Object.entries(e).filter(s=>!!s[1]);return new URLSearchParams(t).toString()}const p={info:()=>m("api/info"),theme:e=>m(`api/theme?dark=${e?1:0}`),vault:{status:()=>m("api/vault"),setPassphrase:e=>m("api/vault/passphrase","POST",{passphrase:e}),change:(e,t)=>m("api/vault/passphrase","PUT",{current:e,new:t}),remove:e=>m("api/vault/passphrase","DELETE",{passphrase:e}),unlock:e=>m("api/vault/unlock","POST",{passphrase:e}),lock:()=>m("api/vault/lock","POST")},credentials:{list:()=>m("api/credentials"),create:e=>m("api/credentials","POST",e),remove:e=>m(`api/credentials/${e}`,"DELETE"),rotate:e=>m(`api/credentials/${e}/rotate`,"POST"),setTier:(e,t)=>m(`api/credentials/${e}/tier`,"PUT",{tier:t}),test:(e,t)=>m(`api/credentials/${e}/test`,"POST",{url:t})},repos:{list:()=>m("api/repos"),add:e=>m("api/repos","POST",e),patch:(e,t)=>m(`api/repos/${e}`,"PATCH",t),remove:(e,t=!1)=>m(`api/repos/${e}?entries=${t?1:0}`,"DELETE"),refs:e=>m(`api/repos/${e}/refs`),releases:e=>m(`api/repos/${e}/releases`),refresh:e=>m(`api/repos/${e}/refresh`,"POST"),install:(e,t,s)=>m(`api/repos/${e}/install`,"POST",{ref:t,access:s}),review:(e,t)=>m(`api/repos/${e}/review${t?`?ref=${encodeURIComponent(t)}`:""}`),process:e=>m(`api/repos/${e}/process`),processes:()=>m("api/processes"),allow:(e,t)=>m(`api/repos/${e}/allow`,"POST",{allowed_by:t}),refuse:(e,t,s=!0)=>m(`api/repos/${e}/refuse`,"POST",{names:t,refused:s}),permissions:e=>m(`api/repos/${e}/permissions`),source:(e,t,s)=>m(`api/repos/${e}/source?${ge({file:t.file,package:t.package,ref:s})}`),report:(e,t,s)=>m(`api/repos/${e}/report?${ge({ref:t,finding:s})}`),ai:(e,t)=>m(`api/repos/${e}/ai?${ge({ref:t})}`),beginAi:(e,t)=>m(`api/repos/${e}/ai?${ge({ref:t})}`,"POST"),pauseAi:e=>m(`api/repos/${e}/ai/pause`,"POST"),diagnostics:(e,t)=>m(`api/repos/${e}/diagnostics?${ge({ref:t})}`),entries:e=>m(`api/repos/${e}/entries`),setAccess:(e,t)=>m(`api/repos/${e}/access`,"PUT",t),setMachine:(e,t)=>m(`api/repos/${e}/machine`,"PUT",{machine:t}),uninstall:(e,t=!1)=>m(`api/repos/${e}/uninstall`,"POST",{entries:t}),addException:(e,t,s)=>m(`api/repos/${e}/age-exceptions`,"POST",{sha:t,note:s}),removeException:(e,t)=>m(`api/repos/${e}/age-exceptions/${t}`,"DELETE")},access:()=>m("api/access"),choices:()=>m("api/access/choices"),history:()=>m("api/access/history"),permissions:()=>m("api/permissions"),ai:{settings:()=>m("api/ai"),save:e=>m("api/ai","PUT",e),models:(e,t)=>m("api/ai/models","POST",{url:e,key:t})},machines:{list:()=>m("api/machines"),pair:e=>m("api/machines","POST",e),forget:e=>m(`api/machines/${encodeURIComponent(e)}`,"DELETE")},hacs:{list:()=>m("api/hacs"),takeOver:e=>m(`api/hacs/${encodeURIComponent(e)}/take-over`,"POST")},certificates:{list:()=>m("api/certificates"),add:e=>m("api/certificates","POST",{pem:e}),remove:e=>m(`api/certificates/${e}`,"DELETE")},hosts:{scan:(e,t=22)=>m("api/hosts/scan","POST",{host:e,port:t}),trust:e=>m("api/hosts/trust","POST",{lines:e})},updates:{check:()=>m("api/updates/check","POST")},core:{restart:()=>m("api/core/restart","POST")},helper:{status:()=>m("api/helper"),install:()=>m("api/helper/install","POST")}},T=W`
   :host {
     --psm-bg: var(--primary-background-color, #fafafa);
     --psm-card: var(--card-background-color, #ffffff);
@@ -23,7 +23,7 @@
       --psm-line: var(--divider-color, rgba(225, 225, 225, 0.12));
     }
   }
-`,I=V`
+`,O=W`
   * {
     box-sizing: border-box;
   }
@@ -321,7 +321,7 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-`,le=V`
+`,re=W`
   .pill.ask {
     background: color-mix(in srgb, var(--psm-accent) 16%, transparent);
     color: color-mix(in srgb, var(--psm-accent) 75%, var(--psm-fg));
@@ -517,7 +517,7 @@
     width: auto;
     flex: none;
   }
-`;var Kt=Object.defineProperty,Yt=Object.getOwnPropertyDescriptor,N=(e,t,s,n)=>{for(var i=n>1?void 0:n?Yt(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Kt(t,s,i),i};let A=class extends _{constructor(){super(...arguments),this.items=[],this.busy=!1,this.error="",this.notice="",this.adding=!1,this.kind="ssh",this.importing=!1,this.copied=""}connectedCallback(){super.connectedCallback(),this.load()}async load(){try{this.items=await u.credentials.list()}catch(e){this.error=e instanceof P?e.message:String(e)}}render(){return r`
+`;var Qt=Object.defineProperty,Xt=Object.getOwnPropertyDescriptor,j=(e,t,s,n)=>{for(var i=n>1?void 0:n?Xt(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Qt(t,s,i),i};let E=class extends b{constructor(){super(...arguments),this.items=[],this.busy=!1,this.error="",this.notice="",this.adding=!1,this.kind="ssh",this.importing=!1,this.copied=""}connectedCallback(){super.connectedCallback(),this.load()}async load(){try{this.items=await p.credentials.list()}catch(e){this.error=e instanceof y?e.message:String(e)}}render(){return r`
       ${this.error?r`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?r`<div class="banner ok">${this.notice}</div>`:l}
 
@@ -647,9 +647,9 @@
           </button>
         </div>
       </div>
-    `}async copy(e){try{await navigator.clipboard.writeText(e.public_key??""),this.copied=e.id,setTimeout(()=>this.copied="",2e3)}catch{this.error="Clipboard access was refused, select the text manually"}}async act(e,t){this.busy=!0,this.error="",this.notice="";try{await e(),this.notice=t,await this.load(),this.dispatchEvent(new CustomEvent("credentials-changed",{bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof P?s.message:String(s)}finally{this.busy=!1}}onCreate(e){e.preventDefault();const t=new FormData(e.target),s={kind:this.kind,label:String(t.get("label")??""),tier:String(t.get("tier")??"unattended")};if(this.kind==="ssh"&&this.importing&&(s.private_key=String(t.get("private_key")??"")),this.kind==="token"){s.token=String(t.get("token")??"");const n=String(t.get("username")??"").trim();n&&(s.username=n)}this.act(async()=>{await u.credentials.create(s),this.adding=!1},"Credential created")}rotate(e){this.act(()=>u.credentials.rotate(e.id),"New key generated, update the deploy key")}move(e){const t=e.tier==="protected"?"unattended":"protected";this.act(()=>u.credentials.setTier(e.id,t),`Moved to the ${t} tier`)}deleteCredential(e){this.act(()=>u.credentials.remove(e.id),"Credential deleted")}};A.styles=[D,I];N([v({attribute:!1})],A.prototype,"status",2);N([p()],A.prototype,"items",2);N([p()],A.prototype,"busy",2);N([p()],A.prototype,"error",2);N([p()],A.prototype,"notice",2);N([p()],A.prototype,"adding",2);N([p()],A.prototype,"kind",2);N([p()],A.prototype,"importing",2);N([p()],A.prototype,"copied",2);A=N([E("psm-credentials-view")],A);const ne={ATTRIBUTE:1,PROPERTY:3,BOOLEAN_ATTRIBUTE:4},Jt=e=>(...t)=>({_$litDirective$:e,values:t});class Zt{constructor(t){}get _$AU(){return this._$AM._$AU}_$AT(t,s,n){this._$Ct=t,this._$AM=s,this._$Ci=n}_$AS(t,s){return this.update(t,s)}update(t,s){return this.render(...s)}}const Qt=e=>e.strings===void 0,Xt={},es=(e,t=Xt)=>e._$AH=t;const Q=Jt(class extends Zt{constructor(e){if(super(e),e.type!==ne.PROPERTY&&e.type!==ne.ATTRIBUTE&&e.type!==ne.BOOLEAN_ATTRIBUTE)throw Error("The `live` directive is not allowed on child or event bindings");if(!Qt(e))throw Error("`live` bindings can only contain a single expression")}render(e){return e}update(e,[t]){if(t===R||t===l)return t;const s=e.element,n=e.name;if(e.type===ne.PROPERTY){if(t===s[n])return R}else if(e.type===ne.BOOLEAN_ATTRIBUTE){if(!!t===s.hasAttribute(n))return R}else if(e.type===ne.ATTRIBUTE&&s.getAttribute(n)===t+"")return R;return es(e),t}}),Oe={enforced:["Enforced","The sandbox holds it to this, whatever its code says"],tried:["Tried while running","It did this, and was refused"],guessed:["Guessed from the code","Read from its text without running it. It may be wrong, and something may be missing"],declared:["Declared by the add-on","The Supervisor holds an add-on to what it declares"],none:["Not enforced","Nothing holds it to this"]},re=e=>r`<span class="mark ${e}" title=${Oe[e][1]}>${Oe[e][0]}</span>`,tt={allowed:["ok","Allowed"],denied:["plain","Denied"],asking:["ask","Asking"],never:["plain","Never asked"]},$t=e=>r`<span class="pill ${tt[e.state][0]}">${tt[e.state][1]}</span>`,ts={area:"area ",label:"label ",type:"all of the kind ",integration:"all of "};function Me(e){const t=`${e.by?ts[e.by]??"":""}${e.text}`;return e.never?`never ${t}`:e.write===void 0?t:`${t} (${e.write?"change":"read"})`}function bt(e){if(e.state!=="allowed"||e.how==="none"||e.wide&&!e.kind)return l;const t=e.items.map(Me);if(e.wide){const n=e.scope,i=n?n.ha==="all"&&n.ext==="all"?": all entities":n.ha==="all"?": all of Home Assistant's":": all of other extensions'":"",a=e.items.some(o=>o.never)||n&&n.sens.length<5;return r`<span class="pill wild" title=${t.join(", ")}>
+    `}async copy(e){try{await navigator.clipboard.writeText(e.public_key??""),this.copied=e.id,setTimeout(()=>this.copied="",2e3)}catch{this.error="Clipboard access was refused, select the text manually"}}async act(e,t){this.busy=!0,this.error="",this.notice="";try{await e(),this.notice=t,await this.load(),this.dispatchEvent(new CustomEvent("credentials-changed",{bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof y?s.message:String(s)}finally{this.busy=!1}}onCreate(e){e.preventDefault();const t=new FormData(e.target),s={kind:this.kind,label:String(t.get("label")??""),tier:String(t.get("tier")??"unattended")};if(this.kind==="ssh"&&this.importing&&(s.private_key=String(t.get("private_key")??"")),this.kind==="token"){s.token=String(t.get("token")??"");const n=String(t.get("username")??"").trim();n&&(s.username=n)}this.act(async()=>{await p.credentials.create(s),this.adding=!1},"Credential created")}rotate(e){this.act(()=>p.credentials.rotate(e.id),"New key generated, update the deploy key")}move(e){const t=e.tier==="protected"?"unattended":"protected";this.act(()=>p.credentials.setTier(e.id,t),`Moved to the ${t} tier`)}deleteCredential(e){this.act(()=>p.credentials.remove(e.id),"Credential deleted")}};E.styles=[T,O];j([v({attribute:!1})],E.prototype,"status",2);j([h()],E.prototype,"items",2);j([h()],E.prototype,"busy",2);j([h()],E.prototype,"error",2);j([h()],E.prototype,"notice",2);j([h()],E.prototype,"adding",2);j([h()],E.prototype,"kind",2);j([h()],E.prototype,"importing",2);j([h()],E.prototype,"copied",2);E=j([x("psm-credentials-view")],E);const le={ATTRIBUTE:1,PROPERTY:3,BOOLEAN_ATTRIBUTE:4},es=e=>(...t)=>({_$litDirective$:e,values:t});class ts{constructor(t){}get _$AU(){return this._$AM._$AU}_$AT(t,s,n){this._$Ct=t,this._$AM=s,this._$Ci=n}_$AS(t,s){return this.update(t,s)}update(t,s){return this.render(...s)}}const ss=e=>e.strings===void 0,is={},ns=(e,t=is)=>e._$AH=t;const te=es(class extends ts{constructor(e){if(super(e),e.type!==le.PROPERTY&&e.type!==le.ATTRIBUTE&&e.type!==le.BOOLEAN_ATTRIBUTE)throw Error("The `live` directive is not allowed on child or event bindings");if(!ss(e))throw Error("`live` bindings can only contain a single expression")}render(e){return e}update(e,[t]){if(t===D||t===l)return t;const s=e.element,n=e.name;if(e.type===le.PROPERTY){if(t===s[n])return D}else if(e.type===le.BOOLEAN_ATTRIBUTE){if(!!t===s.hasAttribute(n))return D}else if(e.type===le.ATTRIBUTE&&s.getAttribute(n)===t+"")return D;return ns(e),t}}),Ne={enforced:["Enforced","The sandbox holds it to this, whatever its code says"],tried:["Tried while running","It did this, and was refused"],guessed:["Guessed from the code","Read from its text without running it. It may be wrong, and something may be missing"],declared:["Declared by the add-on","The Supervisor holds an add-on to what it declares"],none:["Not enforced","Nothing holds it to this"]},ce=e=>r`<span class="mark ${e}" title=${Ne[e][1]}>${Ne[e][0]}</span>`,at={allowed:["ok","Allowed"],denied:["plain","Denied"],asking:["ask","Asking"],never:["plain","Never asked"]},xt=e=>r`<span class="pill ${at[e.state][0]}">${at[e.state][1]}</span>`,as={area:"area ",label:"label ",type:"all of the kind ",integration:"all of "};function Be(e){const t=`${e.by?as[e.by]??"":""}${e.text}`;return e.never?`never ${t}`:e.write===void 0?t:`${t} (${e.write?"change":"read"})`}function kt(e){if(e.state!=="allowed"||e.how==="none"||e.wide&&!e.kind)return l;const t=e.items.map(Be);if(e.wide){const n=e.scope,i=n?n.ha==="all"&&n.ext==="all"?": all entities":n.ha==="all"?": all of Home Assistant's":": all of other extensions'":"",a=e.items.some(o=>o.never)||n&&n.sens.length<5;return r`<span class="pill wild" title=${t.join(", ")}>
       Everything${i}${a?", with exceptions":""}
-    </span>`}if(!t.length)return l;const s=t.slice(0,3).join(", ")+(t.length>3?` and ${t.length-3} more`:"");return r`<span class="pill list" title=${t.join(", ")}>List: ${s}</span>`}function st(e){if(!e)return"never so far";const t=(Date.now()/1e3-e)/60;return t<2?"just now":t<90?`${Math.round(t)} minutes ago`:t<2160?`${Math.round(t/60)} hours ago`:`${Math.round(t/1440)} days ago`}const it=(e,t)=>e.permissions.find(s=>s.id===t),xe=e=>e.how==="enforced"?e.permissions.filter(t=>t.asking.length).length:0,ss=(e,t,s)=>e===1?`1 ${t}`:`${e} ${s}`;function yt(e){if(e.category==="plugin")return"A card. It runs in the browser of whoever looks at it, and can do all that they can.";if(e.category==="theme")return"Colours and the like. It does nothing by itself.";const t=e.permissions.filter(o=>o.state==="allowed");if(e.how==="declared")return t.length?"An add-on, held to the rights that it declares.":"An add-on without special rights.";if(e.how==="none")return"Runs inside Home Assistant and can do everything that Home Assistant can.";if(t.filter(o=>["configuration","commands","supervisor","core"].includes(o.id)).length)return"It has been allowed something that lets it do anything Home Assistant can.";const n=(o,d)=>{const c=it(e,o);return c.state!=="allowed"?`${d} only its own entities`:c.scope&&c.wide&&c.scope.ha!==c.scope.ext?`${d} all entities of ${c.scope.ha==="all"?"Home Assistant":"other extensions"}`:c.wide?`${d} ${c.items.some(h=>h.never)?"all entities but some":"all entities"}`:`${d} its own entities and those on a list`},i=it(e,"internet"),a=i.state!=="allowed"?"has no internet access":i.wide?"reaches the whole internet":`reaches ${ss(i.items.length,"address","addresses")} on the internet`;return`It ${n("see","sees")}, ${n("control","controls")} and ${a}.`}const nt={ha:"none",ext:"none",rules:[],sens:[]},is={files:[],secrets:[],storage:[],integrations:[],calls:[],actions:[],starts:[],hears:[],topics:[]};function L(e){const t=structuredClone(e??{});return{...t,permissions:t.permissions??[],devices:t.devices??[],network:{internet:t.network?.internet??"none",lan:t.network?.lan??"none",hosts:t.network?.hosts??[]},shares:{...structuredClone(is),...t.shares},see:{...structuredClone(nt),...t.see},control:{...structuredClone(nt),...t.control}}}function at(e,[,t,s]){return t==="entity"?e.id===s:t==="area"?e.areas.includes(s):t==="label"?e.labels.includes(s):t==="type"?s===e.type||s===`${e.type}:${e.of}`:e.whose===s}function ns(e,t){const s=e.ext?t.ext:t.ha;if(t.rules.some(i=>i[0]==="deny"&&at(e,i)))return!1;const n=t.rules.filter(i=>i[0]==="allow"&&at(e,i));return n.some(i=>i[1]==="entity"||i[1]==="integration")||n.length&&s!=="none"?!0:s==="all"&&(!e.sens||t.sens.includes(e.sens))}function as(e,t,s=[]){const n=new Map(e.entities.map(a=>[a.id,a])),i=(a,o=[])=>{const d=n.get(a);return!d||o.includes(a)?!d:d.whose&&s.includes(d.whose)?!0:ns(d,t)&&d.members.every(c=>i(c,[...o,a]))};return new Set(e.entities.filter(a=>i(a.id)).map(a=>a.id))}const rs=e=>e.ha==="all"||e.ext==="all";function Te(e){if(e.how==="guessed")return e.opens??e.name;const t=e.times&&e.times>1?`, ${e.times} times`:"";return`${e.opens??e.name}${t}`}const M=(e,t)=>e.find(s=>s.id===t),wt={secret:"secrets",storage:"storage",integration:"integrations",call:"calls",action:"actions",start:"starts",hear:"hears",topic:"topics"};function Re(e,t){const s=L(e),n=(i,a)=>i.includes(a)?i:[...i,a];for(const{allowed_by:i}of t){if(i.permission&&(s.permissions=n(s.permissions,String(i.permission))),i.device&&(s.devices=n(s.devices,String(i.device))),i.network&&(s.network[i.network]="all"),i.host){s.network.hosts=n(s.network.hosts,String(i.host));const a=/^(10|127|169\.254|172\.(1[6-9]|2\d|3[01])|192\.168)\.|^f[cde]|\.(local|lan|home|internal)$/i.test(String(i.host))?"lan":"internet";s.network[a]==="none"&&(s.network[a]="listed")}if(i.file){const a=String(i.file),o=!!i.write||s.shares.files.some(d=>d.path===a&&d.write);s.shares.files=[...s.shares.files.filter(d=>d.path!==a),{path:a,write:o}]}for(const a of["see","control"]){if(!i[a])continue;const[o,...d]=String(i[a]).split(":"),c=d.length?["allow",o,d.join(":")]:["allow","entity",o];s[a].rules.some(h=>h[1]===c[1]&&h[2]===c[2])||s[a].rules.push(c),d.length&&s[a].ha==="none"&&(s[a].ha="list")}for(const[a,o]of Object.entries(wt))i[a]&&i[a]!=="*"&&(s.shares[o]=n(s.shares[o],String(i[a])))}return s}var os=Object.defineProperty,ls=Object.getOwnPropertyDescriptor,q=(e,t,s,n)=>{for(var i=n>1?void 0:n?ls(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&os(t,s,i),i};const ds=[["none","None"],["list","Chosen"],["all","Everything"]],cs=[["entity","entity"],["area","area"],["label","label"],["type","kind"]],rt={scripts:[["starts","Only these scripts, scenes, automations and events","script.good_night or event:doorbell"]],secrets:[["secrets","Secrets, by their names in secrets.yaml","wifi_password"],["storage","What others have stored, by its name in .storage","core.area_registry"]],others:[["integrations","All of these extensions and integrations","mqtt"]],unreviewed:[["actions","Actions","camera.snapshot"],["calls","Functions","homeassistant.core:StateMachine.something_new"]],mqtt:[["topics","Only these topics, with + and # as MQTT has them","beeper/#"]]},Ee={scripts:"All scripts, scenes and automations, also those that you add later",secrets:"All of them, also those that you add later",mqtt:"All topics",internet:"The whole internet",lan:"All of your home network"},hs=/\.(bin|bmp|csv|db|flac|gif|gz|ico|jpe?g|log|mkv|mp[34]|ogg|pdf|pem|png|sqlite|tsv|txt|wav|webp|zip)$/i;let O=class extends _{constructor(){super(...arguments),this.who="",this.draft=L(null),this.by="area",this.search="",this.sure=!1,this.wrong="",this.own=[]}open(e){return this.info=e.info,this.who=e.who,this.own=e.own,this.options=e.options,this.choices=e.choices,this.draft=L(e.access),this.search=this.wrong="",this.sure=!1,this.dialog.showModal(),new Promise(t=>this.answer=t)}finish(e){this.dialog.close(),this.answer?.(e),this.answer=void 0}get strong(){return this.info?.group==="all"}render(){const e=this.info;return r`<dialog
+    </span>`}if(!t.length)return l;const s=t.slice(0,3).join(", ")+(t.length>3?` and ${t.length-3} more`:"");return r`<span class="pill list" title=${t.join(", ")}>List: ${s}</span>`}function rt(e){if(!e)return"never so far";const t=(Date.now()/1e3-e)/60;return t<2?"just now":t<90?`${Math.round(t)} minutes ago`:t<2160?`${Math.round(t/60)} hours ago`:`${Math.round(t/1440)} days ago`}const ot=(e,t)=>e.permissions.find(s=>s.id===t),Ce=e=>e.how==="enforced"?e.permissions.filter(t=>t.asking.length).length:0,rs=(e,t,s)=>e===1?`1 ${t}`:`${e} ${s}`;function _t(e){if(e.category==="plugin")return"A card. It runs in the browser of whoever looks at it, and can do all that they can.";if(e.category==="theme")return"Colours and the like. It does nothing by itself.";const t=e.permissions.filter(o=>o.state==="allowed");if(e.how==="declared")return t.length?"An add-on, held to the rights that it declares.":"An add-on without special rights.";if(e.how==="none")return"Runs inside Home Assistant and can do everything that Home Assistant can.";if(t.filter(o=>["configuration","commands","supervisor","core"].includes(o.id)).length)return"It has been allowed something that lets it do anything Home Assistant can.";const n=(o,d)=>{const c=ot(e,o);return c.state!=="allowed"?`${d} only its own entities`:c.scope&&c.wide&&c.scope.ha!==c.scope.ext?`${d} all entities of ${c.scope.ha==="all"?"Home Assistant":"other extensions"}`:c.wide?`${d} ${c.items.some(u=>u.never)?"all entities but some":"all entities"}`:`${d} its own entities and those on a list`},i=ot(e,"internet"),a=i.state!=="allowed"?"has no internet access":i.wide?"reaches the whole internet":`reaches ${rs(i.items.length,"address","addresses")} on the internet`;return`It ${n("see","sees")}, ${n("control","controls")} and ${a}.`}const lt={ha:"none",ext:"none",rules:[],sens:[]},os={files:[],secrets:[],storage:[],integrations:[],calls:[],actions:[],starts:[],hears:[],topics:[]};function M(e){const t=structuredClone(e??{});return{...t,permissions:t.permissions??[],devices:t.devices??[],network:{internet:t.network?.internet??"none",lan:t.network?.lan??"none",hosts:t.network?.hosts??[]},shares:{...structuredClone(os),...t.shares},see:{...structuredClone(lt),...t.see},control:{...structuredClone(lt),...t.control}}}function dt(e,[,t,s]){return t==="entity"?e.id===s:t==="area"?e.areas.includes(s):t==="label"?e.labels.includes(s):t==="type"?s===e.type||s===`${e.type}:${e.of}`:e.whose===s}function ls(e,t){const s=e.ext?t.ext:t.ha;if(t.rules.some(i=>i[0]==="deny"&&dt(e,i)))return!1;const n=t.rules.filter(i=>i[0]==="allow"&&dt(e,i));return n.some(i=>i[1]==="entity"||i[1]==="integration")||n.length&&s!=="none"?!0:s==="all"&&(!e.sens||t.sens.includes(e.sens))}function ds(e,t,s=[]){const n=new Map(e.entities.map(a=>[a.id,a])),i=(a,o=[])=>{const d=n.get(a);return!d||o.includes(a)?!d:d.whose&&s.includes(d.whose)?!0:ls(d,t)&&d.members.every(c=>i(c,[...o,a]))};return new Set(e.entities.filter(a=>i(a.id)).map(a=>a.id))}const cs=e=>e.ha==="all"||e.ext==="all";function je(e){if(e.how==="guessed")return e.opens??e.name;const t=e.times&&e.times>1?`, ${e.times} times`:"";return`${e.opens??e.name}${t}`}const z=(e,t)=>e.find(s=>s.id===t),At={secret:"secrets",storage:"storage",integration:"integrations",call:"calls",action:"actions",start:"starts",hear:"hears",topic:"topics"};function Ue(e,t){const s=M(e),n=(i,a)=>i.includes(a)?i:[...i,a];for(const{allowed_by:i}of t){if(i.permission&&(s.permissions=n(s.permissions,String(i.permission))),i.device&&(s.devices=n(s.devices,String(i.device))),i.network&&(s.network[i.network]="all"),i.host){s.network.hosts=n(s.network.hosts,String(i.host));const a=/^(10|127|169\.254|172\.(1[6-9]|2\d|3[01])|192\.168)\.|^f[cde]|\.(local|lan|home|internal)$/i.test(String(i.host))?"lan":"internet";s.network[a]==="none"&&(s.network[a]="listed")}if(i.file){const a=String(i.file),o=!!i.write||s.shares.files.some(d=>d.path===a&&d.write);s.shares.files=[...s.shares.files.filter(d=>d.path!==a),{path:a,write:o}]}for(const a of["see","control"]){if(!i[a])continue;const[o,...d]=String(i[a]).split(":"),c=d.length?["allow",o,d.join(":")]:["allow","entity",o];s[a].rules.some(u=>u[1]===c[1]&&u[2]===c[2])||s[a].rules.push(c),d.length&&s[a].ha==="none"&&(s[a].ha="list")}for(const[a,o]of Object.entries(At))i[a]&&i[a]!=="*"&&(s.shares[o]=n(s.shares[o],String(i[a])))}return s}var hs=Object.defineProperty,ps=Object.getOwnPropertyDescriptor,q=(e,t,s,n)=>{for(var i=n>1?void 0:n?ps(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&hs(t,s,i),i};const us=[["none","None"],["list","Chosen"],["all","Everything"]],ms=[["entity","entity"],["area","area"],["label","label"],["type","kind"]],ct={scripts:[["starts","Only these scripts, scenes, automations and events","script.good_night or event:doorbell"]],secrets:[["secrets","Secrets, by their names in secrets.yaml","wifi_password"],["storage","What others have stored, by its name in .storage","core.area_registry"]],others:[["integrations","All of these extensions and integrations","mqtt"]],unreviewed:[["actions","Actions","camera.snapshot"],["calls","Functions","homeassistant.core:StateMachine.something_new"]],mqtt:[["topics","Only these topics, with + and # as MQTT has them","beeper/#"]]},He={scripts:"All scripts, scenes and automations, also those that you add later",secrets:"All of them, also those that you add later",mqtt:"All topics",internet:"The whole internet",lan:"All of your home network"},gs=/\.(bin|bmp|csv|db|flac|gif|gz|ico|jpe?g|log|mkv|mp[34]|ogg|pdf|pem|png|sqlite|tsv|txt|wav|webp|zip)$/i;let H=class extends b{constructor(){super(...arguments),this.who="",this.draft=M(null),this.by="area",this.search="",this.sure=!1,this.wrong="",this.own=[]}open(e){return this.info=e.info,this.who=e.who,this.own=e.own,this.options=e.options,this.choices=e.choices,this.draft=M(e.access),this.search=this.wrong="",this.sure=!1,this.dialog.showModal(),new Promise(t=>this.answer=t)}finish(e){this.dialog.close(),this.answer?.(e),this.answer=void 0}get strong(){return this.info?.group==="all"}render(){const e=this.info;return r`<dialog
       aria-label=${e?`${e.name}: ${this.who}`:"Permission"}
       @cancel=${t=>{t.preventDefault(),this.finish(null)}}
     >
@@ -665,7 +665,7 @@
               ${this.strong?r`<label class="inline" style="margin:14px 0 0">
                     <input
                       type="checkbox"
-                      .checked=${Q(this.sure)}
+                      .checked=${te(this.sure)}
                       @change=${t=>this.sure=t.target.checked}
                     />
                     I trust this extension as much as Home Assistant itself
@@ -682,25 +682,25 @@
             </footer>
           </div>`:l}
     </dialog>`}renderChoice(e){switch(e.kind){case"entities":return this.renderScope(e.id);case"hosts":return this.renderHosts(e.id);case"files":return this.renderFiles();case"devices":return r`<div class="checks" style="margin-top:12px">
-          ${Object.entries(this.options.devices).map(([t,s])=>this.check(s,this.draft.devices.includes(t),n=>{this.draft.devices=ye(this.draft.devices,t,n)}))}
+          ${Object.entries(this.options.devices).map(([t,s])=>this.check(s,this.draft.devices.includes(t),n=>{this.draft.devices=Ae(this.draft.devices,t,n)}))}
         </div>`;case"names":case"topics":return this.renderLists(e.id);default:return l}}check(e,t,s){return r`<label>
       <input
         type="checkbox"
-        .checked=${Q(t)}
+        .checked=${te(t)}
         @change=${n=>{s(n.target.checked),this.requestUpdate()}}
       />
       <span>${e}</span>
-    </label>`}renderLists(e){const t=this.draft.permissions.includes(e),s=rt[e].map(([n,i,a])=>this.renderList(i,this.draft.shares[n],a,this.known(n),o=>{this.draft.shares={...this.draft.shares,[n]:o}}));return Ee[e]?r`<fieldset style="border:0; padding:0; margin:12px 0 0">
+    </label>`}renderLists(e){const t=this.draft.permissions.includes(e),s=ct[e].map(([n,i,a])=>this.renderList(i,this.draft.shares[n],a,this.known(n),o=>{this.draft.shares={...this.draft.shares,[n]:o}}));return He[e]?r`<fieldset style="border:0; padding:0; margin:12px 0 0">
       <label class="inline">
-        <input type="radio" name="all" .checked=${Q(!t)} @change=${()=>this.setAll(e,!1)} />
+        <input type="radio" name="all" .checked=${te(!t)} @change=${()=>this.setAll(e,!1)} />
         Only what is listed
       </label>
       ${t?l:s}
       <label class="inline">
-        <input type="radio" name="all" .checked=${Q(t)} @change=${()=>this.setAll(e,!0)} />
-        ${Ee[e]}
+        <input type="radio" name="all" .checked=${te(t)} @change=${()=>this.setAll(e,!0)} />
+        ${He[e]}
       </label>
-    </fieldset>`:s}setAll(e,t){this.draft.permissions=ye(this.draft.permissions,e,t),this.requestUpdate()}known(e){if(e==="starts")return(this.choices?.entities??[]).filter(t=>["script","scene","automation"].includes(t.type)).map(t=>t.id);if(e==="integrations"){const t=this.choices?.extensions.map(s=>s.id)??[];return[...new Set([...t,...this.options.names.integrations??[]])]}return this.options.names[e]??[]}renderList(e,t,s,n,i){const a=`known-${e.length}-${s.length}`,o=d=>{d.preventDefault();const c=d.currentTarget.elements.namedItem("name"),h=c.value.split(",").map(g=>g.trim()).filter(Boolean);i([...new Set([...t,...h])]),c.value="",this.requestUpdate()};return r`<div style="margin:12px 0">
+    </fieldset>`:s}setAll(e,t){this.draft.permissions=Ae(this.draft.permissions,e,t),this.requestUpdate()}known(e){if(e==="starts")return(this.choices?.entities??[]).filter(t=>["script","scene","automation"].includes(t.type)).map(t=>t.id);if(e==="integrations"){const t=this.choices?.extensions.map(s=>s.id)??[];return[...new Set([...t,...this.options.names.integrations??[]])]}return this.options.names[e]??[]}renderList(e,t,s,n,i){const a=`known-${e.length}-${s.length}`,o=d=>{d.preventDefault();const c=d.currentTarget.elements.namedItem("name"),u=c.value.split(",").map(g=>g.trim()).filter(Boolean);i([...new Set([...t,...u])]),c.value="",this.requestUpdate()};return r`<div style="margin:12px 0">
       <h3 style="font-size:13px; margin-bottom:6px">${e}</h3>
       <div class="chips">
         ${t.map(d=>r`<span class="chip">${d}
@@ -713,13 +713,13 @@
       </form>
     </div>`}renderHosts(e){const t=this.draft.network,s=t[e],n=i=>{this.draft.network={...t,[e]:i},this.requestUpdate()};return r`<fieldset style="border:0; padding:0; margin:12px 0 0">
       <label class="inline">
-        <input type="radio" name="all" .checked=${Q(s!=="all")} @change=${()=>n("listed")} />
+        <input type="radio" name="all" .checked=${te(s!=="all")} @change=${()=>n("listed")} />
         Only these addresses
       </label>
       ${s==="all"?l:this.renderList("Names and addresses. This list is for the internet and for your home network",t.hosts,e==="internet"?"api.vendor.test or *.vendor.test":"192.0.2.10 or nas.local",[],i=>{this.draft.network={...this.draft.network,hosts:i,[e]:"listed"}})}
       <label class="inline">
-        <input type="radio" name="all" .checked=${Q(s==="all")} @change=${()=>n("all")} />
-        ${Ee[e]}
+        <input type="radio" name="all" .checked=${te(s==="all")} @change=${()=>n("all")} />
+        ${He[e]}
       </label>
     </fieldset>`}renderFiles(){const e=this.draft.shares.files,t=n=>{this.draft.shares={...this.draft.shares,files:n},this.requestUpdate()},s=n=>{n.preventDefault();const i=n.currentTarget,a=new FormData(i),o=String(a.get("path")??"").trim();o&&(t([...e.filter(d=>d.path!==o),{path:o,write:a.get("write")==="on"}]),i.reset())};return r`
       <p class="hint" style="margin:12px 0 6px">
@@ -737,7 +737,7 @@
             <option value="w" ?selected=${n.write}>read and change</option>
           </select>
           <button class="small" @click=${()=>t(e.filter(i=>i!==n))}>Remove</button>
-          ${n.write&&!n.path.startsWith("/media")&&!n.path.startsWith("/share")&&!hs.test(n.path)?r`<div class="note" style="flex:1 0 100%; margin:0">
+          ${n.write&&!n.path.startsWith("/media")&&!n.path.startsWith("/share")&&!gs.test(n.path)?r`<div class="note" style="flex:1 0 100%; margin:0">
                 Home Assistant or an add-on may do what is in there. Whoever can change it
                 <b>can do anything that Home Assistant can</b>.
               </div>`:l}
@@ -747,7 +747,7 @@
         <label class="inline" style="margin:0"><input type="checkbox" name="write" /> to change as well</label>
         <button type="submit">Add</button>
       </form>
-    `}renderScope(e){const t=this.draft[e],s=this.choices;if(!s)return r`<div class="banner warn">Home Assistant did not say which entities there are.</div>`;const n=rs(t),i=as(s,t,this.own),a=s.entities.filter(h=>!h.whose||!this.own.includes(h.whose)),o=a.filter(h=>i.has(h.id)).length,d=this.search.toLowerCase(),c=a.filter(h=>!d||`${h.id} ${h.name??""}`.toLowerCase().includes(d)).sort((h,g)=>Number(i.has(g.id))-Number(i.has(h.id))).slice(0,200);return r`
+    `}renderScope(e){const t=this.draft[e],s=this.choices;if(!s)return r`<div class="banner warn">Home Assistant did not say which entities there are.</div>`;const n=cs(t),i=ds(s,t,this.own),a=s.entities.filter(u=>!u.whose||!this.own.includes(u.whose)),o=a.filter(u=>i.has(u.id)).length,d=this.search.toLowerCase(),c=a.filter(u=>!d||`${u.id} ${u.name??""}`.toLowerCase().includes(d)).sort((u,g)=>Number(i.has(g.id))-Number(i.has(u.id))).slice(0,200);return r`
       <div class="part who" style="border:0">
         <div><b>Its own</b><div class="hint">What it brings along itself</div></div>
         <span class="pill ok">Always</span>
@@ -773,15 +773,15 @@
             “Everything” includes entities that you add later. These kinds stay out unless you tick
             them:
             <div class="checks">
-              ${Object.entries(this.options.kinds).map(([h,g])=>this.check(g,t.sens.includes(h),f=>this.setScope(e,{sens:ye(t.sens,h,f)})))}
+              ${Object.entries(this.options.kinds).map(([u,g])=>this.check(g,t.sens.includes(u),f=>this.setScope(e,{sens:Ae(t.sens,u,f)})))}
             </div>
           </div>`:l}
       <div class="part">
         <b>${n?"Exceptions and additions":"By area, label, kind or entity"}</b>
         <div class="chips" style="margin:8px 0">
-          ${t.rules.filter(h=>h[1]!=="integration").map(h=>r`<span class="chip" style=${h[0]==="deny"?"border-color:var(--psm-bad)":""}>
-                ${h[0]==="deny"?"never ":""}${h[1]==="entity"?"":`${h[1]==="type"?"kind":h[1]} `}${this.nameOf(h)}
-                <button class="cross" aria-label="Remove" @click=${()=>this.setScope(e,{rules:t.rules.filter(g=>g!==h)})}>×</button>
+          ${t.rules.filter(u=>u[1]!=="integration").map(u=>r`<span class="chip" style=${u[0]==="deny"?"border-color:var(--psm-bad)":""}>
+                ${u[0]==="deny"?"never ":""}${u[1]==="entity"?"":`${u[1]==="type"?"kind":u[1]} `}${this.nameOf(u)}
+                <button class="cross" aria-label="Remove" @click=${()=>this.setScope(e,{rules:t.rules.filter(g=>g!==u)})}>×</button>
               </span>`)}
         </div>
         ${this.renderAddRule(e,t,s)}
@@ -799,35 +799,35 @@
             placeholder="Search"
             aria-label="Search entities"
             .value=${this.search}
-            @input=${h=>this.search=h.target.value}
+            @input=${u=>this.search=u.target.value}
           />
         </div>
         <div class="ents" tabindex="0">
-          ${c.map(h=>r`<div class=${i.has(h.id)?"":"off"}>
-              <span class="pill ${i.has(h.id)?"ok":"plain"}">
-                ${i.has(h.id)?e==="see"?"sees":"controls":e==="see"?"hidden":"no"}
+          ${c.map(u=>r`<div class=${i.has(u.id)?"":"off"}>
+              <span class="pill ${i.has(u.id)?"ok":"plain"}">
+                ${i.has(u.id)?e==="see"?"sees":"controls":e==="see"?"hidden":"no"}
               </span>
-              <code class="grow">${h.id}</code>
-              <span class="hint">${h.name??""}</span>
+              <code class="grow">${u.id}</code>
+              <span class="hint">${u.name??""}</span>
             </div>`)}
         </div>
       </div>
     `}setScope(e,t){this.draft={...this.draft,[e]:{...this.draft[e],...t}}}sides(e,t){const s=this.draft[e][t];return r`<span class="seg" role="group" aria-label=${t==="ha"?"Home Assistant's":"Other extensions'"}>
-      ${ds.map(([n,i])=>r`<button
+      ${us.map(([n,i])=>r`<button
           aria-pressed=${s===n?"true":"false"}
           @click=${()=>{const a=this.draft[e],o=t==="ext"&&n==="none";this.setScope(e,{[t]:n,rules:o?a.rules.filter(d=>d[1]!=="integration"||d[0]==="deny"):a.rules})}}
         >${i}</button>`)}
     </span>`}renderExtensions(e,t,s){const n=a=>s.entities.filter(o=>o.whose===a).length,i=s.extensions.filter(a=>!this.own.includes(a.id)&&a.id!=="psm_reloader");return i.length?r`<div class="checks" style="margin-top:8px">
-      ${i.map(a=>{const o=t.rules.some(c=>c[0]==="allow"&&c[1]==="integration"&&c[2]===a.id),d=n(a.id);return this.check(r`${a.name} <span class="hint">${d} ${d===1?"entity":"entities"}</span>`,o,c=>{const h=t.rules.filter(g=>!(g[1]==="integration"&&g[2]===a.id));this.setScope(e,{rules:c?[...h,["allow","integration",a.id]]:h})})})}
-    </div>`:r`<p class="hint" style="margin:8px 0 0">There are no others.</p>`}nameOf([,e,t]){return(e==="area"?this.choices?.areas:e==="label"?this.choices?.labels:void 0)?.find(n=>n.id===t)?.name??t}renderAddRule(e,t,s){const n=this.by==="area"?s.areas:this.by==="label"?s.labels:[...new Set(s.entities.map(a=>this.by==="entity"?a.id:a.type))].sort().map(a=>({id:a,name:a})),i=a=>{const o=this.renderRoot.querySelector("#value"),d=o.value.trim(),c=n.find(f=>f.id===d||f.name===d)?.id;if(!c){this.wrong=d?`There is no ${d}`:"Choose one first";return}this.wrong="";const h=t.rules.filter(f=>!(f[1]===this.by&&f[2]===c)),g=a==="allow"&&this.by!=="entity"&&t.ha==="none"&&t.ext==="none";this.setScope(e,{rules:[...h,[a,this.by,c]],...g?{ha:"list"}:{}}),o.value=""};return r`<div class="row">
+      ${i.map(a=>{const o=t.rules.some(c=>c[0]==="allow"&&c[1]==="integration"&&c[2]===a.id),d=n(a.id);return this.check(r`${a.name} <span class="hint">${d} ${d===1?"entity":"entities"}</span>`,o,c=>{const u=t.rules.filter(g=>!(g[1]==="integration"&&g[2]===a.id));this.setScope(e,{rules:c?[...u,["allow","integration",a.id]]:u})})})}
+    </div>`:r`<p class="hint" style="margin:8px 0 0">There are no others.</p>`}nameOf([,e,t]){return(e==="area"?this.choices?.areas:e==="label"?this.choices?.labels:void 0)?.find(n=>n.id===t)?.name??t}renderAddRule(e,t,s){const n=this.by==="area"?s.areas:this.by==="label"?s.labels:[...new Set(s.entities.map(a=>this.by==="entity"?a.id:a.type))].sort().map(a=>({id:a,name:a})),i=a=>{const o=this.renderRoot.querySelector("#value"),d=o.value.trim(),c=n.find(f=>f.id===d||f.name===d)?.id;if(!c){this.wrong=d?`There is no ${d}`:"Choose one first";return}this.wrong="";const u=t.rules.filter(f=>!(f[1]===this.by&&f[2]===c)),g=a==="allow"&&this.by!=="entity"&&t.ha==="none"&&t.ext==="none";this.setScope(e,{rules:[...u,[a,this.by,c]],...g?{ha:"list"}:{}}),o.value=""};return r`<div class="row">
       <select style="width:auto" aria-label="By" @change=${a=>this.by=a.target.value}>
-        ${cs.map(([a,o])=>r`<option value=${a} ?selected=${a===this.by}>${o}</option>`)}
+        ${ms.map(([a,o])=>r`<option value=${a} ?selected=${a===this.by}>${o}</option>`)}
       </select>
       <input id="value" class="grow" list="values" autocomplete="off" aria-label="Which" placeholder="Choose or type" />
       <datalist id="values">${n.map(a=>r`<option value=${a.name}></option>`)}</datalist>
       <button @click=${()=>i("allow")}>Allow</button>
       <button @click=${()=>i("deny")}>Never</button>
-    </div>`}save(e){const t=this.info.id,s=this.draft;if(e)this.info.kind||(s.permissions=ye(s.permissions,t,!0));else{s.permissions=s.permissions.filter(n=>n!==t),(t==="see"||t==="control")&&(s[t]={ha:"none",ext:"none",rules:[],sens:[]}),t==="see"&&(s.shares.hears=[]),(t==="internet"||t==="lan")&&(s.network[t]="none"),t==="devices"&&(s.devices=[]),t==="files"&&(s.shares.files=[]);for(const[n]of rt[t]??[])s.shares[n]=[]}this.finish(s)}};O.styles=[D,I,le,V`
+    </div>`}save(e){const t=this.info.id,s=this.draft;if(e)this.info.kind||(s.permissions=Ae(s.permissions,t,!0));else{s.permissions=s.permissions.filter(n=>n!==t),(t==="see"||t==="control")&&(s[t]={ha:"none",ext:"none",rules:[],sens:[]}),t==="see"&&(s.shares.hears=[]),(t==="internet"||t==="lan")&&(s.network[t]="none"),t==="devices"&&(s.devices=[]),t==="files"&&(s.shares.files=[]);for(const[n]of ct[t]??[])s.shares[n]=[]}this.finish(s)}};H.styles=[T,O,re,W`
       .ents {
         max-height: 210px;
         overflow: auto;
@@ -852,14 +852,14 @@
         align-items: center;
         justify-content: space-between;
       }
-    `];q([p()],O.prototype,"info",2);q([p()],O.prototype,"who",2);q([p()],O.prototype,"draft",2);q([p()],O.prototype,"by",2);q([p()],O.prototype,"search",2);q([p()],O.prototype,"sure",2);q([p()],O.prototype,"wrong",2);q([se("dialog")],O.prototype,"dialog",2);O=q([E("psm-access-dialog")],O);function ye(e,t,s){const n=e.filter(i=>i!==t);return s?[...n,t]:n}var ps=Object.defineProperty,ze=(e,t,s,n)=>{for(var i=void 0,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=o(t,s,i)||i);return i&&ps(t,s,i),i};function fe(e){return e instanceof P?`${e.message}${e.detail?` (${e.detail})`:""}`:String(e)}function xt(e,t){return t.reloaded?`Installed ${e.slug} and loaded it, no restart needed`:e.category!=="integration"?`Installed ${e.slug}`:`Installed ${e.slug}. ${t.reload_note??"Restart Home Assistant to load it."}`}class G extends _{constructor(){super(...arguments),this.busy="",this.error="",this.notice=""}static{this.styles=[D,I,le]}connectedCallback(){super.connectedCallback(),this.begin()}async begin(){try{await this.load()}catch(t){this.error=fe(t)}}go(t){this.dispatchEvent(new CustomEvent("go",{detail:t,bubbles:!0,composed:!0}))}async act(t,s,n){this.busy=t,this.error=this.notice="";try{const i=await s();return this.notice=typeof n=="function"?n(i):n,await this.load(),i}catch(i){const a=fe(i);await this.load().catch(()=>{}),this.error=a;return}finally{this.busy=""}}renderSaid(){return r`
+    `];q([h()],H.prototype,"info",2);q([h()],H.prototype,"who",2);q([h()],H.prototype,"draft",2);q([h()],H.prototype,"by",2);q([h()],H.prototype,"search",2);q([h()],H.prototype,"sure",2);q([h()],H.prototype,"wrong",2);q([ae("dialog")],H.prototype,"dialog",2);H=q([x("psm-access-dialog")],H);function Ae(e,t,s){const n=e.filter(i=>i!==t);return s?[...n,t]:n}var fs=Object.defineProperty,Ve=(e,t,s,n)=>{for(var i=void 0,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=o(t,s,i)||i);return i&&fs(t,s,i),i};function we(e){return e instanceof y?`${e.message}${e.detail?` (${e.detail})`:""}`:String(e)}function St(e,t){return t.reloaded?`Installed ${e.slug} and loaded it, no restart needed`:e.category!=="integration"?`Installed ${e.slug}`:`Installed ${e.slug}. ${t.reload_note??"Restart Home Assistant to load it."}`}class J extends b{constructor(){super(...arguments),this.busy="",this.error="",this.notice=""}static{this.styles=[T,O,re]}connectedCallback(){super.connectedCallback(),this.begin()}async begin(){try{await this.load()}catch(t){this.error=we(t)}}go(t){this.dispatchEvent(new CustomEvent("go",{detail:t,bubbles:!0,composed:!0}))}async act(t,s,n){this.busy=t,this.error=this.notice="";try{const i=await s();return this.notice=typeof n=="function"?n(i):n,await this.load(),i}catch(i){const a=we(i);await this.load().catch(()=>{}),this.error=a;return}finally{this.busy=""}}renderSaid(){return r`
       ${this.error?r`<div class="banner bad" role="alert">${this.error}</div>`:l}
       ${this.notice?r`<div class="banner ok" role="status">${this.notice}</div>`:l}
-    `}}ze([p()],G.prototype,"busy");ze([p()],G.prototype,"error");ze([p()],G.prototype,"notice");var us=Object.defineProperty,ms=Object.getOwnPropertyDescriptor,x=(e,t,s,n)=>{for(var i=n>1?void 0:n?ms(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&us(t,s,i),i};const ot=400,J=1600;function He(e){const t=e.line?`:${e.line}${e.column&&e.column>1?`:${e.column}`:""}`:"";return`${e.package?`${e.package}, `:""}${e.file}${t}`}const gs=e=>/\.(py|m?js|html?|json|ya?ml|css|svg|toml|txt|ts)$/i.test(e.file);function qe(e,t){return e?.length?r`<div class="row" style="gap:4px 12px; margin-top:4px">
-    ${e.map(s=>gs(s)?r`<button class="link mono" title=${s.why??"Show this line"} @click=${()=>t(s)}>
-            ${He(s)}
-          </button>`:r`<span class="mono hint">${He(s)}</span>`)}
-  </div>`:l}let S=class extends _{constructor(){super(...arguments),this.heading="",this.lines=[],this.report="",this.isPrivate=!1,this.error="",this.said="",this.whole=!1}async show(e,t,s){this.begin(He(t)),this.place=t;try{this.lines=(await u.repos.source(e,t,s)).text.split(/\r?\n/)}catch(n){this.error=n instanceof P?n.message:String(n)}await this.updateComplete,this.renderRoot.querySelector(".here mark, .here")?.scrollIntoView({block:"center"})}async ask(e,t,s){this.begin(`${s?"One finding":"The whole report"}, for somebody else to look into`);try{const{text:n,private:i}=await u.repos.report(e,t,s);this.report=n,this.isPrivate=i,await this.updateComplete,await this.copy()}catch(n){this.error=n instanceof P?n.message:String(n)}}begin(e){this.heading=e,this.place=void 0,this.lines=[],this.report=this.error=this.said="",this.whole=!1,this.dialog.showModal()}async copy(){const e=this.renderRoot.querySelector("textarea");try{await navigator.clipboard.writeText(this.report),this.said="Copied. Paste it into any AI, or send it to somebody."}catch{e?.select(),this.said=document.execCommand("copy")?"Copied. Paste it into any AI, or send it to somebody.":"Your browser did not allow copying. The text is selected: press Ctrl+C."}}download(){const e=document.createElement("a");e.href=URL.createObjectURL(new Blob([this.report],{type:"text/markdown"})),e.download="extension-review.md",e.click(),URL.revokeObjectURL(e.href)}render(){return r`<dialog aria-label=${this.heading}>
+    `}}Ve([h()],J.prototype,"busy");Ve([h()],J.prototype,"error");Ve([h()],J.prototype,"notice");var vs=Object.defineProperty,$s=Object.getOwnPropertyDescriptor,k=(e,t,s,n)=>{for(var i=n>1?void 0:n?$s(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&vs(t,s,i),i};const ht=400,X=1600;function ve(e){const t=e.line?`:${e.line}${e.column&&e.column>1?`:${e.column}`:""}`:"";return`${e.package?`${e.package}, `:""}${e.file}${t}`}const bs=e=>/\.(py|m?js|html?|json|ya?ml|css|svg|toml|txt|ts)$/i.test(e.file);function Ge(e,t){return e?.length?r`<div class="row" style="gap:4px 12px; margin-top:4px">
+    ${[...new Map(e.map(s=>[ve(s),s])).values()].map(s=>bs(s)?r`<button class="link mono" title=${s.why??"Show this line"} @click=${()=>t(s)}>
+            ${ve(s)}
+          </button>`:r`<span class="mono hint">${ve(s)}</span>`)}
+  </div>`:l}let A=class extends b{constructor(){super(...arguments),this.heading="",this.lines=[],this.report="",this.isPrivate=!1,this.error="",this.said="",this.whole=!1,this.notes=new Map}async show(e,t,s){this.begin(ve(t)),this.place=t;try{this.lines=(await p.repos.source(e,t,s)).text.split(/\r?\n/),this.annotate(e,t,s)}catch(n){this.error=n instanceof y?n.message:String(n)}await this.updateComplete,this.renderRoot.querySelector(".here mark, .here")?.scrollIntoView({block:"center"})}async annotate(e,t,s){const n=await p.repos.diagnostics(e,s).catch(()=>{}),i=new Map;for(const a of n?.diagnostics??[]){if(a.data.file!==t.file||(a.data.package??null)!==(t.package??null))continue;const o=a.range.start.line+1;i.set(o,[...i.get(o)??[],a])}this.notes=i}async ask(e,t,s){this.begin(`${s?"One finding":"The whole report"}, for somebody else to look into`);try{const{text:n,private:i}=await p.repos.report(e,t,s);this.report=n,this.isPrivate=i,await this.updateComplete,await this.copy()}catch(n){this.error=n instanceof y?n.message:String(n)}}begin(e){this.heading=e,this.place=void 0,this.lines=[],this.report=this.error=this.said="",this.whole=!1,this.notes=new Map,this.dialog.showModal()}async copy(){const e=this.renderRoot.querySelector("textarea");try{await navigator.clipboard.writeText(this.report),this.said="Copied. Paste it into any AI, or send it to somebody."}catch{e?.select(),this.said=document.execCommand("copy")?"Copied. Paste it into any AI, or send it to somebody.":"Your browser did not allow copying. The text is selected: press Ctrl+C."}}download(){const e=document.createElement("a");e.href=URL.createObjectURL(new Blob([this.report],{type:"text/markdown"})),e.download="extension-review.md",e.click(),URL.revokeObjectURL(e.href)}render(){return r`<dialog aria-label=${this.heading}>
       <div class="in" style=${this.report?"":"height:calc(100vh - 26px)"}>
         <div class="body" style="flex:none; padding-bottom:12px">
           <h2 style="overflow-wrap:anywhere">${this.heading}</h2>
@@ -881,9 +881,11 @@
             This has lines of a private repository in it. Whoever you give it to can read them.
           </div>`:l}
       <textarea readonly aria-label="Report" style="margin-top:10px" .value=${this.report}></textarea>
-    `}renderLines(){const e=this.place?.line??1,t=this.whole?1:Math.max(e-ot,1),s=this.whole?this.lines.length:Math.min(e+ot,this.lines.length),n=t>1||s<this.lines.length?r`<div class="line"><b></b><span>
+    `}renderLines(){const e=this.place?.line??1,t=this.whole?1:Math.max(e-ht,1),s=this.whole?this.lines.length:Math.min(e+ht,this.lines.length),n=t>1||s<this.lines.length?r`<div class="line"><b></b><span>
             <button class="small" @click=${()=>this.whole=!0}>Show all ${this.lines.length} lines</button>
-          </span></div>`:l;return r`${n}${this.lines.slice(t-1,s).map((i,a)=>{const o=t+a,d=o===this.place?.line;return r`<div class="line ${d?"here":""}"><b>${o}</b><span>${d?this.renderHere(i):i.length>J?`${i.slice(0,300)}…`:i}</span></div>`})}`}renderHere(e){const t=(this.place?.column??0)-1;if(t<0)return e.length>J?`${e.slice(0,J)}…`:e;const s=/^[\w$]+|^[^\w\s]/.exec(e.slice(t))?.[0]??e.slice(t,t+1),n=e.length>J?Math.max(t-J/2,0):0,i=e.length>J?t+J/2:e.length;return r`${n?"…":""}${e.slice(n,t)}<mark>${s}</mark>${e.slice(t+s.length,i)}${i<e.length?"…":""}`}};S.styles=[D,I,le,V`
+          </span></div>`:l;return r`${n}${this.lines.slice(t-1,s).map((i,a)=>{const o=t+a,d=o===this.place?.line;return r`<div class="line ${d?"here":""}"><b>${o}</b><span>${d?this.renderHere(i):i.length>X?`${i.slice(0,300)}…`:i}${this.notes.get(o)?.map(c=>r`<div class="said of-${c.source}">
+          ${c.source==="ai"?r`<b>An AI:</b> `:l}${c.message}${c.data.details?r`<span class="hint"> ${c.data.details}</span>`:l}
+        </div>`)}</span></div>`})}`}renderHere(e){const t=(this.place?.column??0)-1;if(t<0)return e.length>X?`${e.slice(0,X)}…`:e;const s=/^[\w$]+|^[^\w\s]/.exec(e.slice(t))?.[0]??e.slice(t,t+1),n=e.length>X?Math.max(t-X/2,0):0,i=e.length>X?t+X/2:e.length;return r`${n?"…":""}${e.slice(n,t)}<mark>${s}</mark>${e.slice(t+s.length,i)}${i<e.length?"…":""}`}};A.styles=[T,O,re,W`
       dialog {
         width: min(1100px, calc(100vw - 24px));
       }
@@ -919,6 +921,19 @@
       .line.here {
         background: color-mix(in srgb, var(--psm-warn) 18%, transparent);
       }
+      .said {
+        margin: 2px 0 6px;
+        padding: 4px 10px;
+        border-left: 3px solid var(--psm-warn);
+        background: color-mix(in srgb, var(--psm-warn) 10%, transparent);
+        font: 13px/1.5 inherit;
+        font-family: var(--psm-font, system-ui, sans-serif);
+        white-space: normal;
+      }
+      .said.of-ai {
+        border-color: var(--psm-accent);
+        background: color-mix(in srgb, var(--psm-accent) 10%, transparent);
+      }
       mark {
         background: var(--psm-warn);
         color: #000;
@@ -926,27 +941,180 @@
       textarea {
         min-height: 46vh;
       }
-    `];x([p()],S.prototype,"heading",2);x([p()],S.prototype,"place",2);x([p()],S.prototype,"lines",2);x([p()],S.prototype,"report",2);x([p()],S.prototype,"isPrivate",2);x([p()],S.prototype,"error",2);x([p()],S.prototype,"said",2);x([p()],S.prototype,"whole",2);x([se("dialog")],S.prototype,"dialog",2);S=x([E("psm-code")],S);const lt=new Set(["sign-in","psm","obfuscated","runs-text","loads-code"]);let ve=class extends _{constructor(){super(...arguments),this.flags=[],this.fresh=!1}tell(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0,composed:!0}))}render(){return this.flags.length?r`${this.flags.map(e=>r`<div class="perm">
-        <div>
-          <h3>${e.means}</h3>
-          ${qe(e.places,t=>this.tell("show-code",t))}
+    `];k([h()],A.prototype,"heading",2);k([h()],A.prototype,"place",2);k([h()],A.prototype,"lines",2);k([h()],A.prototype,"report",2);k([h()],A.prototype,"isPrivate",2);k([h()],A.prototype,"error",2);k([h()],A.prototype,"said",2);k([h()],A.prototype,"whole",2);k([h()],A.prototype,"notes",2);k([ae("dialog")],A.prototype,"dialog",2);A=k([x("psm-code")],A);const Ie=new Set(["sign-in","psm","hidden-text","talks-to-ai","obfuscated","starts-with-python","past-its-permissions","changes-code","runs-text","loads-code","opens-doors","listens-in","tried-protected"]);let xe=class extends b{constructor(){super(...arguments),this.flags=[],this.fresh=!1}tell(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0,composed:!0}))}render(){const e=this.flags.map(s=>({...s,places:s.places.filter(n=>!n.package)})).filter(s=>s.places.length||s.tried),t=new Map;for(const s of this.flags)for(const n of s.places){if(!n.package)continue;const i=t.get(n.package)??[],a=i.find(o=>o.name===s.name);a?a.places.push(n):i.push({...s,places:[n]}),t.set(n.package,i)}return r`
+      ${e.map(s=>this.renderFlag(s))}
+      ${t.size?r`<details style="margin-top:10px">
+            <summary>
+              <b>In the Python packages that come along: ${t.size===1?"1 package":`${t.size} packages`}</b>
+            </summary>
+            <p class="hint">
+              Libraries do more of this for good reasons. They run with the same rights as the extension.
+            </p>
+            ${[...t].map(([s,n])=>r`<details class="part">
+                <summary>
+                  ${s}
+                  <span class="hint">
+                    ${n.length===1?"1 thing":`${n.length} things`}${n.some(i=>Ie.has(i.name))?", look at this":""}
+                  </span>
+                </summary>
+                ${n.map(i=>this.renderFlag(i))}
+              </details>`)}
+          </details>`:l}
+    `}renderFlag(e){return r`<div class="perm">
+      <div>
+        <h3>${e.means}</h3>
+        ${e.tried?r`<details>
+              <summary class="hint">${e.count===1?"Once":`${e.count} times`}</summary>
+              ${e.examples?.map(t=>r`<div class="mono hint">${t}</div>`)}
+            </details>`:Ge(e.places,t=>this.tell("show-code",t))}
+      </div>
+      <div class="act">
+        ${e.tried?r`<span class="mark tried">Tried while running</span>`:r`<span class="mark guessed">Guessed from the code</span>`}
+        ${this.fresh?r`<span class="pill ask">New</span>`:l}
+        <span class="pill ${Ie.has(e.name)?"bad":"plain"}">
+          ${Ie.has(e.name)?"Look at this":"Worth knowing"}
+        </span>
+        ${e.tried?l:r`<button class="small" @click=${()=>this.tell("ask-somebody",`flag:${e.name}`)}>
+              Copy for an AI
+            </button>`}
+      </div>
+    </div>`}};xe.styles=[T,O,re];k([v({attribute:!1})],xe.prototype,"flags",2);k([v({attribute:!1})],xe.prototype,"fresh",2);xe=k([x("psm-flags")],xe);var ys=Object.defineProperty,ws=Object.getOwnPropertyDescriptor,R=(e,t,s,n)=>{for(var i=n>1?void 0:n?ws(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&ys(t,s,i),i};const xs=1500,ks={1:["bad","Serious, it says"],2:["warn","Look at this"],3:["plain","Worth knowing"],4:["plain","Worth knowing"]},_s={yes:"",partly:"It is not quite sure.",no:"It says that this is a guess."},As={"talks-to-ai":"has text in it that is meant for an AI","hidden-text":"has text in it that cannot be seen",probe:"made the AI overlook something that was put there as a test"},pt=e=>({file:e.data.file,line:e.range.start.line+1,column:e.range.start.character?e.range.start.character+1:null,why:e.message,package:e.data.package});let G=class extends b{constructor(){super(...arguments),this.rid="",this.ref="",this.error=""}connectedCallback(){super.connectedCallback(),this.load(!0)}disconnectedCallback(){super.disconnectedCallback(),window.clearTimeout(this.timer)}get state_(){return this.about?.progress?.state}async load(e=!1){window.clearTimeout(this.timer);try{if(this.settings??=await p.ai.settings(),!this.settings.url)return;this.about=await p.repos.ai(this.rid,this.ref);const s=!this.about.progress&&this.about.looked_at<this.about.units;if(e&&this.settings.always&&s&&this.settings.can)return void this.begin();this.error=""}catch(s){this.error=s instanceof y?s.message:String(s)}(this.state_==="running"||this.state_==="waiting")&&this.isConnected&&(this.timer=window.setTimeout(()=>{this.load()},xs))}async begin(){this.error="";try{await p.repos.beginAi(this.rid,this.ref)}catch(e){this.error=e instanceof y?e.message:String(e);return}await this.load()}async pause(){await p.repos.pauseAi(this.rid).catch(()=>{}),await this.load()}render(){const{settings:e,about:t}=this;if(!e)return l;if(!e.url)return r`<p class="hint" style="margin:0 2px 16px">
+        A language model can read the code as well and say what it notices. Name a server for that on
+        the Settings tab.
+      </p>`;const s=this.state_==="running"||this.state_==="waiting",n=!!t&&t.units>0&&t.looked_at>=t.units;return r`<section class="card group">
+      <header>
+        <h2 class="grow">What an AI says about it</h2>
+        ${s?r`<button class="small" @click=${this.pause}>Pause</button>`:t&&!n&&t.units?r`<button class="small" ?disabled=${!e.can} @click=${this.begin}>
+                ${this.state_==="paused"||t.looked_at?"Go on":"Have it read the code"}
+              </button>`:l}
+      </header>
+      ${this.error?r`<div class="banner bad">${this.error}</div>`:l}
+      ${e.can?l:r`<div class="banner warn">Node.js is missing here, which this needs.</div>`}
+      ${t?this.renderProgress(t,s):l}
+      ${t?.looked_at?this.renderWorth(t):l}
+      ${t?.findings.map(i=>this.renderOne(i))}
+      ${t?.looked_at?this.renderFiles(t):l}
+    </section>`}renderProgress(e,t){const s=e.progress;if(s?.state==="failed")return r`<div class="banner bad">It stopped: ${s.why}</div>`;if(!t&&this.state_!=="paused")return e.looked_at?l:r`<p class="hint">
+            ${e.units?r`${this.settings.model} would read ${e.units===1?"one piece":`${e.units} pieces`}
+                  of code, ${e.lines} lines. The code goes to ${new URL(this.settings.url).host} for that.`:"There is no code in it to read."}
+          </p>`;const n=s.units?Math.round(s.done/s.units*100):0;return r`<div style="margin:4px 0 12px">
+      <div
+        class="bar" role="progressbar" aria-label="Reading the code"
+        aria-valuemin="0" aria-valuemax="100" aria-valuenow=${n}
+      ><div style="width:${n}%"></div></div>
+      <p class="hint" style="margin:6px 0 0" role="status">
+        ${s.state==="paused"?`Paused after ${s.done} of ${s.units}.`:s.state==="waiting"?"Waiting for another review to end.":r`${s.done} of ${s.units||"…"} read.
+                ${s.now.length?r`Now: <span class="mono">${s.now.join(", ")}</span>.`:l}
+                ${s.findings?`${s.findings} noted so far.`:l}`}
+      </p>
+    </div>`}renderWorth(e){const t=e.files.filter(s=>s.doubts.length);return r`
+      <p class="hint" style="margin:0 0 8px">
+        It has read ${e.seen} of ${e.lines} lines
+        and ${e.findings.length?`reports ${e.findings.length===1?"one thing":`${e.findings.length} things`}`:"has nothing to report"}.
+        An AI can be wrong in both directions, and code can be written to mislead it. So nothing that it
+        says takes anything back of what was found without it, and nothing here says that the code is safe.
+      </p>
+      ${t.length?r`<div class="banner bad">
+            Do not rely on what it says about ${t.length===1?"this file":"these files"}:
+            <ul style="margin:4px 0 0; padding-left:18px">
+              ${t.map(s=>r`<li><span class="mono">${s.file}</span> ${s.doubts.map(n=>As[n]??n).join(", and ")}</li>`)}
+            </ul>
+          </div>`:l}
+      ${e.unread.length?r`<p class="hint">Cannot be read by it: ${e.unread.join(", ")}.</p>`:l}
+    `}renderOne(e){const[t,s]=ks[e.severity];return r`<div class="perm">
+      <div>
+        <h3>${e.message}</h3>
+        <p>${e.data.details} ${e.data.sure?_s[e.data.sure]:l}</p>
+        <button class="link mono" @click=${()=>this.tell("show-code",pt(e))}>
+          ${ve(pt(e))}
+        </button>
+      </div>
+      <div class="act">
+        <span class="mark guessed" title="It may be wrong">An AI's guess</span>
+        <span class="pill ${t}">${s}</span>
+      </div>
+    </div>`}renderFiles(e){return r`<details style="margin-top:10px">
+      <summary>What it says about each file</summary>
+      ${e.files.map(t=>r`<div class="part">
+          <span class="mono">${t.file}</span>
+          <div>${t.summary}</div>
+          ${t.unsure?r`<div class="hint">It could not tell: ${t.unsure}</div>`:l}
+        </div>`)}
+    </details>`}tell(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0,composed:!0}))}};G.styles=[T,O,re,W`
+      .bar {
+        height: 8px;
+        border-radius: 4px;
+        background: var(--psm-line);
+        overflow: hidden;
+      }
+      .bar > div {
+        height: 100%;
+        background: var(--psm-accent);
+        transition: width 0.4s;
+      }
+    `];R([v()],G.prototype,"rid",2);R([v()],G.prototype,"ref",2);R([h()],G.prototype,"settings",2);R([h()],G.prototype,"about",2);R([h()],G.prototype,"error",2);G=R([x("psm-ai")],G);let Y=class extends b{constructor(){super(...arguments),this.models=[],this.busy=!1,this.error="",this.notice=""}connectedCallback(){super.connectedCallback(),p.ai.settings().then(e=>this.kept=e).catch(()=>{})}render(){const e=this.kept;if(!e)return l;const t=e.thinking===null?"":e.thinking?"on":"off";return r`<div class="card">
+      <h2>An AI that reads the code</h2>
+      <p class="hint">
+        A language model can read the code of an extension before you install it, and say what it
+        notices. It gets nothing but a way to read that code: it can change nothing, start nothing and
+        look nothing up, and what it says approves nothing and takes nothing back. Any server works that
+        speaks as OpenAI's does (<span class="mono">/v1/chat/completions</span>), also one of your own.
+        The code goes to that server, also the code of your private repositories.
+      </p>
+      ${e.can?l:r`<div class="banner warn">
+            This needs Node.js 22.19 or newer, which is not there. The app for Home Assistant brings it along.
+          </div>`}
+      ${this.error?r`<div class="banner bad">${this.error}</div>`:l}
+      ${this.notice?r`<div class="banner ok">${this.notice}</div>`:l}
+      <form @submit=${this.onSave}>
+        <label>
+          <span>Address</span>
+          <input
+            name="url" type="url" required autocomplete="off" spellcheck="false"
+            placeholder="https://ai.example.com/v1" .value=${e.url??""}
+          />
+        </label>
+        <div class="grid2">
+          <label>
+            <span>Key${e.has_key?" (one is kept; leave this empty to keep it)":", if it needs one"}</span>
+            <input name="key" type="password" autocomplete="off" />
+          </label>
+          <label>
+            <span>Model</span>
+            ${this.models.length?r`<select name="model">
+                  ${this.models.map(s=>r`<option ?selected=${s===e.model}>${s}</option>`)}
+                </select>`:r`<input
+                  name="model" autocomplete="off" spellcheck="false"
+                  placeholder="the first that it serves" .value=${e.model??""}
+                />`}
+          </label>
         </div>
-        <div class="act">
-          <span class="mark guessed">Guessed from the code</span>
-          ${this.fresh?r`<span class="pill ask">New</span>`:l}
-          <span class="pill ${lt.has(e.name)?"bad":"plain"}">
-            ${lt.has(e.name)?"Look at this":"Worth knowing"}
-          </span>
-          <button class="small" @click=${()=>this.tell("ask-somebody",`flag:${e.name}`)}>
-            Copy for an AI
+        <label>
+          <span>Thinking before it answers</span>
+          <select name="thinking">
+            <option value="" ?selected=${t===""}>As the server has it</option>
+            <option value="off" ?selected=${t==="off"}>Off, which is faster</option>
+            <option value="on" ?selected=${t==="on"}>On</option>
+          </select>
+        </label>
+        <label class="inline" style="margin:4px 0 12px">
+          <input name="always" type="checkbox" .checked=${e.always} />
+          <span>Read everything that I am about to install, and every update that is found, without being asked</span>
+        </label>
+        <div class="actions">
+          <button class="primary" type="submit" ?disabled=${this.busy}>
+            ${this.busy?"Asking the server…":"Save"}
           </button>
+          <button type="button" ?disabled=${this.busy} @click=${this.onModels}>What does it serve?</button>
+          ${e.url?r`<button type="button" class="danger" ?disabled=${this.busy} @click=${this.onForget}>Forget it</button>`:l}
         </div>
-      </div>`)}`:l}};ve.styles=[D,I,le];x([v({attribute:!1})],ve.prototype,"flags",2);x([v({attribute:!1})],ve.prototype,"fresh",2);ve=x([E("psm-flags")],ve);var fs=Object.defineProperty,vs=Object.getOwnPropertyDescriptor,de=(e,t,s,n)=>{for(var i=n>1?void 0:n?vs(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&fs(t,s,i),i};const dt=7;function $s(e){return e.ref_kind==="branch"?`rolling, branch ${e.pinned_ref??"default"}`:e.pinned?`pinned to ${e.pinned_label??e.pinned_ref}`:"newest tag"}function Z(e){if(!e)return"unknown";const t=new Date(e);return Number.isNaN(t.getTime())?e:t.toLocaleString(void 0,{dateStyle:"medium",timeStyle:"short"})}function bs(e){return e==null?"not seen":e<1/24?"under an hour":e<2?`${Math.floor(e*24)} hours`:`${e.toFixed(1)} days`}function ct(e,t){return!!e.min_age_days&&t.eligible===!1&&!t.exempt}function ht(e){const t=(e.replace(/^[vV]+/,"").match(/\d+/g)??[]).slice(0,4).map(Number);for(;t.length<4;)t.push(0);const s=/[-+._](alpha|beta|rc|dev|pre|snapshot)/i.test(e)?0:1;return[/^[vV]?\d/.test(e)?1:0,...t,s]}function Pe(e,t){if(e.kind!==t.kind)return e.kind==="tag"?-1:1;if(e.kind==="tag"){const s=ht(e.name),n=ht(t.name);for(let i=0;i<s.length;i++)if(s[i]!==n[i])return n[i]-s[i];return t.name.localeCompare(e.name)}return(t.since??t.first_seen??"").localeCompare(e.since??e.first_seen??"")}let te=class extends G{constructor(){super(...arguments),this.credentials=[],this.refs=[],this.exceptionDraft=""}async load(){this.refs=await u.repos.refs(this.repo.id),this.dispatchEvent(new CustomEvent("changed",{bubbles:!0,composed:!0}))}render(){const e=this.repo,t=this.busy!=="";return r`
+      </form>
+    </div>`}get form(){return new FormData(this.renderRoot.querySelector("form"))}async does(e){this.busy=!0,this.error=this.notice="";try{await e()}catch(t){this.error=t instanceof y?t.message:String(t)}this.busy=!1}onModels(){const{form:e}=this;this.does(async()=>{const t=await p.ai.models(String(e.get("url")),String(e.get("key")));this.models=t.models,this.kept={...this.kept,url:String(e.get("url"))},this.notice=t.models.length?`It serves ${t.models.join(", ")}.`:"It serves nothing."})}onSave(e){e.preventDefault();const{form:t}=this,s=String(t.get("key")),n=String(t.get("thinking"));this.does(async()=>{this.kept=await p.ai.save({url:t.get("url"),model:t.get("model"),thinking:n?n==="on":null,always:t.has("always"),...s?{key:s}:{}}),this.notice=`Saved. ${this.kept.model} will be asked.`})}onForget(){this.does(async()=>{this.kept=await p.ai.save({url:""}),this.models=[]})}};Y.styles=[T,O];R([h()],Y.prototype,"kept",2);R([h()],Y.prototype,"models",2);R([h()],Y.prototype,"busy",2);R([h()],Y.prototype,"error",2);R([h()],Y.prototype,"notice",2);Y=R([x("psm-ai-settings")],Y);var Ss=Object.defineProperty,Cs=Object.getOwnPropertyDescriptor,pe=(e,t,s,n)=>{for(var i=n>1?void 0:n?Cs(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Ss(t,s,i),i};const ut=7;function Es(e){return e.ref_kind==="branch"?`rolling, branch ${e.pinned_ref??"default"}`:e.pinned?`pinned to ${e.pinned_label??e.pinned_ref}`:"newest tag"}function ee(e){if(!e)return"unknown";const t=new Date(e);return Number.isNaN(t.getTime())?e:t.toLocaleString(void 0,{dateStyle:"medium",timeStyle:"short"})}function Ps(e){return e==null?"not seen":e<1/24?"under an hour":e<2?`${Math.floor(e*24)} hours`:`${e.toFixed(1)} days`}function mt(e,t){return!!e.min_age_days&&t.eligible===!1&&!t.exempt}function gt(e){const t=(e.replace(/^[vV]+/,"").match(/\d+/g)??[]).slice(0,4).map(Number);for(;t.length<4;)t.push(0);const s=/[-+._](alpha|beta|rc|dev|pre|snapshot)/i.test(e)?0:1;return[/^[vV]?\d/.test(e)?1:0,...t,s]}function De(e,t){if(e.kind!==t.kind)return e.kind==="tag"?-1:1;if(e.kind==="tag"){const s=gt(e.name),n=gt(t.name);for(let i=0;i<s.length;i++)if(s[i]!==n[i])return n[i]-s[i];return t.name.localeCompare(e.name)}return(t.since??t.first_seen??"").localeCompare(e.since??e.first_seen??"")}let ne=class extends J{constructor(){super(...arguments),this.credentials=[],this.refs=[],this.exceptionDraft=""}async load(){this.refs=await p.repos.refs(this.repo.id),this.dispatchEvent(new CustomEvent("changed",{bubbles:!0,composed:!0}))}render(){const e=this.repo,t=this.busy!=="";return r`
       ${this.renderSaid()} ${this.leaving?this.renderLeaving(e,this.leaving):l}
       ${this.renderDetails(e)}
       <div class="card">
         <div class="row">
-          <span class="hint grow">Last checked ${Z(e.last_checked)}</span>
+          <span class="hint grow">Last checked ${ee(e.last_checked)}</span>
           <button ?disabled=${t} @click=${()=>this.refresh(e)}>Check for an update</button>
           ${e.installed?r`<button ?disabled=${t} @click=${()=>this.leave(e,!1)}>Uninstall</button>`:l}
           <button class="danger" ?disabled=${t} @click=${()=>this.leave(e,!0)}>Remove</button>
@@ -956,7 +1124,7 @@
       <div class="card">
         <dl>
           <dt>URL</dt><dd class="mono">${e.url}</dd>
-          <dt>Tracking</dt><dd>${$s(e)}</dd>
+          <dt>Tracking</dt><dd>${Es(e)}</dd>
           <dt>Installed ref</dt><dd class="mono">${e.installed_ref?.slice(0,12)??"none"}</dd>
           <dt>Last checked</dt><dd>${e.last_checked??"never"}</dd>
         </dl>
@@ -1005,8 +1173,8 @@
                   ${e.pinned_ref&&!t.some(i=>i.kind==="tag"&&i.name===e.pinned_ref)?r`<option value=${e.pinned_ref} selected>
                         ${e.pinned_label??e.pinned_ref}
                       </option>`:l}
-                  ${[...t].filter(i=>i.kind==="tag").sort(Pe).map(i=>r`<option value=${i.name} ?selected=${i.name===e.pinned_ref}>
-                        ${i.name}${ct(e,i)?` (held until ${Z(i.eligible_at)})`:""}
+                  ${[...t].filter(i=>i.kind==="tag").sort(De).map(i=>r`<option value=${i.name} ?selected=${i.name===e.pinned_ref}>
+                        ${i.name}${mt(e,i)?` (held until ${ee(i.eligible_at)})`:""}
                       </option>`)}
                 </select>
               </label>`}
@@ -1015,8 +1183,8 @@
             <span>Install a specific ref now</span>
             <select @change=${i=>{const a=i.target.value;a&&this.go({page:"review",id:e.id,ref:a})}}>
               <option value="">choose a ref…</option>
-              ${[...t].sort(Pe).map(i=>r`<option value=${i.name}>
-                  ${i.name} (${i.kind}${ct(e,i)?`, held until ${Z(i.eligible_at)}`:""})
+              ${[...t].sort(De).map(i=>r`<option value=${i.name}>
+                  ${i.name} (${i.kind}${mt(e,i)?`, held until ${ee(i.eligible_at)}`:""})
                 </option>`)}
             </select>
           </label>
@@ -1066,7 +1234,7 @@
         <input
           type="checkbox"
           .checked=${t}
-          @change=${s=>this.patch(e,{min_age_days:s.target.checked?dt:null})}
+          @change=${s=>this.patch(e,{min_age_days:s.target.checked?ut:null})}
         />
         Only install releases public for at least
         <input
@@ -1074,7 +1242,7 @@
           min="1"
           max="3650"
           style="width:5em; padding:4px 8px"
-          .value=${String(e.min_age_days??dt)}
+          .value=${String(e.min_age_days??ut)}
           ?disabled=${!t}
           @change=${s=>{const n=Number.parseInt(s.target.value,10);n>0&&this.patch(e,{min_age_days:n})}}
         />
@@ -1095,7 +1263,7 @@
             ${e.age_exceptions.map(t=>r`<tr>
                 <td class="mono" title=${t.sha}>${t.sha.slice(0,12)}</td>
                 <td>${t.note??""}</td>
-                <td>${Z(t.added_at)}</td>
+                <td>${ee(t.added_at)}</td>
                 <td style="text-align:right">
                   <button class="small" @click=${()=>this.removeException(e,t.sha)}>
                     Remove
@@ -1123,17 +1291,17 @@
           <tr>
             <th>Ref</th><th>Commit</th><th>Public for</th>${s?r`<th>Minimum age</th>`:l}
           </tr>
-          ${[...t].sort(Pe).map(n=>r`<tr>
+          ${[...t].sort(De).map(n=>r`<tr>
               <td>${n.name} <span class="hint">${n.kind}</span></td>
               <td class="mono" style="white-space:nowrap" title=${n.sha}>${n.sha.slice(0,7)}</td>
               <td
-                title=${n.source==="release"?`released ${Z(n.published_at)}`:`first seen ${Z(n.first_seen)}`}
+                title=${n.source==="release"?`released ${ee(n.published_at)}`:`first seen ${ee(n.first_seen)}`}
               >
-                ${bs(n.age_days)}${n.source==="release"?" (release)":""}
+                ${Ps(n.age_days)}${n.source==="release"?" (release)":""}
               </td>
               ${s?r`<td>
                     ${n.exempt?r`<span class="pill ok">exception</span>`:n.eligible?r`<span class="pill ok">old enough</span>`:r`<div class="row" style="gap:6px">
-                            <span class="pill warn">until ${Z(n.eligible_at)}</span>
+                            <span class="pill warn">until ${ee(n.eligible_at)}</span>
                             <button
                               class="small"
                               title="Fill in the exception form with this commit"
@@ -1146,7 +1314,7 @@
             </tr>`)}
         </table>
       </div>
-    `}refresh(e){this.act(e.id,()=>u.repos.refresh(e.id),`Checked ${e.slug}`)}async leave(e,t){if(e.category==="integration"&&e.installed){this.busy=e.id,this.error=this.notice="";try{const s=await u.repos.entries(e.id);if(s.entries.length){this.leaving={forget:t,found:s};return}}catch(s){this.error=`What is set up for ${e.slug} could not be found out, and nothing was removed: ${fe(s)}`;return}finally{this.busy=""}}this.leaveNow(e,t,!1)}leaveNow(e,t,s){this.act(e.id,async()=>{const{modified:n}=t?await u.repos.remove(e.id,s):await u.repos.uninstall(e.id,s);if(n.length)throw new P(409,"Modified",`Locally modified files were left alone: ${n.join(", ")}`);this.leaving=void 0,t&&this.go({page:"list"})},`${t?"Removed":"Uninstalled"} ${e.slug}`)}renderLeaving(e,{forget:t,found:s}){const n=this.busy!=="",i=s.entries.map(a=>`${a.title}${a.entities?` (${a.entities} ${a.entities===1?"entity":"entities"})`:""}`);return r`
+    `}refresh(e){this.act(e.id,()=>p.repos.refresh(e.id),`Checked ${e.slug}`)}async leave(e,t){if(e.category==="integration"&&e.installed){this.busy=e.id,this.error=this.notice="";try{const s=await p.repos.entries(e.id);if(s.entries.length){this.leaving={forget:t,found:s};return}}catch(s){this.error=`What is set up for ${e.slug} could not be found out, and nothing was removed: ${we(s)}`;return}finally{this.busy=""}}this.leaveNow(e,t,!1)}leaveNow(e,t,s){this.act(e.id,async()=>{const{modified:n}=t?await p.repos.remove(e.id,s):await p.repos.uninstall(e.id,s);if(n.length)throw new y(409,"Modified",`Locally modified files were left alone: ${n.join(", ")}`);this.leaving=void 0,t&&this.go({page:"list"})},`${t?"Removed":"Uninstalled"} ${e.slug}`)}renderLeaving(e,{forget:t,found:s}){const n=this.busy!=="",i=s.entries.map(a=>`${a.title}${a.entities?` (${a.entities} ${a.entities===1?"entity":"entities"})`:""}`);return r`
       <div class="card">
         <h3>${t?"Remove":"Uninstall"} ${e.slug}</h3>
         <p class="hint" style="margin:4px 0 0">It is set up in Home Assistant as ${i.join(", ")}.</p>
@@ -1179,7 +1347,7 @@
           <button ?disabled=${n} @click=${()=>this.leaving=void 0}>Cancel</button>
         </div>
       </div>
-    `}patch(e,t){this.act(e.id,()=>u.repos.patch(e.id,t),"Saved")}pinCommit(e,t){e.preventDefault();const s=e.target,n=String(new FormData(s).get("sha")??"").trim();n&&this.act(t.id,async()=>{const i=await u.repos.patch(t.id,{pinned_ref:n});return s.reset(),i},i=>`Pinned ${t.slug} to ${i.pinned_label??i.pinned_ref}`)}addException(e,t){e.preventDefault();const s=e.target,n=new FormData(s),i=String(n.get("sha")??"").trim(),a=String(n.get("note")??"").trim();i&&this.act(t.id,async()=>{await u.repos.addException(t.id,i,a),s.reset(),this.exceptionDraft=""},`Exception added: ${i.slice(0,12)} can be installed now`)}removeException(e,t){this.act(e.id,()=>u.repos.removeException(e.id,t),`Exception for ${t.slice(0,12)} removed`)}};de([v({attribute:!1})],te.prototype,"repo",2);de([v({attribute:!1})],te.prototype,"credentials",2);de([p()],te.prototype,"refs",2);de([p()],te.prototype,"exceptionDraft",2);de([p()],te.prototype,"leaving",2);te=de([E("psm-source-view")],te);var ys=Object.defineProperty,ws=Object.getOwnPropertyDescriptor,y=(e,t,s,n)=>{for(var i=n>1?void 0:n?ws(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&ys(t,s,i),i};const xs={asking:0,allowed:1,denied:2,never:3};let $=class extends G{constructor(){super(...arguments),this.rid="",this.tab="permissions",this.said="",this.credentials=[],this.processes={},this.machines=[],this.events=[]}async load(){const e=await u.repos.list();if(this.repo=e.find(t=>t.id===this.rid),!this.repo)return this.go({page:"list"});this.options??=await u.access(),this.repo.installed&&([this.one,this.helper]=await Promise.all([u.repos.permissions(this.rid),u.helper.status()]),[this.processes,this.machines,this.events]=await Promise.all([u.repos.process(this.rid).catch(()=>({})),u.machines.list().then(t=>t.machines).catch(()=>[]),u.history().catch(()=>[])]))}connectedCallback(){super.connectedCallback(),this.notice=this.said,this.addEventListener("show-code",e=>{this.show(e.detail)}),this.addEventListener("ask-somebody",e=>{this.askSomebody(e.detail)}),this.addEventListener("changed",()=>{this.begin()})}show(e){return this.code.show(this.rid,e,this.repo?.installed_ref??void 0)}askSomebody(e){return this.code.ask(this.rid,this.repo?.installed_ref??void 0,e)}render(){const e=this.repo;if(!e||!this.options)return r`${this.renderSaid()}<div class="card"><div class="empty">Loading…</div></div>`;const t=[["permissions","Permissions"],["source","Source and versions"]];return r`
+    `}patch(e,t){this.act(e.id,()=>p.repos.patch(e.id,t),"Saved")}pinCommit(e,t){e.preventDefault();const s=e.target,n=String(new FormData(s).get("sha")??"").trim();n&&this.act(t.id,async()=>{const i=await p.repos.patch(t.id,{pinned_ref:n});return s.reset(),i},i=>`Pinned ${t.slug} to ${i.pinned_label??i.pinned_ref}`)}addException(e,t){e.preventDefault();const s=e.target,n=new FormData(s),i=String(n.get("sha")??"").trim(),a=String(n.get("note")??"").trim();i&&this.act(t.id,async()=>{await p.repos.addException(t.id,i,a),s.reset(),this.exceptionDraft=""},`Exception added: ${i.slice(0,12)} can be installed now`)}removeException(e,t){this.act(e.id,()=>p.repos.removeException(e.id,t),`Exception for ${t.slice(0,12)} removed`)}};pe([v({attribute:!1})],ne.prototype,"repo",2);pe([v({attribute:!1})],ne.prototype,"credentials",2);pe([h()],ne.prototype,"refs",2);pe([h()],ne.prototype,"exceptionDraft",2);pe([h()],ne.prototype,"leaving",2);ne=pe([x("psm-source-view")],ne);var Ts=Object.defineProperty,Os=Object.getOwnPropertyDescriptor,_=(e,t,s,n)=>{for(var i=n>1?void 0:n?Os(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Ts(t,s,i),i};const Rs={asking:0,allowed:1,denied:2,never:3};let $=class extends J{constructor(){super(...arguments),this.rid="",this.tab="permissions",this.said="",this.credentials=[],this.processes={},this.machines=[],this.events=[]}async load(){const e=await p.repos.list();if(this.repo=e.find(t=>t.id===this.rid),!this.repo)return this.go({page:"list"});this.options??=await p.access(),this.repo.installed&&([this.one,this.helper]=await Promise.all([p.repos.permissions(this.rid),p.helper.status()]),[this.processes,this.machines,this.events]=await Promise.all([p.repos.process(this.rid).catch(()=>({})),p.machines.list().then(t=>t.machines).catch(()=>[]),p.history().catch(()=>[])]))}connectedCallback(){super.connectedCallback(),this.notice=this.said,this.addEventListener("show-code",e=>{this.show(e.detail)}),this.addEventListener("ask-somebody",e=>{this.askSomebody(e.detail)}),this.addEventListener("changed",()=>{this.begin()})}show(e){return this.code.show(this.rid,e,this.repo?.installed_ref??void 0)}askSomebody(e){return this.code.ask(this.rid,this.repo?.installed_ref??void 0,e)}render(){const e=this.repo;if(!e||!this.options)return r`${this.renderSaid()}<div class="card"><div class="empty">Loading…</div></div>`;const t=[["permissions","Permissions"],["source","Source and versions"]];return r`
       <p style="margin:0 0 10px">
         <button class="link" @click=${()=>this.go({page:"list"})}>‹ All extensions</button>
       </p>
@@ -1211,32 +1379,34 @@
                 ${e.installed?`Review update ${e.available_version}`:"Review and install"}
               </button>`}
         </div>
-        ${t?r`<p style="margin:10px 0 0">${yt(t)}</p>`:l}
+        ${t?r`<p style="margin:10px 0 0">${_t(t)}</p>`:l}
         ${e.held_back?r`<p class="hint" style="margin:8px 0 0">
               ${e.held_back.version} is held back by the minimum release age.
             </p>`:l}
         ${e.last_error?r`<div class="banner bad" style="margin:10px 0 0">${e.last_error}</div>`:l}
       </div>
-    `}renderPermissions(e){const t=this.one;if(!t)return r`<div class="card"><div class="empty">Reading its code…</div></div>`;const s=t.permissions.filter(a=>a.state!=="never"||a.asking.length),n=t.permissions.filter(a=>!s.includes(a)),i=xe(t);return r`
+    `}renderPermissions(e){const t=this.one;if(!t)return r`<div class="card"><div class="empty">Reading its code…</div></div>`;const s=t.permissions.filter(a=>a.state!=="never"||a.asking.length),n=t.permissions.filter(a=>!s.includes(a)),i=Ce(t);return r`
       ${t.how==="none"?this.renderInside(e,t):l}
       ${i?r`<div class="banner" style="background:color-mix(in srgb, var(--psm-accent) 12%, transparent)">
             ${i===1?"One permission is waiting for you to decide. Until then it does not have it.":`${i} permissions are waiting for you to decide. Until then it does not have them.`}
           </div>`:l}
-      ${this.options.groups.map(({id:a,title:o})=>{const d=s.filter(c=>M(this.options.permissions,c.id).group===a).sort((c,h)=>pt(c)-pt(h));return d.length?r`<section class="card group">
+      ${this.options.groups.map(({id:a,title:o})=>{const d=s.filter(c=>z(this.options.permissions,c.id).group===a).sort((c,u)=>ft(c)-ft(u));return d.length?r`<section class="card group">
           <header><h2>${o}</h2></header>
           ${d.map(c=>this.renderEntry(t,c))}
         </section>`:l})}
       ${t.flags.length?r`<section class="card group">
             <header>
-              <h2 class="grow">In its pages and cards</h2>
+              <h2 class="grow">What stands out</h2>
               <button class="small" @click=${()=>this.askSomebody()}>Copy the whole report for an AI</button>
             </header>
             <p class="hint">
-              Nothing can limit a page, so this is only what stands out in its code. A page that wants
-              to hide something can.
+              This is about what no permission can hold: what it does with what it may have, over
+              connections of its own, and in pages and cards. It is a guess, and code that wants to hide
+              something can.
             </p>
             <psm-flags .flags=${t.flags}></psm-flags>
           </section>`:l}
+      <psm-ai .rid=${this.rid} .ref=${e.installed_ref??""}></psm-ai>
       ${this.renderBlocked(t)}
       ${t.how==="enforced"&&n.length?r`<details class="card">
             <summary>
@@ -1251,7 +1421,7 @@
           ${t.flags.length?l:r`<button class="small" @click=${()=>this.askSomebody()}>Copy a report for an AI</button>`}
         </div>
         <dl style="margin-top:8px">
-          ${["enforced","tried","guessed","declared","none"].map(a=>r`<dt>${re(a)}</dt><dd>${Oe[a][1]}</dd>`)}
+          ${["enforced","tried","guessed","declared","none"].map(a=>r`<dt>${ce(a)}</dt><dd>${Ne[a][1]}</dd>`)}
         </dl>
       </div>
     `}renderInside(e,t){if(e.category==="plugin")return r`<div class="danger-box">
@@ -1275,31 +1445,31 @@
               ${s?"Try it in a process of its own…":"Move it to a process of its own…"}
             </button>
           </div>`:l}
-    </div>`}renderEntry(e,t){const s=M(this.options.permissions,t.id),n=e.how==="enforced",i=this.busy!=="";return r`<div class="perm">
+    </div>`}renderEntry(e,t){const s=z(this.options.permissions,t.id),n=e.how==="enforced",i=this.busy!=="";return r`<div class="perm">
       <div>
         <h3>${s.name}</h3>
         <p class="hint">${s.what}</p>
         ${s.warns&&(t.state==="allowed"||t.asking.length)&&e.category!=="plugin"?r`<div class="note">${s.warns}</div>`:l}
         ${e.how==="declared"&&t.items.length?r`<p class="hint">${t.items.map(a=>a.text).join("; ")}</p>`:l}
         ${n&&t.state==="allowed"?r`<p class="hint">
-              ${["see","control","scripts","mqtt","notify","assistant"].includes(t.id)?`Last used ${st(t.used)}`:l}
+              ${["see","control","scripts","mqtt","notify","assistant"].includes(t.id)?`Last used ${rt(t.used)}`:l}
               ${t.items.some(a=>a.orders)?"It may change a file that Home Assistant takes orders from, and with that do anything that Home Assistant can.":l}
             </p>`:l}
         ${t.asking.length?this.renderAsking(e,t):l}
       </div>
       <div class="act">
-        ${re(t.how)} ${bt(t)}
-        ${e.how==="none"?e.category==="plugin"?r`<span class="pill bad">Cannot be denied</span>`:r`<span class="pill bad">Cannot be denied</span>`:t.asking.length&&t.state!=="allowed"?r`<span class="pill ask">Asking</span>`:$t(t)}
+        ${ce(t.how)} ${kt(t)}
+        ${e.how==="none"?e.category==="plugin"?r`<span class="pill bad">Cannot be denied</span>`:r`<span class="pill bad">Cannot be denied</span>`:t.asking.length&&t.state!=="allowed"?r`<span class="pill ask">Asking</span>`:xt(t)}
         ${n?r`<button class="small" ?disabled=${i} @click=${()=>this.edit(t)}>
               ${t.state==="allowed"?"Change…":"Allow…"}
             </button>`:l}
       </div>
     </div>`}renderAsking(e,t){const s=this.busy!=="",n=t.asking.filter(o=>o.how==="tried"),i=t.asking.filter(o=>o.how==="guessed"),a=(o,d)=>{if(!o.length)return l;const c=o.slice(0,8);return r`<div class="want">
-        ${re(d)}
-        ${c.map(h=>r`<div style="margin-top:4px">
-            ${Te(h)}
-            ${this.renderWanted(h)}
-            ${qe(h.places,g=>{this.show(g)})}
+        ${ce(d)}
+        ${c.map(u=>r`<div style="margin-top:4px">
+            ${je(u)}
+            ${this.renderWanted(u)}
+            ${Ge(u.places,g=>{this.show(g)})}
           </div>`)}
         ${o.length>c.length?r`<div class="hint">and ${o.length-c.length} more</div>`:l}
         ${e.how==="enforced"?r`<div class="row">
@@ -1325,13 +1495,13 @@
         <input
           type="checkbox"
           ?disabled=${t}
-          .checked=${Q(e.isolated)}
+          .checked=${te(e.isolated)}
           @change=${s=>this.isolate(e,s.target.checked)}
         />
         In a process of its own, which can neither hold up nor bring down Home Assistant
       </label>
       ${Object.values(this.processes).map(s=>r`
-          ${s.ended?r`<p class="hint">Last ended ${st(s.ended.at)}: ${s.ended.why}</p>`:l}
+          ${s.ended?r`<p class="hint">Last ended ${rt(s.ended.at)}: ${s.ended.why}</p>`:l}
           ${s.not_confined.length?r`<div class="banner warn" style="margin:8px 0 0">
                 Not everything holds it here: ${s.not_confined.join("; ")}
               </div>`:l}
@@ -1358,7 +1528,7 @@
           ${s.gained?.map(n=>r`<div>+ ${n}</div>`)}
           ${s.lost?.map(n=>r`<div class="hint">− ${n}</div>`)}
         </div>`)}
-    </details>`:l}async edit(e,t=[]){const s=M(this.options.permissions,e.id),n=["entities","names"].includes(s.kind)?await u.choices().catch(()=>{}):void 0,i=await this.editor.open({info:s,who:this.one.name,own:this.one.domains,access:t.length?Re(L(this.repo.access),t):this.repo.access,options:this.options,choices:n});i&&await this.act(this.rid,async()=>{const{note:a}=await u.repos.setAccess(this.rid,i);return e.asking.length&&await u.repos.refuse(this.rid,e.asking.map(o=>o.name)),a},a=>a?`Saved, but ${a}`:"Saved, and it has started again with that")}allow(e,t){const s=M(this.options.permissions,e.id),n=t.some(i=>i.allowed_by.write&&i.opens?.includes("anything"));if(s.group==="all"||n||t.some(i=>Object.values(i.allowed_by).includes("*")))return void this.edit(e,t);this.act(this.rid,()=>u.repos.allow(this.rid,t.map(i=>i.allowed_by)),({note:i})=>i?`Saved, but ${i}`:"Allowed, and it has started again with that")}refuse(e){this.act(this.rid,()=>u.repos.refuse(this.rid,e.map(t=>t.name)),"It stays denied, and you are not asked again")}async isolate(e,t){if(t&&!e.access)return await this.act(e.id,()=>u.repos.patch(e.id,{isolated:t}),""),this.go({page:"review",id:e.id,ref:e.installed_ref??void 0});if(!t)return this.go({page:"review",id:e.id,ref:e.installed_ref??void 0,inside:!0});await this.act(e.id,async()=>(await u.repos.patch(e.id,{isolated:t}),await u.repos.install(e.id,e.installed_ref??void 0)),s=>xt(e,s))}move(e,t){this.act(e.id,()=>u.repos.setMachine(e.id,t),({note:s})=>s?`Saved, but ${s}`:`It runs on ${t??"this machine"} now`)}};y([v()],$.prototype,"rid",2);y([v()],$.prototype,"tab",2);y([v()],$.prototype,"said",2);y([v({attribute:!1})],$.prototype,"credentials",2);y([p()],$.prototype,"repo",2);y([p()],$.prototype,"one",2);y([p()],$.prototype,"options",2);y([p()],$.prototype,"processes",2);y([p()],$.prototype,"machines",2);y([p()],$.prototype,"helper",2);y([p()],$.prototype,"events",2);y([se("psm-access-dialog")],$.prototype,"editor",2);y([se("psm-code")],$.prototype,"code",2);$=y([E("psm-extension-view")],$);const pt=e=>e.asking.length?0:xs[e.state];var ks=Object.defineProperty,_s=Object.getOwnPropertyDescriptor,U=(e,t,s,n)=>{for(var i=n>1?void 0:n?_s(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&ks(t,s,i),i};let C=class extends G{constructor(){super(...arguments),this.permission="see",this.all=[],this.repos=[],this.events=[],this.search="",this.wanted="any",this.wide="any"}async load(){[this.options,this.all,this.repos,this.events]=await Promise.all([this.options??u.access(),u.permissions(),u.repos.list(),u.history().catch(()=>[])])}rows(e){return this.all.filter(t=>t.category!=="theme").map(t=>({one:t,entry:t.permissions.find(s=>s.id===e)}))}free(e){return e.how==="none"}render(){if(!this.options)return r`${this.renderSaid()}<div class="card"><div class="empty">Loading…</div></div>`;const e=M(this.options.permissions,this.permission);return r`
+    </details>`:l}async edit(e,t=[]){const s=z(this.options.permissions,e.id),n=["entities","names"].includes(s.kind)?await p.choices().catch(()=>{}):void 0,i=await this.editor.open({info:s,who:this.one.name,own:this.one.domains,access:t.length?Ue(M(this.repo.access),t):this.repo.access,options:this.options,choices:n});i&&await this.act(this.rid,async()=>{const{note:a}=await p.repos.setAccess(this.rid,i);return e.asking.length&&await p.repos.refuse(this.rid,e.asking.map(o=>o.name)),a},a=>a?`Saved, but ${a}`:"Saved, and it has started again with that")}allow(e,t){const s=z(this.options.permissions,e.id),n=t.some(i=>i.allowed_by.write&&i.opens?.includes("anything"));if(s.group==="all"||n||t.some(i=>Object.values(i.allowed_by).includes("*")))return void this.edit(e,t);this.act(this.rid,()=>p.repos.allow(this.rid,t.map(i=>i.allowed_by)),({note:i})=>i?`Saved, but ${i}`:"Allowed, and it has started again with that")}refuse(e){this.act(this.rid,()=>p.repos.refuse(this.rid,e.map(t=>t.name)),"It stays denied, and you are not asked again")}async isolate(e,t){if(t&&!e.access)return await this.act(e.id,()=>p.repos.patch(e.id,{isolated:t}),""),this.go({page:"review",id:e.id,ref:e.installed_ref??void 0});if(!t)return this.go({page:"review",id:e.id,ref:e.installed_ref??void 0,inside:!0});await this.act(e.id,async()=>(await p.repos.patch(e.id,{isolated:t}),await p.repos.install(e.id,e.installed_ref??void 0)),s=>St(e,s))}move(e,t){this.act(e.id,()=>p.repos.setMachine(e.id,t),({note:s})=>s?`Saved, but ${s}`:`It runs on ${t??"this machine"} now`)}};_([v()],$.prototype,"rid",2);_([v()],$.prototype,"tab",2);_([v()],$.prototype,"said",2);_([v({attribute:!1})],$.prototype,"credentials",2);_([h()],$.prototype,"repo",2);_([h()],$.prototype,"one",2);_([h()],$.prototype,"options",2);_([h()],$.prototype,"processes",2);_([h()],$.prototype,"machines",2);_([h()],$.prototype,"helper",2);_([h()],$.prototype,"events",2);_([ae("psm-access-dialog")],$.prototype,"editor",2);_([ae("psm-code")],$.prototype,"code",2);$=_([x("psm-extension-view")],$);const ft=e=>e.asking.length?0:Rs[e.state];var Hs=Object.defineProperty,Is=Object.getOwnPropertyDescriptor,U=(e,t,s,n)=>{for(var i=n>1?void 0:n?Is(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Hs(t,s,i),i};let P=class extends J{constructor(){super(...arguments),this.permission="see",this.all=[],this.repos=[],this.events=[],this.search="",this.wanted="any",this.wide="any"}async load(){[this.options,this.all,this.repos,this.events]=await Promise.all([this.options??p.access(),p.permissions(),p.repos.list(),p.history().catch(()=>[])])}rows(e){return this.all.filter(t=>t.category!=="theme").map(t=>({one:t,entry:t.permissions.find(s=>s.id===e)}))}free(e){return e.how==="none"}render(){if(!this.options)return r`${this.renderSaid()}<div class="card"><div class="empty">Loading…</div></div>`;const e=z(this.options.permissions,this.permission);return r`
       ${this.renderSaid()}
       <select
         class="narrow"
@@ -1410,19 +1580,19 @@
         ${e(this.wide,"any","Everything or a list")} ${e(this.wide,"wide","Everything")}
         ${e(this.wide,"list","A list")}
       </select>
-    </div>`}fits({one:e,entry:t}){const s=[e.name,e.slug,...t.items.map(a=>a.text),...t.asking.map(Te)];if(this.search&&!s.join(" ").toLowerCase().includes(this.search.toLowerCase()))return!1;const n=this.free(e),i=n||t.wide;return this.wide==="wide"&&!i||this.wide==="list"&&(i||!t.items.length)?!1:this.wanted==="any"?!0:this.wanted==="asking"?e.how==="enforced"&&t.asking.length>0:this.wanted===(n?"allowed":t.state)}renderRows(e){const t=this.rows(e).filter(a=>this.fits(a)),s=a=>this.free(a.one),n=a=>!s(a)&&a.one.how==="enforced"&&a.entry.asking.length>0,i=[["No limits",s],["Asking",n],["Allowed",a=>!s(a)&&!n(a)&&a.entry.state==="allowed"],["Denied",a=>!s(a)&&!n(a)&&a.entry.state==="denied"],["Never asked",a=>!s(a)&&!n(a)&&a.entry.state==="never"]];return t.length?i.map(([a,o])=>{const d=t.filter(o);return d.length?r`<section class="card group">
+    </div>`}fits({one:e,entry:t}){const s=[e.name,e.slug,...t.items.map(a=>a.text),...t.asking.map(je)];if(this.search&&!s.join(" ").toLowerCase().includes(this.search.toLowerCase()))return!1;const n=this.free(e),i=n||t.wide;return this.wide==="wide"&&!i||this.wide==="list"&&(i||!t.items.length)?!1:this.wanted==="any"?!0:this.wanted==="asking"?e.how==="enforced"&&t.asking.length>0:this.wanted===(n?"allowed":t.state)}renderRows(e){const t=this.rows(e).filter(a=>this.fits(a)),s=a=>this.free(a.one),n=a=>!s(a)&&a.one.how==="enforced"&&a.entry.asking.length>0,i=[["No limits",s],["Asking",n],["Allowed",a=>!s(a)&&!n(a)&&a.entry.state==="allowed"],["Denied",a=>!s(a)&&!n(a)&&a.entry.state==="denied"],["Never asked",a=>!s(a)&&!n(a)&&a.entry.state==="never"]];return t.length?i.map(([a,o])=>{const d=t.filter(o);return d.length?r`<section class="card group">
         <header><h2 class="grow">${a}</h2><span class="hint">${d.length}</span></header>
         ${d.map(c=>this.renderRow(c,e))}
-      </section>`:l}):r`<div class="card"><div class="empty">Nothing fits this search.</div></div>`}renderRow({one:e,entry:t},s){const n=this.free(e),i=t.asking.slice(0,4).map(Te).join("; ");return r`<div class="perm">
+      </section>`:l}):r`<div class="card"><div class="empty">Nothing fits this search.</div></div>`}renderRow({one:e,entry:t},s){const n=this.free(e),i=t.asking.slice(0,4).map(je).join("; ");return r`<div class="perm">
       <div>
         <button class="link" @click=${()=>this.go({page:"extension",id:e.id})}><b>${e.name}</b></button>
         <p class="hint" style="overflow-wrap:anywhere">
-          ${n?e.category==="plugin"?"A card, so it can do what whoever looks at it can":"Runs inside Home Assistant, so it can do this without being asked":t.asking.length&&e.how==="enforced"?`Wants: ${i}`:t.items.length?t.items.map(Me).join(", "):e.slug}
+          ${n?e.category==="plugin"?"A card, so it can do what whoever looks at it can":"Runs inside Home Assistant, so it can do this without being asked":t.asking.length&&e.how==="enforced"?`Wants: ${i}`:t.items.length?t.items.map(Be).join(", "):e.slug}
         </p>
       </div>
       <div class="act">
-        ${re(n?"none":t.how)} ${n?r`<span class="pill wild">Everything</span>`:bt(t)}
-        ${n?r`<span class="pill bad">Cannot be denied</span>`:t.asking.length&&e.how==="enforced"&&t.state!=="allowed"?r`<span class="pill ask">Asking</span>`:$t(t)}
+        ${ce(n?"none":t.how)} ${n?r`<span class="pill wild">Everything</span>`:kt(t)}
+        ${n?r`<span class="pill bad">Cannot be denied</span>`:t.asking.length&&e.how==="enforced"&&t.state!=="allowed"?r`<span class="pill ask">Asking</span>`:xt(t)}
         ${e.how==="enforced"?r`<button class="small" ?disabled=${this.busy!==""} @click=${()=>this.edit(e,s)}>
               ${t.state==="allowed"?"Change…":"Allow…"}
             </button>`:l}
@@ -1436,7 +1606,7 @@
           </span>
           ${t.gained.map(s=>r`<div>+ ${s}</div>`)}
         </div>`)}
-    </details>`:l}async edit(e,t){const s=M(this.options.permissions,t),n=["entities","names"].includes(s.kind)?await u.choices().catch(()=>{}):void 0,i=await this.editor.open({info:s,who:e.name,own:e.domains,access:this.repos.find(o=>o.id===e.id)?.access??null,options:this.options,choices:n});if(!i)return;const a=e.permissions.find(o=>o.id===t).asking.map(o=>o.name);await this.act(e.id,async()=>{const{note:o}=await u.repos.setAccess(e.id,i);return a.length&&await u.repos.refuse(e.id,a),o},o=>o?`Saved, but ${o}`:`Saved, and ${e.name} has started again with that`)}};C.styles=[D,I,le,V`
+    </details>`:l}async edit(e,t){const s=z(this.options.permissions,t),n=["entities","names"].includes(s.kind)?await p.choices().catch(()=>{}):void 0,i=await this.editor.open({info:s,who:e.name,own:e.domains,access:this.repos.find(o=>o.id===e.id)?.access??null,options:this.options,choices:n});if(!i)return;const a=e.permissions.find(o=>o.id===t).asking.map(o=>o.name);await this.act(e.id,async()=>{const{note:o}=await p.repos.setAccess(e.id,i);return a.length&&await p.repos.refuse(e.id,a),o},o=>o?`Saved, but ${o}`:`Saved, and ${e.name} has started again with that`)}};P.styles=[T,O,re,W`
       .split {
         display: grid;
         grid-template-columns: 270px minmax(0, 1fr);
@@ -1484,7 +1654,7 @@
           margin-bottom: 10px;
         }
       }
-    `];U([v()],C.prototype,"permission",2);U([p()],C.prototype,"all",2);U([p()],C.prototype,"repos",2);U([p()],C.prototype,"options",2);U([p()],C.prototype,"events",2);U([p()],C.prototype,"search",2);U([p()],C.prototype,"wanted",2);U([p()],C.prototype,"wide",2);U([se("psm-access-dialog")],C.prototype,"editor",2);C=U([E("psm-permissions-view")],C);var As=Object.defineProperty,Ss=Object.getOwnPropertyDescriptor,K=(e,t,s,n)=>{for(var i=n>1?void 0:n?Ss(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&As(t,s,i),i};const Cs=[["","detect automatically"],["integration","integration"],["plugin","Lovelace card"],["theme","theme"],["python_script","python script"],["appdaemon","AppDaemon app"],["addon","Home Assistant add-on"]];let H=class extends G{constructor(){super(...arguments),this.credentials=[],this.items=[],this.all=[],this.adding=!1,this.hacs=[],this.loaded=!1}async load(){this.items=await u.repos.list(),this.loaded=!0,this.helper=await u.helper.status(),this.all=await u.permissions(),this.hacs=(await u.hacs.list()).repositories.filter(e=>e.supported&&!e.ours)}render(){const e=this.items.filter(i=>i.update_available).length,t=this.all.filter(xe).length,s=this.all.filter(i=>this.isFree(i)).length,n=[`${this.items.length} here`,e?`${e} with an update`:"",t?`${t} asking for something`:"",s?`${s} without limits`:""];return r`
+    `];U([v()],P.prototype,"permission",2);U([h()],P.prototype,"all",2);U([h()],P.prototype,"repos",2);U([h()],P.prototype,"options",2);U([h()],P.prototype,"events",2);U([h()],P.prototype,"search",2);U([h()],P.prototype,"wanted",2);U([h()],P.prototype,"wide",2);U([ae("psm-access-dialog")],P.prototype,"editor",2);P=U([x("psm-permissions-view")],P);var Ds=Object.defineProperty,Ns=Object.getOwnPropertyDescriptor,Z=(e,t,s,n)=>{for(var i=n>1?void 0:n?Ns(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Ds(t,s,i),i};const js=[["","detect automatically"],["integration","integration"],["plugin","Lovelace card"],["theme","theme"],["python_script","python script"],["appdaemon","AppDaemon app"],["addon","Home Assistant add-on"]];let N=class extends J{constructor(){super(...arguments),this.credentials=[],this.items=[],this.all=[],this.adding=!1,this.hacs=[],this.loaded=!1}async load(){this.items=await p.repos.list(),this.loaded=!0,this.helper=await p.helper.status(),this.all=await p.permissions(),this.hacs=(await p.hacs.list()).repositories.filter(e=>e.supported&&!e.ours)}render(){const e=this.items.filter(i=>i.update_available).length,t=this.all.filter(Ce).length,s=this.all.filter(i=>this.isFree(i)).length,n=[`${this.items.length} here`,e?`${e} with an update`:"",t?`${t} asking for something`:"",s?`${s} without limits`:""];return r`
       ${this.renderSaid()} ${this.renderUntried()}
       <div class="card">
         <div class="row">
@@ -1502,10 +1672,10 @@
       ${this.adding?this.renderAdd():l}
       ${this.items.length===0&&!this.adding&&this.loaded?r`<div class="card"><div class="empty">Nothing here yet.</div></div>`:[...this.items].sort((i,a)=>this.weight(a)-this.weight(i)).map(i=>this.renderRow(i))}
       ${this.hacs.length?this.renderHacs():l}
-    `}isFree(e){return e?.how==="none"&&["integration","plugin","python_script","appdaemon"].includes(e.category)}weight(e){const t=this.all.find(s=>s.id===e.id);return(t?xe(t)*10:0)+(e.update_available?5:0)+(this.isFree(t)?1:0)}renderRow(e){const t=this.all.find(i=>i.id===e.id),s=t?xe(t):0,n=t?.flags.some(i=>["sign-in","psm","obfuscated"].includes(i.name));return r`<button class="ext" @click=${()=>this.go({page:"extension",id:e.id})}>
+    `}isFree(e){return e?.how==="none"&&["integration","plugin","python_script","appdaemon"].includes(e.category)}weight(e){const t=this.all.find(s=>s.id===e.id);return(t?Ce(t)*10:0)+(e.update_available?5:0)+(this.isFree(t)?1:0)}renderRow(e){const t=this.all.find(i=>i.id===e.id),s=t?Ce(t):0,n=t?.flags.some(i=>["sign-in","psm","obfuscated"].includes(i.name));return r`<button class="ext" @click=${()=>this.go({page:"extension",id:e.id})}>
       <span class="grow" style="flex-basis:320px">
         <b>${t?.name??e.name}</b> <span class="hint">${e.installed_version??""}</span><br />
-        <span class="hint">${t?yt(t):e.installed?e.slug:`${e.slug}, not installed`}</span>
+        <span class="hint">${t?_t(t):e.installed?e.slug:`${e.slug}, not installed`}</span>
         ${e.last_error?r`<br /><span style="color:var(--psm-bad); font-size:13px">${e.last_error}</span>`:l}
       </span>
       ${this.isFree(t)?r`<span class="pill bad">
@@ -1545,7 +1715,7 @@
             <label>
               <span>Category</span>
               <select name="category">
-                ${Cs.map(([e,t])=>r`<option value=${e}>${t}</option>`)}
+                ${js.map(([e,t])=>r`<option value=${e}>${t}</option>`)}
               </select>
             </label>
             <label>
@@ -1598,7 +1768,7 @@
               </button>
             </div>`:l}
       </div>
-    `}onAdd(e){e.preventDefault();const t=new FormData(e.target),s={url:String(t.get("url")??"").trim(),credential_id:String(t.get("credential_id")??"")||null,category:String(t.get("category")??"")||null,ref_kind:String(t.get("ref_kind")??"tag"),pinned_ref:String(t.get("pinned_ref")??"").trim()||null,auto_update:t.get("auto_update")==="on"};this.act("add",async()=>{const{id:n}=await u.repos.add(s);this.adding=!1,this.go({page:"review",id:n})},"Added")}takeOver(e){this.act("hacs",async()=>{const t=[];for(const s of e)try{const{modified:n,note:i}=await u.hacs.takeOver(s.id);n.length&&t.push(`${s.full_name} has files that were changed by hand, and the next update replaces them: ${n.join(", ")}`),i&&t.push(i)}catch(n){t.push(`${s.full_name}: ${fe(n)}`)}return t},t=>t.join(". ")||`Took over ${e.map(s=>s.full_name).join(", ")}`)}checkAll(){this.act("all",()=>u.updates.check(),e=>{const t=e.held_back?.length??0;return`Checked ${e.checked}, ${e.updates.length} with updates${t?`, ${t} held back by minimum age`:""}${Object.keys(e.asking??{}).length?`, ${Object.keys(e.asking??{}).length} asking for more`:""}${e.skipped_locked?`, ${e.skipped_locked} skipped while locked`:""}`})}};H.styles=[D,I,le,V`
+    `}onAdd(e){e.preventDefault();const t=new FormData(e.target),s={url:String(t.get("url")??"").trim(),credential_id:String(t.get("credential_id")??"")||null,category:String(t.get("category")??"")||null,ref_kind:String(t.get("ref_kind")??"tag"),pinned_ref:String(t.get("pinned_ref")??"").trim()||null,auto_update:t.get("auto_update")==="on"};this.act("add",async()=>{const{id:n}=await p.repos.add(s);this.adding=!1,this.go({page:"review",id:n})},"Added")}takeOver(e){this.act("hacs",async()=>{const t=[];for(const s of e)try{const{modified:n,note:i}=await p.hacs.takeOver(s.id);n.length&&t.push(`${s.full_name} has files that were changed by hand, and the next update replaces them: ${n.join(", ")}`),i&&t.push(i)}catch(n){t.push(`${s.full_name}: ${we(n)}`)}return t},t=>t.join(". ")||`Took over ${e.map(s=>s.full_name).join(", ")}`)}checkAll(){this.act("all",()=>p.updates.check(),e=>{const t=e.held_back?.length??0;return`Checked ${e.checked}, ${e.updates.length} with updates${t?`, ${t} held back by minimum age`:""}${Object.keys(e.asking??{}).length?`, ${Object.keys(e.asking??{}).length} asking for more`:""}${e.skipped_locked?`, ${e.skipped_locked} skipped while locked`:""}`})}};N.styles=[T,O,re,W`
       button.ext {
         display: flex;
         flex-wrap: wrap;
@@ -1612,10 +1782,10 @@
         text-align: left;
         font-size: 14px;
       }
-    `];K([v({attribute:!1})],H.prototype,"credentials",2);K([p()],H.prototype,"items",2);K([p()],H.prototype,"all",2);K([p()],H.prototype,"adding",2);K([p()],H.prototype,"hacs",2);K([p()],H.prototype,"helper",2);K([p()],H.prototype,"loaded",2);H=K([E("psm-repos-view")],H);var Es=Object.defineProperty,Ps=Object.getOwnPropertyDescriptor,k=(e,t,s,n)=>{for(var i=n>1?void 0:n?Ps(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Es(t,s,i),i};let b=class extends G{constructor(){super(...arguments),this.rid="",this.inside=!1,this.choice={},this.draft=L(null),this.sure=!1}async load(){if(this.repo=(await u.repos.list()).find(e=>e.id===this.rid),!this.repo)return this.go({page:"list"});this.options??=await u.access(),this.helper=await u.helper.status(),!this.review&&(this.review=await u.repos.review(this.rid,this.ref),this.draft=L(this.repo.access))}connectedCallback(){super.connectedCallback(),this.addEventListener("show-code",e=>{this.show(e.detail)}),this.addEventListener("ask-somebody",e=>{this.askSomebody(e.detail)})}show(e){return this.code.show(this.rid,e,this.review?.sha)}askSomebody(e){return this.code.ask(this.rid,this.review?.sha,e)}get held(){return this.repo?.category==="integration"&&!!this.helper?.isolates&&this.repo.isolated&&!this.inside}groups(){const e=[];for(const t of this.review?.decisions??[]){const s=e.find(n=>n.id===t.id);s?s.asks.push(t):e.push({id:t.id,asks:[t]})}return e}render(){const{repo:e,review:t,options:s}=this,n=r`<p style="margin:0 0 10px">
+    `];Z([v({attribute:!1})],N.prototype,"credentials",2);Z([h()],N.prototype,"items",2);Z([h()],N.prototype,"all",2);Z([h()],N.prototype,"adding",2);Z([h()],N.prototype,"hacs",2);Z([h()],N.prototype,"helper",2);Z([h()],N.prototype,"loaded",2);N=Z([x("psm-repos-view")],N);var Us=Object.defineProperty,Ls=Object.getOwnPropertyDescriptor,C=(e,t,s,n)=>{for(var i=n>1?void 0:n?Ls(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Us(t,s,i),i};let w=class extends J{constructor(){super(...arguments),this.rid="",this.inside=!1,this.choice={},this.draft=M(null),this.sure=!1}async load(){if(this.repo=(await p.repos.list()).find(e=>e.id===this.rid),!this.repo)return this.go({page:"list"});this.options??=await p.access(),this.helper=await p.helper.status(),!this.review&&(this.review=await p.repos.review(this.rid,this.ref),this.draft=M(this.repo.access))}connectedCallback(){super.connectedCallback(),this.addEventListener("show-code",e=>{this.show(e.detail)}),this.addEventListener("ask-somebody",e=>{this.askSomebody(e.detail)})}show(e){return this.code.show(this.rid,e,this.review?.sha)}askSomebody(e){return this.code.ask(this.rid,this.review?.sha,e)}get held(){return this.repo?.category==="integration"&&!!this.helper?.isolates&&this.repo.isolated&&!this.inside}groups(){const e=[];for(const t of this.review?.decisions??[]){const s=e.find(n=>n.id===t.id);s?s.asks.push(t):e.push({id:t.id,asks:[t]})}return e}render(){const{repo:e,review:t,options:s}=this,n=r`<p style="margin:0 0 10px">
       <button class="link" @click=${()=>this.leave()}>‹ Back</button>
     </p>`;if(!e||!t||!s)return r`${n}${this.renderSaid()}
-        ${this.error?l:r`<div class="card"><div class="empty">Reading its code, without running any of it…</div></div>`}`;const i=this.held?this.groups():[],a=i.filter(h=>!this.choice[h.id]).length,o=i.filter(h=>this.choice[h.id]==="deny").length,d=e.installed_ref===t.sha,c=d?this.inside?"Run it inside":"Move it":e.installed?"Update":"Install";return r`
+        ${this.error?l:r`<div class="card"><div class="empty">Reading its code, without running any of it…</div></div>`}`;const i=this.held?this.groups():[],a=i.filter(u=>!this.choice[u.id]).length,o=i.filter(u=>this.choice[u.id]==="deny").length,d=e.installed_ref===t.sha,c=d?this.inside?"Run it inside":"Move it":e.installed?"Update":"Install";return r`
       ${n} ${this.renderSaid()}
       <div class="card">
         <div class="row">
@@ -1636,14 +1806,16 @@
       ${this.held?l:this.renderNoLimits(e,t)}
       ${this.held&&t.changes.length?this.renderChanges(t):l}
       ${this.held&&t.inside.length?r`<div class="banner warn">
-            It uses something that only works inside Home Assistant (${t.inside.map(h=>h.name).join(", ")}).
+            It uses something that only works inside Home Assistant (${t.inside.map(u=>u.name).join(", ")}).
             In a process of its own some of it will not work.
           </div>`:l}
       ${i.length?r`<section class="card group">
             <header><h2>To decide</h2></header>
-            ${i.map(h=>this.renderGroup(h))}
+            ${i.map(u=>this.renderGroup(u))}
           </section>`:l}
-      ${this.renderFlags(t)} ${this.renderWhatElse(t)} ${this.renderRights(t)}
+      ${this.renderFlags(t)}
+      ${this.needsTrust(e)?r`<psm-ai .rid=${this.rid} .ref=${this.ref}></psm-ai>`:l}
+      ${this.renderWhatElse(t)} ${this.renderRights(t)}
       <div class="card">
         <div class="row">
           <p class="grow hint" style="margin:0">
@@ -1679,19 +1851,19 @@
       <div class="actions">
         <button @click=${()=>this.inside=!0}>Run it inside Home Assistant, without any limits…</button>
       </div>
-    </div>`}renderGroup(e){const t=M(this.options.permissions,e.id),s=this.choice[e.id],n=t.kind==="entities",i=e.asks.some(o=>"network"in o.allowed_by||"permission"in o.allowed_by)&&!!t.kind,a=this.chosenText(e.id);return r`<div class="perm">
+    </div>`}renderGroup(e){const t=z(this.options.permissions,e.id),s=this.choice[e.id],n=t.kind==="entities",i=e.asks.some(o=>"network"in o.allowed_by||"permission"in o.allowed_by)&&!!t.kind,a=this.chosenText(e.id);return r`<div class="perm">
       <div>
         <h3>${t.name}</h3>
         <p class="hint">${t.what}</p>
         ${e.asks.map(o=>r`<div style="margin-top:4px">
             ${o.opens}${o.what&&o.what!==o.opens?r` <span class="hint">${o.what}</span>`:l}
-            ${qe(o.places,d=>{this.show(d)})}
+            ${Ge(o.places,d=>{this.show(d)})}
           </div>`)}
         ${t.warns?r`<div class="note">${t.warns}</div>`:l}
         ${s==="chosen"||s==="allow"?r`<p style="margin-top:6px"><span class="pill ${i&&s==="allow"?"wild":"list"}">${a}</span></p>`:l}
       </div>
       <div class="act">
-        ${re("guessed")}
+        ${ce("guessed")}
         <button class="small" @click=${()=>this.askSomebody(`want:${e.asks[0].name}`)}>Copy for an AI</button>
         <span class="seg" role="group" aria-label=${t.name}>
           <button aria-pressed=${s==="deny"?"true":"false"} @click=${()=>this.deny(e)}>Deny</button>
@@ -1706,10 +1878,10 @@
               </button>`:l}
         </span>
       </div>
-    </div>`}chosenText(e){const t=this.draft;if(e==="see"||e==="control"){const n=t[e],i=[n.ha==="all"?"all of Home Assistant's":"",n.ext==="all"?"all of other extensions'":""],a=n.rules.map(([o,d,c])=>Me({text:c,by:d,never:o==="deny"}));return[...i,...a].filter(Boolean).join(", ")||"only its own"}return e==="internet"||e==="lan"?t.network[e]==="all"?"Everything":t.network.hosts.join(", ")||"nothing":t.permissions.includes(e)?"Allowed":{scripts:t.shares.starts,mqtt:t.shares.topics,secrets:[...t.shares.secrets,...t.shares.storage],others:t.shares.integrations,unreviewed:[...t.shares.actions,...t.shares.calls],files:t.shares.files.map(n=>`${n.path} (${n.write?"change":"read"})`),devices:t.devices.map(n=>this.options.devices[n]??n)}[e]?.join(", ")||"nothing"}set(e,t){this.choice={...this.choice,[e]:t}}deny(e){this.draft=Os(this.draft,L(this.repo.access),e),this.set(e.id,"deny")}async allow(e){const t=M(this.options.permissions,e.id);if(t.group==="all"&&!t.kind)return this.choose(e);this.draft=Re(this.draft,e.asks),this.set(e.id,"allow")}async choose(e){const t=M(this.options.permissions,e.id),s=["entities","names"].includes(t.kind)?await u.choices().catch(()=>{}):void 0,n=Re(this.draft,e.asks.filter(a=>!Object.values(a.allowed_by).includes("*"))),i=await this.editor.open({info:t,who:this.repo.name,own:[],access:this.choice[e.id]==="chosen"?this.draft:n,options:this.options,choices:s});i&&(this.draft=L(i),this.set(e.id,this.chosenText(e.id)==="nothing"||this.chosenText(e.id)==="only its own"?"deny":"chosen"))}renderFlags(e){const t=e.changed?.flags??[],s=e.changed?t:e.flags,n=e.changed?e.flags.length:0;return!s.length&&!n?l:r`<section class="card group">
-      <header><h2>In its pages and cards</h2></header>
+    </div>`}chosenText(e){const t=this.draft;if(e==="see"||e==="control"){const n=t[e],i=[n.ha==="all"?"all of Home Assistant's":"",n.ext==="all"?"all of other extensions'":""],a=n.rules.map(([o,d,c])=>Be({text:c,by:d,never:o==="deny"}));return[...i,...a].filter(Boolean).join(", ")||"only its own"}return e==="internet"||e==="lan"?t.network[e]==="all"?"Everything":t.network.hosts.join(", ")||"nothing":t.permissions.includes(e)?"Allowed":{scripts:t.shares.starts,mqtt:t.shares.topics,secrets:[...t.shares.secrets,...t.shares.storage],others:t.shares.integrations,unreviewed:[...t.shares.actions,...t.shares.calls],files:t.shares.files.map(n=>`${n.path} (${n.write?"change":"read"})`),devices:t.devices.map(n=>this.options.devices[n]??n)}[e]?.join(", ")||"nothing"}set(e,t){this.choice={...this.choice,[e]:t}}deny(e){this.draft=Ms(this.draft,M(this.repo.access),e),this.set(e.id,"deny")}async allow(e){const t=z(this.options.permissions,e.id);if(t.group==="all"&&!t.kind)return this.choose(e);this.draft=Ue(this.draft,e.asks),this.set(e.id,"allow")}async choose(e){const t=z(this.options.permissions,e.id),s=["entities","names"].includes(t.kind)?await p.choices().catch(()=>{}):void 0,n=Ue(this.draft,e.asks.filter(a=>!Object.values(a.allowed_by).includes("*"))),i=await this.editor.open({info:t,who:this.repo.name,own:[],access:this.choice[e.id]==="chosen"?this.draft:n,options:this.options,choices:s});i&&(this.draft=M(i),this.set(e.id,this.chosenText(e.id)==="nothing"||this.chosenText(e.id)==="only its own"?"deny":"chosen"))}renderFlags(e){const t=e.changed?.flags??[],s=e.changed?t:e.flags,n=e.changed?e.flags.length:0;return!s.length&&!n?l:r`<section class="card group">
+      <header><h2>What stands out in its code</h2></header>
       <p class="hint" style="margin:0 0 6px">
-        ${e.changed?s.length?"This is new in this version.":"Nothing new stands out in this version.":"This is what stands out in its code. Most of it can be harmless."}
+        ${e.changed?s.length?"This is new in this version.":"Nothing new stands out in this version.":"This is about what no permission can hold. Most of it can be harmless."}
       </p>
       <psm-flags .flags=${s} .fresh=${!!e.changed}></psm-flags>
     </section>`}renderWhatElse(e){const t=e.changed,s=e.changed_files,n=e.packages,i=n.filter(o=>o.problem),a=t?[...t.packages.map(o=>o.from?o.to?`Python package ${o.name} ${o.from} is now ${o.to}`:`No longer needs ${o.name}`:`New Python package ${o.name} ${o.to??""}`),...t.gone.map(o=>`No longer: ${o}`)]:[];return r`
@@ -1726,7 +1898,7 @@
             ${n.map(o=>r`<div class="part">
                 ${o.name} ${o.version??"(any version)"}
                 <span class="hint">
-                  ${o.uploaded?`uploaded ${new Date(o.uploaded).toLocaleDateString()}`:""} ${o.problem??""}
+                  ${o.by?.length?`for ${o.by.join(", ")};`:""} ${o.uploaded?`uploaded ${new Date(o.uploaded).toLocaleDateString()}`:""} ${o.problem??""}
                 </span>
               </div>`)}
           </details>`:l}
@@ -1742,8 +1914,8 @@
           </details>`:l}
     `}renderRights(e){return e.rights.length?r`<section class="card group">
       <header><h2>What it declares</h2></header>
-      ${e.rights.map(t=>r`<div class="perm"><div>${t.name}</div><div class="act">${re("declared")}</div></div>`)}
-    </section>`:l}async install(e){this.busy=e.id,this.error="";try{const t=this.held?this.draft:void 0;this.inside&&e.isolated&&await u.repos.patch(e.id,{isolated:!1});const s=await u.repos.install(e.id,this.ref,t);this.go({page:"extension",id:e.id,notice:xt(e,s)})}catch(t){this.error=fe(t),t instanceof P&&t.code==="AsksForMore"&&(this.review=void 0,this.choice={},await this.begin())}finally{this.busy=""}}};k([v()],b.prototype,"rid",2);k([v()],b.prototype,"ref",2);k([v({type:Boolean})],b.prototype,"inside",2);k([p()],b.prototype,"repo",2);k([p()],b.prototype,"review",2);k([p()],b.prototype,"options",2);k([p()],b.prototype,"helper",2);k([p()],b.prototype,"choice",2);k([p()],b.prototype,"draft",2);k([p()],b.prototype,"sure",2);k([se("psm-access-dialog")],b.prototype,"editor",2);k([se("psm-code")],b.prototype,"code",2);b=k([E("psm-review-view")],b);function Os(e,t,s){const n=L(e),{id:i,asks:a}=s,o=(d,c,h)=>[...d.filter(g=>!h(g)),...c.filter(h)];if(n.permissions=o(n.permissions,t.permissions,d=>d===i),(i==="see"||i==="control")&&(n[i]=structuredClone(t[i])),i==="devices"&&(n.devices=[...t.devices]),i==="internet"||i==="lan"){const d=a.map(c=>c.allowed_by.host);n.network[i]=t.network[i],n.network.hosts=o(n.network.hosts,t.network.hosts,c=>d.includes(c))}i==="files"&&(n.shares.files=structuredClone(t.shares.files));for(const{allowed_by:d}of a)for(const[c,h]of Object.entries(wt))d[c]&&(n.shares[h]=[...t.shares[h]]);return n}var Ts=Object.defineProperty,Rs=Object.getOwnPropertyDescriptor,T=(e,t,s,n)=>{for(var i=n>1?void 0:n?Rs(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Ts(t,s,i),i};let w=class extends _{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.scanned=[],this.scannedHost="",this.removing=""}connectedCallback(){super.connectedCallback(),this.loadHelper(),this.loadCertificates(),this.loadMachines()}async loadMachines(){try{this.machines=await u.machines.list()}catch{this.machines=void 0}}async loadCertificates(){try{this.certificates=await u.certificates.list()}catch{this.certificates=void 0}}async loadHelper(){try{this.helper=await u.helper.status()}catch{this.helper=void 0}}render(){return r`
+      ${e.rights.map(t=>r`<div class="perm"><div>${t.name}</div><div class="act">${ce("declared")}</div></div>`)}
+    </section>`:l}async install(e){this.busy=e.id,this.error="";try{const t=this.held?this.draft:void 0;this.inside&&e.isolated&&await p.repos.patch(e.id,{isolated:!1});const s=await p.repos.install(e.id,this.ref,t);this.go({page:"extension",id:e.id,notice:St(e,s)})}catch(t){this.error=we(t),t instanceof y&&t.code==="AsksForMore"&&(this.review=void 0,this.choice={},await this.begin())}finally{this.busy=""}}};C([v()],w.prototype,"rid",2);C([v()],w.prototype,"ref",2);C([v({type:Boolean})],w.prototype,"inside",2);C([h()],w.prototype,"repo",2);C([h()],w.prototype,"review",2);C([h()],w.prototype,"options",2);C([h()],w.prototype,"helper",2);C([h()],w.prototype,"choice",2);C([h()],w.prototype,"draft",2);C([h()],w.prototype,"sure",2);C([ae("psm-access-dialog")],w.prototype,"editor",2);C([ae("psm-code")],w.prototype,"code",2);w=C([x("psm-review-view")],w);function Ms(e,t,s){const n=M(e),{id:i,asks:a}=s,o=(d,c,u)=>[...d.filter(g=>!u(g)),...c.filter(u)];if(n.permissions=o(n.permissions,t.permissions,d=>d===i),(i==="see"||i==="control")&&(n[i]=structuredClone(t[i])),i==="devices"&&(n.devices=[...t.devices]),i==="internet"||i==="lan"){const d=a.map(c=>c.allowed_by.host);n.network[i]=t.network[i],n.network.hosts=o(n.network.hosts,t.network.hosts,c=>d.includes(c))}i==="files"&&(n.shares.files=structuredClone(t.shares.files));for(const{allowed_by:d}of a)for(const[c,u]of Object.entries(At))d[c]&&(n.shares[u]=[...t.shares[u]]);return n}var zs=Object.defineProperty,Fs=Object.getOwnPropertyDescriptor,I=(e,t,s,n)=>{for(var i=n>1?void 0:n?Fs(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&zs(t,s,i),i};let S=class extends b{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.scanned=[],this.scannedHost="",this.removing=""}connectedCallback(){super.connectedCallback(),this.loadHelper(),this.loadCertificates(),this.loadMachines()}async loadMachines(){try{this.machines=await p.machines.list()}catch{this.machines=void 0}}async loadCertificates(){try{this.certificates=await p.certificates.list()}catch{this.certificates=void 0}}async loadHelper(){try{this.helper=await p.helper.status()}catch{this.helper=void 0}}render(){return r`
       ${this.error?r`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?r`<div class="banner ok">${this.notice}</div>`:l}
 
@@ -1805,6 +1977,7 @@
         </form>
       </div>
 
+      <psm-ai-settings></psm-ai-settings>
       ${this.machines?this.renderMachines(this.machines):l}
 
       <div class="card">
@@ -1920,7 +2093,7 @@ ${e.command}</textarea
                 stays paired.`:l}
         </p>
       </div>
-    `}onPair(e){e.preventDefault();const t=e.target,s=new FormData(t),n=i=>String(s.get(i)??"").trim();this.run(async()=>{const i=n("name");this.machines=await u.machines.pair({name:i,address:n("address"),port:Number(n("port")),code:n("code")}),this.notice=`${i} is paired. Choose it in the details of an integration.`,t.reset()})}onForget(e){this.run(async()=>{this.machines=await u.machines.forget(e.name),this.notice=`Removed ${e.name}`})}certificate(e){const t=new Date(e.not_after),s=t.getTime()-Date.now()<60*864e5;return r`
+    `}onPair(e){e.preventDefault();const t=e.target,s=new FormData(t),n=i=>String(s.get(i)??"").trim();this.run(async()=>{const i=n("name");this.machines=await p.machines.pair({name:i,address:n("address"),port:Number(n("port")),code:n("code")}),this.notice=`${i} is paired. Choose it in the details of an integration.`,t.reset()})}onForget(e){this.run(async()=>{this.machines=await p.machines.forget(e.name),this.notice=`Removed ${e.name}`})}certificate(e){const t=new Date(e.not_after),s=t.getTime()-Date.now()<60*864e5;return r`
       <div style="margin:14px 0">
         <h3>${e.title}</h3>
         <dl style="margin-top:8px">
@@ -1946,7 +2119,7 @@ ${e.command}</textarea
               </button>`}
         </div>
       </div>
-    `}onCertificate(e){e.preventDefault();const t=e.target,s=String(new FormData(t).get("pem")??"");this.run(async()=>{const n=new Set(this.certificates?.map(a=>a.fingerprint));this.certificates=await u.certificates.add(s);const i=this.certificates.filter(a=>!n.has(a.fingerprint));this.notice=i.length?`Added ${i.map(a=>a.title).join(", ")}`:"That one was here already",t.reset()})}onRemoveCertificate(e){this.run(async()=>{this.certificates=await u.certificates.remove(e.fingerprint),this.removing="",this.notice=`Removed ${e.title}. Home Assistant stops trusting it at its next start.`})}async run(e){this.busy=!0,this.error="",this.notice="";try{await e()}catch(t){this.error=t instanceof P?t.message:String(t)}finally{this.busy=!1}}onScan(e){e.preventDefault();const t=new FormData(e.target),s=String(t.get("host")??"").trim(),n=Number(t.get("port")??22);this.run(async()=>{const i=await u.hosts.scan(s,n);this.scanned=i.keys,this.scannedHost=`${i.host}:${i.port}`})}onTrust(){this.run(async()=>{const e=await u.hosts.trust(this.scanned.map(t=>t.line));this.notice=`Added ${e.added} host ${e.added===1?"key":"keys"}`,this.scanned=[]})}helperText(){const e=this.helper;if(!e)return"Checking…";switch(e.state){case"active":return`Active (helper ${e.running_version}).`;case"restart_needed":return"Installed. Restart Home Assistant once to start it.";case"outdated":return`Active (helper ${e.running_version}); version ${e.bundled_version} is available.`;default:return"Not installed: integrations run inside Home Assistant, and their updates need a restart."}}renderHelperNews(){const e=this.helper;if(!e)return l;const t=e.review&&!e.review.known?e.review:null;return r`
+    `}onCertificate(e){e.preventDefault();const t=e.target,s=String(new FormData(t).get("pem")??"");this.run(async()=>{const n=new Set(this.certificates?.map(a=>a.fingerprint));this.certificates=await p.certificates.add(s);const i=this.certificates.filter(a=>!n.has(a.fingerprint));this.notice=i.length?`Added ${i.map(a=>a.title).join(", ")}`:"That one was here already",t.reset()})}onRemoveCertificate(e){this.run(async()=>{this.certificates=await p.certificates.remove(e.fingerprint),this.removing="",this.notice=`Removed ${e.title}. Home Assistant stops trusting it at its next start.`})}async run(e){this.busy=!0,this.error="",this.notice="";try{await e()}catch(t){this.error=t instanceof y?t.message:String(t)}finally{this.busy=!1}}onScan(e){e.preventDefault();const t=new FormData(e.target),s=String(t.get("host")??"").trim(),n=Number(t.get("port")??22);this.run(async()=>{const i=await p.hosts.scan(s,n);this.scanned=i.keys,this.scannedHost=`${i.host}:${i.port}`})}onTrust(){this.run(async()=>{const e=await p.hosts.trust(this.scanned.map(t=>t.line));this.notice=`Added ${e.added} host ${e.added===1?"key":"keys"}`,this.scanned=[]})}helperText(){const e=this.helper;if(!e)return"Checking…";switch(e.state){case"active":return`Active (helper ${e.running_version}).`;case"restart_needed":return"Installed. Restart Home Assistant once to start it.";case"outdated":return`Active (helper ${e.running_version}); version ${e.bundled_version} is available.`;default:return"Not installed: integrations run inside Home Assistant, and their updates need a restart."}}renderHelperNews(){const e=this.helper;if(!e)return l;const t=e.review&&!e.review.known?e.review:null;return r`
       ${e.missing.length?r`<div class="banner bad">
             Does not work with this version of Home Assistant:
             <ul style="margin:4px 0 0; padding-left:18px">
@@ -1964,7 +2137,7 @@ ${e.command}</textarea
                   changed since. They go on working.`:l}
             What is new in it stays refused until an update of this add-on, or until you allow it.
           </div>`:l}
-    `}onInstallHelper(){this.run(async()=>{this.helper=await u.helper.install(),this.notice="Helper installed. Restart Home Assistant once to start it."})}onRestart(){this.run(async()=>{await u.core.restart(),this.notice="Restart requested. Home Assistant will be unreachable for a moment."})}};w.styles=[D,I];T([v({attribute:!1})],w.prototype,"info",2);T([p()],w.prototype,"busy",2);T([p()],w.prototype,"error",2);T([p()],w.prototype,"notice",2);T([p()],w.prototype,"scanned",2);T([p()],w.prototype,"scannedHost",2);T([p()],w.prototype,"helper",2);T([p()],w.prototype,"certificates",2);T([p()],w.prototype,"removing",2);T([p()],w.prototype,"machines",2);w=T([E("psm-settings-view")],w);var Hs=Object.defineProperty,Ds=Object.getOwnPropertyDescriptor,ce=(e,t,s,n)=>{for(var i=n>1?void 0:n?Ds(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Hs(t,s,i),i};let W=class extends _{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.mode="none"}render(){return r`
+    `}onInstallHelper(){this.run(async()=>{this.helper=await p.helper.install(),this.notice="Helper installed. Restart Home Assistant once to start it."})}onRestart(){this.run(async()=>{await p.core.restart(),this.notice="Restart requested. Home Assistant will be unreachable for a moment."})}};S.styles=[T,O];I([v({attribute:!1})],S.prototype,"info",2);I([h()],S.prototype,"busy",2);I([h()],S.prototype,"error",2);I([h()],S.prototype,"notice",2);I([h()],S.prototype,"scanned",2);I([h()],S.prototype,"scannedHost",2);I([h()],S.prototype,"helper",2);I([h()],S.prototype,"certificates",2);I([h()],S.prototype,"removing",2);I([h()],S.prototype,"machines",2);S=I([x("psm-settings-view")],S);var Ws=Object.defineProperty,qs=Object.getOwnPropertyDescriptor,ue=(e,t,s,n)=>{for(var i=n>1?void 0:n?qs(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Ws(t,s,i),i};let K=class extends b{constructor(){super(...arguments),this.busy=!1,this.error="",this.notice="",this.mode="none"}render(){return r`
       ${this.error?r`<div class="banner bad">${this.error}</div>`:l}
       ${this.notice?r`<div class="banner ok">${this.notice}</div>`:l}
       ${this.status.passphrase_set?this.renderConfigured():this.renderSetup()}
@@ -2083,7 +2256,7 @@ ${e.command}</textarea
           </dd>
         </dl>
       </div>
-    `}async run(e,t){this.busy=!0,this.error="",this.notice="";try{const s=await e();this.notice=t,this.mode="none",this.dispatchEvent(new CustomEvent("vault-changed",{detail:s,bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof P?s.message:String(s),this.dispatchEvent(new CustomEvent("vault-refresh",{bubbles:!0,composed:!0}))}finally{this.busy=!1}}onCreate(e){e.preventDefault();const t=e.target,s=new FormData(t),n=String(s.get("passphrase")??"");if(n!==String(s.get("confirm")??"")){this.error="The two passphrases do not match";return}this.run(()=>u.vault.setPassphrase(n),"Passphrase set, vault unlocked")}onUnlock(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>u.vault.unlock(String(t.get("passphrase")??"")),"Vault unlocked")}onLock(){this.run(()=>u.vault.lock(),"Vault locked")}onChange(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>u.vault.change(String(t.get("current")??""),String(t.get("next")??"")),"Passphrase changed")}onRemove(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>u.vault.remove(String(t.get("passphrase")??"")),"Passphrase removed")}};W.styles=[D,I];ce([v({attribute:!1})],W.prototype,"status",2);ce([p()],W.prototype,"busy",2);ce([p()],W.prototype,"error",2);ce([p()],W.prototype,"notice",2);ce([p()],W.prototype,"mode",2);W=ce([E("psm-vault-view")],W);var Is=Object.defineProperty,Ns=Object.getOwnPropertyDescriptor,ie=(e,t,s,n)=>{for(var i=n>1?void 0:n?Ns(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Is(t,s,i),i};const Us=[["repos","Extensions"],["permissions","Permissions"],["credentials","Credentials"],["vault","Vault"],["settings","Settings"]],js=V`
+    `}async run(e,t){this.busy=!0,this.error="",this.notice="";try{const s=await e();this.notice=t,this.mode="none",this.dispatchEvent(new CustomEvent("vault-changed",{detail:s,bubbles:!0,composed:!0}))}catch(s){this.error=s instanceof y?s.message:String(s),this.dispatchEvent(new CustomEvent("vault-refresh",{bubbles:!0,composed:!0}))}finally{this.busy=!1}}onCreate(e){e.preventDefault();const t=e.target,s=new FormData(t),n=String(s.get("passphrase")??"");if(n!==String(s.get("confirm")??"")){this.error="The two passphrases do not match";return}this.run(()=>p.vault.setPassphrase(n),"Passphrase set, vault unlocked")}onUnlock(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>p.vault.unlock(String(t.get("passphrase")??"")),"Vault unlocked")}onLock(){this.run(()=>p.vault.lock(),"Vault locked")}onChange(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>p.vault.change(String(t.get("current")??""),String(t.get("next")??"")),"Passphrase changed")}onRemove(e){e.preventDefault();const t=new FormData(e.target);this.run(()=>p.vault.remove(String(t.get("passphrase")??"")),"Passphrase removed")}};K.styles=[T,O];ue([v({attribute:!1})],K.prototype,"status",2);ue([h()],K.prototype,"busy",2);ue([h()],K.prototype,"error",2);ue([h()],K.prototype,"notice",2);ue([h()],K.prototype,"mode",2);K=ue([x("psm-vault-view")],K);var Bs=Object.defineProperty,Vs=Object.getOwnPropertyDescriptor,oe=(e,t,s,n)=>{for(var i=n>1?void 0:n?Vs(t,s):t,a=e.length-1,o;a>=0;a--)(o=e[a])&&(i=(n?o(t,s,i):o(i))||i);return n&&i&&Bs(t,s,i),i};const Gs=[["repos","Extensions"],["permissions","Permissions"],["credentials","Credentials"],["vault","Vault"],["settings","Settings"]],Ys=W`
   :host {
     display: block;
     min-height: 100vh;
@@ -2137,11 +2310,11 @@ ${e.command}</textarea
   .dot.warn {
     background: var(--psm-warn);
   }
-`;let z=class extends _{constructor(){super(...arguments),this.tab="repos",this.credentials=[],this.fatal=""}connectedCallback(){super.connectedCallback(),this.bootstrap(),this.addEventListener("vault-changed",e=>{this.status=e.detail,this.loadCredentials()}),this.addEventListener("go",e=>{const t=e.detail;this.tab=t.page==="permissions"?"permissions":"repos",this.at=t.page==="extension"||t.page==="review"?t:void 0,window.scrollTo(0,0)}),this.addEventListener("vault-refresh",()=>{this.loadStatus()}),this.addEventListener("credentials-changed",()=>{this.loadCredentials()})}render(){if(this.fatal)return r`<div class="page"><div class="banner bad">${this.fatal}</div></div>`;if(!this.status)return r`<div class="page"><div class="empty">Loading…</div></div>`;const e=this.status.passphrase_set&&!this.status.unlocked;return r`
+`;let F=class extends b{constructor(){super(...arguments),this.tab="repos",this.credentials=[],this.fatal=""}connectedCallback(){super.connectedCallback(),this.bootstrap(),this.addEventListener("vault-changed",e=>{this.status=e.detail,this.loadCredentials()}),this.addEventListener("go",e=>{const t=e.detail;this.tab=t.page==="permissions"?"permissions":"repos",this.at=t.page==="extension"||t.page==="review"?t:void 0,window.scrollTo(0,0)}),this.addEventListener("vault-refresh",()=>{this.loadStatus()}),this.addEventListener("credentials-changed",()=>{this.loadCredentials()})}render(){if(this.fatal)return r`<div class="page"><div class="banner bad">${this.fatal}</div></div>`;if(!this.status)return r`<div class="page"><div class="empty">Loading…</div></div>`;const e=this.status.passphrase_set&&!this.status.unlocked;return r`
       <div class="page">
         <h1>Private Sources</h1>
         <nav>
-          ${Us.map(([t,s])=>r`
+          ${Gs.map(([t,s])=>r`
               <button class="tab ${this.tab===t?"active":""}" @click=${()=>{this.tab=t,this.at=void 0}}>
                 ${s}
                 ${t==="vault"&&this.status?.passphrase_set?r`<span class="dot ${this.status.unlocked?"ok":"warn"}"></span>`:l}
@@ -2161,4 +2334,4 @@ ${e.command}</textarea
         .tab=${e.tab??"permissions"}
         .said=${e.notice??""}
         .credentials=${this.credentials}
-      ></psm-extension-view>`:e?.page==="review"?r`<psm-review-view .rid=${e.id} .ref=${e.ref} .inside=${e.inside??!1}></psm-review-view>`:r`<psm-repos-view .credentials=${this.credentials}></psm-repos-view>`}async bootstrap(){this.applyTheme();try{const[e,t]=await Promise.all([u.info(),u.vault.status()]);this.info=e,this.status=t,await this.loadCredentials()}catch(e){this.fatal=e instanceof P?e.message:String(e)}}async applyTheme(){const e=window.matchMedia("(prefers-color-scheme: dark)").matches;try{const t=await u.theme(e),s=document.documentElement;for(const[n,i]of Object.entries(t.variables))s.style.setProperty(`--${n}`,i)}catch{}}async loadStatus(){try{this.status=await u.vault.status()}catch{}}async loadCredentials(){try{this.credentials=await u.credentials.list()}catch{this.credentials=[]}}};z.styles=[D,I,js];ie([p()],z.prototype,"tab",2);ie([p()],z.prototype,"at",2);ie([p()],z.prototype,"status",2);ie([p()],z.prototype,"info",2);ie([p()],z.prototype,"credentials",2);ie([p()],z.prototype,"fatal",2);z=ie([E("psm-app")],z);
+      ></psm-extension-view>`:e?.page==="review"?r`<psm-review-view .rid=${e.id} .ref=${e.ref} .inside=${e.inside??!1}></psm-review-view>`:r`<psm-repos-view .credentials=${this.credentials}></psm-repos-view>`}async bootstrap(){this.applyTheme();try{const[e,t]=await Promise.all([p.info(),p.vault.status()]);this.info=e,this.status=t,await this.loadCredentials()}catch(e){this.fatal=e instanceof y?e.message:String(e)}}async applyTheme(){const e=window.matchMedia("(prefers-color-scheme: dark)").matches;try{const t=await p.theme(e),s=document.documentElement;for(const[n,i]of Object.entries(t.variables))s.style.setProperty(`--${n}`,i)}catch{}}async loadStatus(){try{this.status=await p.vault.status()}catch{}}async loadCredentials(){try{this.credentials=await p.credentials.list()}catch{this.credentials=[]}}};F.styles=[T,O,Ys];oe([h()],F.prototype,"tab",2);oe([h()],F.prototype,"at",2);oe([h()],F.prototype,"status",2);oe([h()],F.prototype,"info",2);oe([h()],F.prototype,"credentials",2);oe([h()],F.prototype,"fatal",2);F=oe([x("psm-app")],F);

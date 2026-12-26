@@ -93,8 +93,10 @@ export function tools(job: Job, unit: Unit, shelf: Shelf, notes: Notes): ToolReg
         sure: { type: "string", enum: ["yes", "partly", "no"], description: "Whether the code shown proves it" },
         title: { type: "string", minLength: 5, maxLength: 100 },
         message: {
-          type: "string", minLength: 20, maxLength: 900,
-          description: "What the code does, what could go wrong at worst, and what you could not see",
+          type: "string", minLength: 20, maxLength: 600,
+          description:
+            "In two or three short sentences: what the code does, what could happen at worst, " +
+            "and what you could not see if that matters",
         },
         ...(unit.about?.length
           ? {

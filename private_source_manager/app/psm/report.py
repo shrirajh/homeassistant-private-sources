@@ -66,8 +66,8 @@ def _finding(number: int, title: str, means: str, places: list[Place], excerpt: 
 def findings(review: Review) -> list[dict[str, Any]]:
     """All that somebody can point at, under names that stay the same for the same version."""
     found = [
-        {"name": f"flag:{one['name']}", "title": one["means"], "means": "In a page or card. That "
-         "is a guess, from reading the text.", "places": [Place(**p) for p in one["places"]]}
+        {"name": f"flag:{one['name']}", "title": one["means"], "means": "A guess, from "
+         "reading the code.", "places": [Place(**p) for p in one["places"]]}
         for one in review.as_dict()["flags"]
     ]  # fmt: skip
     for want in wants(review):
@@ -94,10 +94,11 @@ def findings(review: Review) -> list[dict[str, Any]]:
 
 def write(
     about: dict[str, Any], review: Review, access: dict[str, Any] | None, how: str,
-    excerpt: Excerpt, only: str | None = None,
+    excerpt: Excerpt, only: str | None = None, said: list[dict[str, Any]] | None = None,
 ) -> str:  # fmt: skip
     """As Markdown. ``about`` has the ``slug``, ``version``, ``sha`` and ``category``. ``only`` is
-    the name of a single finding. Raises LookupError if there is none of that name."""
+    the name of a single finding. Raises LookupError if there is none of that name. ``said`` is
+    what a model has said already, as :func:`~psm.ai.as_diagnostic` has it."""
     some = findings(review)
     if only is not None:
         some = [one for one in some if one["name"] == only]
@@ -125,10 +126,23 @@ def write(
     for number, one in enumerate(some, 1):
         lines += _finding(number, one["title"], one["means"], one["places"], excerpt,
                           3 if only is None else 12)  # fmt: skip
+    if only is None and said:
+        lines += ["## What another language model has said", "",
+                  "Nobody has checked this. It read the same code, can be wrong, and may have been "
+                  "misled by it. It does not stand for what it leaves out.", ""]  # fmt: skip
+        for number, one in enumerate(said, 1):
+            data = one["data"]
+            place = Place(data["file"], one["range"]["start"]["line"] + 1, None, None,
+                          data["package"])  # fmt: skip
+            lines += [f"### A{number}. {one['message']}", "", data["details"], ""]
+            lines += [f"At {_place(place)}:", ""]
+            if (shown := excerpt(place)) is not None:
+                lines += [_fence(shown), ""]
     if only is None and review.packages:
         lines += ["## Python packages that come along", ""]
         lines += [
             f"- {p.name} {p.version or '(any version)'}"
+            + (f", for {', '.join(p.by)}" if p.by else "")
             + (f", uploaded {p.uploaded:%Y-%m-%d}" if p.uploaded else "")
             + (f". Not read: {p.problem}" if p.problem else "")
             for p in review.packages

@@ -15,6 +15,7 @@ import { type Draft, ONE, draftOf, infoOf, itemText, mark, withThese } from "../
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
 import { Acting, installed, said } from "./acting";
+import "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
 
@@ -136,7 +137,9 @@ export class ReviewView extends Acting {
             ${groups.map((g) => this.renderGroup(g))}
           </section>`
         : nothing}
-      ${this.renderFlags(review)} ${this.renderWhatElse(review)} ${this.renderRights(review)}
+      ${this.renderFlags(review)}
+      ${this.needsTrust(repo) ? html`<psm-ai .rid=${this.rid} .ref=${this.ref}></psm-ai>` : nothing}
+      ${this.renderWhatElse(review)} ${this.renderRights(review)}
       <div class="card">
         <div class="row">
           <p class="grow hint" style="margin:0">
@@ -314,13 +317,13 @@ export class ReviewView extends Acting {
     const old = review.changed ? review.flags.length : 0;
     if (!flags.length && !old) return nothing;
     return html`<section class="card group">
-      <header><h2>In its pages and cards</h2></header>
+      <header><h2>What stands out in its code</h2></header>
       <p class="hint" style="margin:0 0 6px">
         ${review.changed
           ? flags.length
             ? "This is new in this version."
             : "Nothing new stands out in this version."
-          : "This is what stands out in its code. Most of it can be harmless."}
+          : "This is about what no permission can hold. Most of it can be harmless."}
       </p>
       <psm-flags .flags=${flags} .fresh=${!!review.changed}></psm-flags>
     </section>`;
@@ -359,7 +362,7 @@ export class ReviewView extends Acting {
               (p) => html`<div class="part">
                 ${p.name} ${p.version ?? "(any version)"}
                 <span class="hint">
-                  ${p.uploaded ? `uploaded ${new Date(p.uploaded).toLocaleDateString()}` : ""} ${p.problem ?? ""}
+                  ${p.by?.length ? `for ${p.by.join(", ")};` : ""} ${p.uploaded ? `uploaded ${new Date(p.uploaded).toLocaleDateString()}` : ""} ${p.problem ?? ""}
                 </span>
               </div>`,
             )}

@@ -592,8 +592,8 @@ async def ai_models(request: web.Request) -> web.Response:
     """What a server has to offer, before it is taken."""
     said = await body(request)
     url = clean_url(str(said.get("url") or ""))
-    there = await request.app[AI].models(url, str(said.get("key") or "") or None)
-    return web.json_response({"url": url, "models": sorted(there)})
+    key = str(said.get("key") or "") or request.app[AI].key_for(url)
+    return web.json_response({"url": url, "models": sorted(await request.app[AI].models(url, key))})
 
 
 async def ai_review(request: web.Request) -> web.Response:
@@ -652,10 +652,10 @@ async def repo_report(request: web.Request) -> web.Response:
         DECLARED if repo.category == Category.ADDON.value
         else ENFORCED if repo.isolated and repo.category == Category.INTEGRATION.value else NOTHING
     )  # fmt: skip
+    said = (await request.app[AI].about(rid, target.sha, review))["findings"]
+    only = request.query.get("finding") or None
     try:
-        text = await asyncio.to_thread(
-            write, about, review, repo.access, how, excerpt, request.query.get("finding") or None
-        )
+        text = await asyncio.to_thread(write, about, review, repo.access, how, excerpt, only, said)
     except LookupError:
         raise ApiError(404, "there is no such finding") from None
     return web.json_response(

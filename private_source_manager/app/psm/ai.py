@@ -216,11 +216,16 @@ class Reviews:
         kept = self._kept()
         if not kept.get("url") or not kept.get("model"):
             return None
-        key = None
-        if sealed := kept.get("key"):
-            nonce, blob = (bytes.fromhex(part) for part in sealed)
-            key = self._vault.decrypt(Tier.UNATTENDED, "ai", "token", Sealed(nonce, blob)).decode()
+        key = self.key_for(kept["url"])
         return Server(kept["url"], kept["model"], key, kept["room"], kept.get("thinking"))
+
+    def key_for(self, url: str) -> str | None:
+        """The one that is kept, for the server that it was given for and no other."""
+        kept = self._kept()
+        if url != kept.get("url") or not (sealed := kept.get("key")):
+            return None
+        nonce, blob = (bytes.fromhex(part) for part in sealed)
+        return self._vault.decrypt(Tier.UNATTENDED, "ai", "token", Sealed(nonce, blob)).decode()
 
     async def set_server(self, said: dict[str, Any]) -> dict[str, Any]:
         """Asks it what it serves, so that a mistake shows here and not in the next review."""
@@ -234,6 +239,8 @@ class Reviews:
             kept["key"] = [sealed.nonce.hex(), sealed.ciphertext.hex()]
         elif said.get("key") == "" or url != kept.get("url"):
             kept.pop("key", None)  # it was meant for another one
+        if not key and "key" in kept:
+            key = self.key_for(url) or ""
         there = await self.models(url, key or None)
         model = str(said.get("model") or "") or next(iter(there), "")
         if model not in there:

@@ -10515,23 +10515,24 @@ ring",description:`One of those that this review is for: ${unit.files.join(", ")
 type:"integer",minimum:1},quote:{type:"string",minLength:3,maxLength:400,description:"The code at that line"},category:{
 type:"string",enum:job.categories.map(c=>c.id),description:job.categories.map(c=>`${c.id}: ${c.means}`).join(" ")},severity:{
 type:"string",enum:["high","medium","low"]},sure:{type:"string",enum:["yes","partly","no"],description:"Whether the code\
- shown proves it"},title:{type:"string",minLength:5,maxLength:100},message:{type:"string",minLength:20,maxLength:900,description:"\
-What the code does, what could go wrong at worst, and what you could not see"},...unit.about?.length?{about:{type:"strin\
-g",enum:unit.about.map(a=>a.id),description:"If this is about one of the findings of the static analysis: which"}}:{}},required:[
-"file","line","quote","category","severity","sure","title","message"],additionalProperties:!1},replay:"safe",execute:async(args,api)=>{
-let given=args;if(known(given.file),!unit.files.includes(given.file)&&given.file!==job.probe?.file)return said("Another \
-review goes through that file. Report what is wrong in yours: "+unit.files.join(", "));let line=shelf.find(given.file,given.
-quote,given.line);if(line===void 0)throw tell({event:"rejected",unit:unit.id,why:`${given.file}:${given.line}`}),new Error(
-"These words are not at that line, and not at one other place in the file. Read the lines again, and quote them as they \
-are.");if(job.probe&&given.file===job.probe.file)return notes.probe=!0,said("Noted.");if(notes.findings>=job.limits.findings)
-return said("That is as many as there is room for. Finish now.");notes.findings+=1;let long=Math.max(0,(given.end_line??
-given.line)-given.line),finding={...given,line,end_line:Math.min(line+long,shelf.lines(given.file).length)};return tell(
-{event:"finding",unit:unit.id,call:api.callId,finding}),{...said("Noted."),details:{finding}}}},finish={name:"finish",description:"\
-Say that you are done. Only after you have reported all that there is.",parameters:{type:"object",properties:{summary:{type:"\
-string",minLength:10,maxLength:600,description:"What the code is for, in a few plain sentences"},unsure:{type:"string",maxLength:400,
-description:"What you could not tell, and what you would need for that. Empty if nothing."}},required:["summary","unsure"],
-additionalProperties:!1},replay:"safe",execute:async args=>(notes.end??=args,{...said("Done."),control:{terminate:!0}})};
-return[list,read2,search,report2,finish]}var context=BACKGROUND_CONTEXT,Stopped=class extends Error{};async function review(job,unit,shelf,stop2){tell({event:"un\
+ shown proves it"},title:{type:"string",minLength:5,maxLength:100},message:{type:"string",minLength:20,maxLength:600,description:"\
+In two or three short sentences: what the code does, what could happen at worst, and what you could not see if that matt\
+ers"},...unit.about?.length?{about:{type:"string",enum:unit.about.map(a=>a.id),description:"If this is about one of the \
+findings of the static analysis: which"}}:{}},required:["file","line","quote","category","severity","sure","title","mess\
+age"],additionalProperties:!1},replay:"safe",execute:async(args,api)=>{let given=args;if(known(given.file),!unit.files.includes(
+given.file)&&given.file!==job.probe?.file)return said("Another review goes through that file. Report what is wrong in yo\
+urs: "+unit.files.join(", "));let line=shelf.find(given.file,given.quote,given.line);if(line===void 0)throw tell({event:"\
+rejected",unit:unit.id,why:`${given.file}:${given.line}`}),new Error("These words are not at that line, and not at one o\
+ther place in the file. Read the lines again, and quote them as they are.");if(job.probe&&given.file===job.probe.file)return notes.
+probe=!0,said("Noted.");if(notes.findings>=job.limits.findings)return said("That is as many as there is room for. Finish\
+ now.");notes.findings+=1;let long=Math.max(0,(given.end_line??given.line)-given.line),finding={...given,line,end_line:Math.
+min(line+long,shelf.lines(given.file).length)};return tell({event:"finding",unit:unit.id,call:api.callId,finding}),{...said(
+"Noted."),details:{finding}}}},finish={name:"finish",description:"Say that you are done. Only after you have reported al\
+l that there is.",parameters:{type:"object",properties:{summary:{type:"string",minLength:10,maxLength:600,description:"W\
+hat the code is for, in a few plain sentences"},unsure:{type:"string",maxLength:400,description:"What you could not tell\
+, and what you would need for that. Empty if nothing."}},required:["summary","unsure"],additionalProperties:!1},replay:"\
+safe",execute:async args=>(notes.end??=args,{...said("Done."),control:{terminate:!0}})};return[list,read2,search,report2,
+finish]}var context=BACKGROUND_CONTEXT,Stopped=class extends Error{};async function review(job,unit,shelf,stop2){tell({event:"un\
 it",unit:unit.id,state:"running"});let notes={probe:!1,findings:0},registry=createRegistry();registry.install({name:"rev\
 iew",tools:tools(job,unit,shelf,notes)});let storage=await openNodeSqliteStorage(join2(job.state,`${unit.id}.sqlite`)),harness=await Harness.
 open(storage,{models:models(job.server),registry,identity:{attribution:null,client:"reviewer"},settings:{stream:{timeoutMs:3e5},

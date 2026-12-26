@@ -1,6 +1,6 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
-import { ApiError, api, type Flag, type Place } from "../api";
+import { ApiError, api, type Diagnostic, type Flag, type Place } from "../api";
 import { base, permission, tokens } from "../styles";
 
 /** The lines that are drawn of a file, around the one in question. */
@@ -20,7 +20,7 @@ const canShow = (place: Place) => /\.(py|m?js|html?|json|ya?ml|css|svg|toml|txt|
 export function renderPlaces(places: Place[] | undefined, show: (place: Place) => void) {
   if (!places?.length) return nothing;
   return html`<div class="row" style="gap:4px 12px; margin-top:4px">
-    ${places.map((p) =>
+    ${[...new Map(places.map((p) => [placeText(p), p])).values()].map((p) =>
       canShow(p)
         ? html`<button class="link mono" title=${p.why ?? "Show this line"} @click=${() => show(p)}>
             ${placeText(p)}
@@ -73,6 +73,19 @@ export class CodeDialog extends LitElement {
       .line.here {
         background: color-mix(in srgb, var(--psm-warn) 18%, transparent);
       }
+      .said {
+        margin: 2px 0 6px;
+        padding: 4px 10px;
+        border-left: 3px solid var(--psm-warn);
+        background: color-mix(in srgb, var(--psm-warn) 10%, transparent);
+        font: 13px/1.5 inherit;
+        font-family: var(--psm-font, system-ui, sans-serif);
+        white-space: normal;
+      }
+      .said.of-ai {
+        border-color: var(--psm-accent);
+        background: color-mix(in srgb, var(--psm-accent) 10%, transparent);
+      }
       mark {
         background: var(--psm-warn);
         color: #000;
@@ -91,6 +104,8 @@ export class CodeDialog extends LitElement {
   @state() private error = "";
   @state() private said = "";
   @state() private whole = false;
+  /** What is said about its lines, by the line. */
+  @state() private notes = new Map<number, Diagnostic[]>();
   @query("dialog") private dialog!: HTMLDialogElement;
 
   /** Open a file at the line in question. */
@@ -99,11 +114,23 @@ export class CodeDialog extends LitElement {
     this.place = place;
     try {
       this.lines = (await api.repos.source(repo, place, ref)).text.split(/\r?\n/);
+      void this.annotate(repo, place, ref);
     } catch (err) {
       this.error = err instanceof ApiError ? err.message : String(err);
     }
     await this.updateComplete;
     this.renderRoot.querySelector(".here mark, .here")?.scrollIntoView({ block: "center" });
+  }
+
+  private async annotate(repo: string, place: Place, ref?: string) {
+    const all = await api.repos.diagnostics(repo, ref).catch(() => undefined);
+    const notes = new Map<number, Diagnostic[]>();
+    for (const one of all?.diagnostics ?? []) {
+      if (one.data.file !== place.file || (one.data.package ?? null) !== (place.package ?? null)) continue;
+      const line = one.range.start.line + 1;
+      notes.set(line, [...(notes.get(line) ?? []), one]);
+    }
+    this.notes = notes;
   }
 
   /** What was found, as a text for a person or a language model. One thing, or all of it. */
@@ -126,6 +153,7 @@ export class CodeDialog extends LitElement {
     this.lines = [];
     this.report = this.error = this.said = "";
     this.whole = false;
+    this.notes = new Map();
     this.dialog.showModal();
   }
 
@@ -200,7 +228,13 @@ export class CodeDialog extends LitElement {
       const isHere = number === this.place?.line;
       return html`<div class="line ${isHere ? "here" : ""}"><b>${number}</b><span>${
         isHere ? this.renderHere(text) : text.length > LONG ? `${text.slice(0, 300)}…` : text
-      }</span></div>`;
+      }${this.notes.get(number)?.map(
+        (d) => html`<div class="said of-${d.source}">
+          ${d.source === "ai" ? html`<b>An AI:</b> ` : nothing}${d.message}${d.data.details
+            ? html`<span class="hint"> ${d.data.details}</span>`
+            : nothing}
+        </div>`,
+      )}</span></div>`;
     })}`;
   }
 
@@ -217,9 +251,13 @@ export class CodeDialog extends LitElement {
   }
 }
 
-const RISKY = new Set(["sign-in", "psm", "obfuscated", "runs-text", "loads-code"]);
+const RISKY = new Set([
+  "sign-in", "psm", "hidden-text", "talks-to-ai", "obfuscated", "starts-with-python",
+  "past-its-permissions", "changes-code", "runs-text", "loads-code", "opens-doors", "listens-in",
+  "tried-protected",
+]);
 
-/** What stands out in its pages and cards. */
+/** What stands out in its code, and in what it has tried. */
 @customElement("psm-flags")
 export class Flags extends LitElement {
   static styles = [tokens, base, permission];
@@ -232,25 +270,74 @@ export class Flags extends LitElement {
   }
 
   render() {
-    if (!this.flags.length) return nothing;
-    return html`${this.flags.map(
-      (flag) => html`<div class="perm">
-        <div>
-          <h3>${flag.means}</h3>
-          ${renderPlaces(flag.places, (place) => this.tell("show-code", place))}
-        </div>
-        <div class="act">
-          <span class="mark guessed">Guessed from the code</span>
-          ${this.fresh ? html`<span class="pill ask">New</span>` : nothing}
-          <span class="pill ${RISKY.has(flag.name) ? "bad" : "plain"}">
-            ${RISKY.has(flag.name) ? "Look at this" : "Worth knowing"}
-          </span>
-          <button class="small" @click=${() => this.tell("ask-somebody", `flag:${flag.name}`)}>
-            Copy for an AI
-          </button>
-        </div>
-      </div>`,
-    )}`;
+    const own = this.flags
+      .map((flag) => ({ ...flag, places: flag.places.filter((p) => !p.package) }))
+      .filter((flag) => flag.places.length || flag.tried);
+    const packages = new Map<string, Flag[]>();
+    for (const flag of this.flags) {
+      for (const place of flag.places) {
+        if (!place.package) continue;
+        const there = packages.get(place.package) ?? [];
+        const same = there.find((f) => f.name === flag.name);
+        if (same) same.places.push(place);
+        else there.push({ ...flag, places: [place] });
+        packages.set(place.package, there);
+      }
+    }
+    return html`
+      ${own.map((flag) => this.renderFlag(flag))}
+      ${packages.size
+        ? html`<details style="margin-top:10px">
+            <summary>
+              <b>In the Python packages that come along: ${packages.size === 1 ? "1 package" : `${packages.size} packages`}</b>
+            </summary>
+            <p class="hint">
+              Libraries do more of this for good reasons. They run with the same rights as the extension.
+            </p>
+            ${[...packages].map(
+              ([name, flags]) => html`<details class="part">
+                <summary>
+                  ${name}
+                  <span class="hint">
+                    ${flags.length === 1 ? "1 thing" : `${flags.length} things`}${flags.some((f) => RISKY.has(f.name))
+                      ? ", look at this"
+                      : ""}
+                  </span>
+                </summary>
+                ${flags.map((flag) => this.renderFlag(flag))}
+              </details>`,
+            )}
+          </details>`
+        : nothing}
+    `;
+  }
+
+  private renderFlag(flag: Flag) {
+    return html`<div class="perm">
+      <div>
+        <h3>${flag.means}</h3>
+        ${flag.tried
+          ? html`<details>
+              <summary class="hint">${flag.count === 1 ? "Once" : `${flag.count} times`}</summary>
+              ${flag.examples?.map((e) => html`<div class="mono hint">${e}</div>`)}
+            </details>`
+          : renderPlaces(flag.places, (place) => this.tell("show-code", place))}
+      </div>
+      <div class="act">
+        ${flag.tried
+          ? html`<span class="mark tried">Tried while running</span>`
+          : html`<span class="mark guessed">Guessed from the code</span>`}
+        ${this.fresh ? html`<span class="pill ask">New</span>` : nothing}
+        <span class="pill ${RISKY.has(flag.name) ? "bad" : "plain"}">
+          ${RISKY.has(flag.name) ? "Look at this" : "Worth knowing"}
+        </span>
+        ${flag.tried
+          ? nothing
+          : html`<button class="small" @click=${() => this.tell("ask-somebody", `flag:${flag.name}`)}>
+              Copy for an AI
+            </button>`}
+      </div>
+    </div>`;
   }
 }
 

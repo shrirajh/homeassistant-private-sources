@@ -168,6 +168,64 @@ export interface Flag {
   name: string;
   means: string;
   places: Place[];
+  /** It has tried this while it was running, and was refused. */
+  tried?: boolean;
+  count?: number;
+  examples?: string[];
+}
+
+/** Something about some lines, as language servers say it to editors. */
+export interface Diagnostic {
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  /** 1 is the worst. */
+  severity: 1 | 2 | 3 | 4;
+  /** `code` for what was found by reading the code, `ai` for what a language model says. */
+  source: "code" | "ai";
+  code: string;
+  message: string;
+  data: {
+    file: string;
+    package: string | null;
+    details: string | null;
+    means?: string;
+    quote?: string;
+    sure?: "yes" | "partly" | "no";
+    about?: string | null;
+    doubts?: string[];
+  };
+}
+
+export interface AiReview {
+  progress: {
+    sha: string;
+    state: "waiting" | "running" | "paused" | "done" | "failed";
+    why: string | null;
+    units: number;
+    done: number;
+    now: string[];
+    findings: number;
+  } | null;
+  findings: Diagnostic[];
+  files: { file: string; summary: string; unsure: string; doubts: string[] }[];
+  doubts: string[];
+  model: string | null;
+  /** Of the code that it was to read, and has. */
+  lines: number;
+  seen: number;
+  unread: string[];
+  units: number;
+  looked_at: number;
+}
+
+export interface AiSettings {
+  url: string | null;
+  model: string | null;
+  room: number | null;
+  thinking: boolean | null;
+  always: boolean;
+  has_key: boolean;
+  /** Whether what it runs with is there. */
+  can: boolean;
 }
 
 /** One extension with all permissions, as they are for it. */
@@ -308,6 +366,8 @@ export interface Review {
     pinned: boolean;
     problem: string | null;
     uploaded: string | null;
+    /** Who asks for it, unless it is the extension itself. */
+    by?: string[];
   }[];
   suggested: Access;
   asks_for_more: string[];
@@ -578,6 +638,11 @@ export const api = {
       request<{ text: string; findings: string[]; private: boolean }>(
         `api/repos/${id}/report?${query({ ref, finding })}`,
       ),
+    ai: (id: string, ref?: string) => request<AiReview>(`api/repos/${id}/ai?${query({ ref })}`),
+    beginAi: (id: string, ref?: string) => request<unknown>(`api/repos/${id}/ai?${query({ ref })}`, "POST"),
+    pauseAi: (id: string) => request<unknown>(`api/repos/${id}/ai/pause`, "POST"),
+    diagnostics: (id: string, ref?: string) =>
+      request<{ sha: string; diagnostics: Diagnostic[] }>(`api/repos/${id}/diagnostics?${query({ ref })}`),
     entries: (id: string) => request<Entries>(`api/repos/${id}/entries`),
     setAccess: (id: string, access: Access) =>
       request<{ repo: Repo; note: string | null }>(`api/repos/${id}/access`, "PUT", access),
@@ -599,6 +664,13 @@ export const api = {
   choices: () => request<Choices>("api/access/choices"),
   history: () => request<HistoryEvent[]>("api/access/history"),
   permissions: () => request<Overview[]>("api/permissions"),
+
+  ai: {
+    settings: () => request<AiSettings>("api/ai"),
+    save: (payload: Record<string, unknown>) => request<AiSettings>("api/ai", "PUT", payload),
+    models: (url: string, key: string) =>
+      request<{ url: string; models: string[] }>("api/ai/models", "POST", { url, key }),
+  },
 
   machines: {
     list: () => request<Machines>("api/machines"),
