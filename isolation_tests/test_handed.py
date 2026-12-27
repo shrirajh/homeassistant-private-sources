@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -480,3 +481,41 @@ async def test_what_is_handed_out_can_be_used(hass, tmp_path) -> None:  # noqa: 
         {"message": "red", "data": {}, "entity_id": ["a.b"]},
     ]
     assert (await hass.data["psm_reloader"]["manager"].async_about())["tryout"]["refused"] == []
+
+
+TOPICS = """
+from homeassistant.components.mqtt.subscription import (
+    async_prepare_subscribe_topics, async_unsubscribe_topics)
+from homeassistant.core import SupportsResponse
+
+async def async_setup(hass, config):
+    async def follow(call):
+        topics = {{"door": {{"topic": "door/state", "msg_callback": lambda message: None}}}}
+        kept = async_prepare_subscribe_topics(hass, None, topics)
+        return {{"kept": list(kept), "after": async_unsubscribe_topics(hass, kept)}}
+
+    hass.services.async_register("tryout", "follow", follow, supports_response=SupportsResponse.ONLY)
+    return True
+
+async def async_setup_entry(hass, entry):
+    return True
+"""
+
+
+async def test_what_is_a_function_with_some_of_it_given_is_home_assistants_as_well(
+    hass,  # noqa: F811
+    tmp_path,
+) -> None:
+    """As it has one to stop following topics of MQTT."""
+    from homeassistant.components.mqtt import subscription  # noqa: F401 - it is in use
+
+    hass.data["mqtt"] = SimpleNamespace(debug_info_entities={})
+    hass.config.components.add("mqtt")
+    add_on = AddOn(tmp_path)
+    add_on.code = TOPICS
+    add_on.install("1.0.0")
+    await add_entry(hass)
+    done = await hass.services.async_call(
+        "tryout", "follow", {}, blocking=True, return_response=True
+    )
+    assert done == {"kept": ["door"], "after": {}}

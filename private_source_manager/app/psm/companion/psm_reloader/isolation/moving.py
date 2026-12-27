@@ -23,7 +23,6 @@ from homeassistant.config_entries import ConfigEntryState, support_entry_unload
 from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.setup import async_setup_component
 
-from .link import is_remote
 from .shared import belongs_to
 from .web import Front
 
@@ -53,18 +52,30 @@ class Its:
             return False
         if isinstance(thing, Front):
             return thing.domain == self.domain
-        if is_remote(thing):
-            return getattr(thing._psm_link, "whose", None) == self.domain
-        whose = thing if isinstance(thing, (type, FunctionType)) else type(thing)
-        if self.of(whose.__module__):
+        if (link := _look(thing, "_psm_link")) is not None:
+            return getattr(link, "whose", None) == self.domain
+        if isinstance(thing, FunctionType):
+            # What it says of itself may be the name of whoever has used it for a class.
+            module = thing.__globals__.get("__name__")
+        else:
+            module = (thing if isinstance(thing, type) else type(thing)).__module__
+        if self.of(module):
             return True
         return deep > 0 and any(self(one, deep - 1) for one in _within(thing))
+
+
+def _look(thing: Any, name: str) -> Any:
+    """What it has under this name, without asking it for names that it does not know."""
+    try:
+        return object.__getattribute__(thing, name)
+    except Exception:  # noqa: BLE001 - it may be worked out, and by anything
+        return None
 
 
 def _within(thing: Any) -> Iterator[Any]:
     """What may say whose it is, if it does not do so itself."""
     if isinstance(thing, FunctionType):
-        yield getattr(thing, "__wrapped__", None)
+        yield _look(thing, "__wrapped__")
         for cell in thing.__closure__ or ():
             with contextlib.suppress(ValueError):  # nothing has been put in it yet
                 yield cell.cell_contents
@@ -76,8 +87,7 @@ def _within(thing: Any) -> Iterator[Any]:
         yield from thing
     elif str(type(thing).__module__).startswith("homeassistant."):
         for name in _GIVEN:
-            with contextlib.suppress(Exception):
-                yield getattr(thing, name, None)
+            yield _look(thing, name)
 
 
 async def async_why_not(hass: Any, domain: str, entries: list[Any]) -> str | None:
@@ -168,8 +178,13 @@ def _thin(held: Any, its: Its, deep: int = 3) -> None:
         held[:] = [one for one in held if not its(one)]
     elif kind is set:
         held -= {one for one in held if its(one)}
-    elif deep and type(getattr(held, "callbacks", None)) is defaultdict:
-        _thin(held.callbacks, its, deep - 1)  # who listens to a certain entity
+    elif deep and str(kind.__module__).startswith("homeassistant."):
+        # Such as who listens to a certain entity, or whom to ask for diagnostics.
+        slots = [k.__dict__.get("__slots__", ()) for k in kind.__mro__]
+        for name in (*(_look(held, "__dict__") or ()), *(n for s in slots for n in s)):
+            inside = _look(held, name)
+            if type(inside) in (dict, defaultdict, list, set):
+                _thin(inside, its, deep - 1)
 
 
 def _replaced(its: Its) -> list[str]:

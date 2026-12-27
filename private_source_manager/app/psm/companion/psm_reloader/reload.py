@@ -146,6 +146,10 @@ def async_forget(hass: HomeAssistant, domain: str) -> None:
         from homeassistant.helpers.translation import async_invalidate_translations
 
         async_invalidate_translations(hass, {domain})
+    # Others may have asked for parts of it, such as its diagnostics. They are to ask again.
+    with contextlib.suppress(Exception):
+        for platform in hass.data.get("integration_platforms", ()):
+            platform.seen_components.discard(domain)
     # That it could not be set up it would remember until the next restart, and not try again.
     with contextlib.suppress(Exception):
         from homeassistant import setup

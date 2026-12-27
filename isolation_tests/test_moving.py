@@ -30,6 +30,7 @@ UNTIDY = """
 import asyncio, os
 from datetime import timedelta
 from pathlib import Path
+import attr
 import voluptuous as vol
 from aiohttp import web
 from homeassistant.components import websocket_api
@@ -39,6 +40,10 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.http import HomeAssistantView
 
 ME = {{"version": "{version}", "pid": os.getpid()}}
+
+@attr.s(auto_attribs=True)
+class Thing:
+    size: int = 1  # some functions of all classes like this one now say that they are from here
 
 class Where(HomeAssistantView):
     url, name, requires_auth = "/api/tryout/where", "api:tryout:where", False
@@ -87,6 +92,14 @@ async def updated(hass, entry):
 
 async def async_unload_entry(hass, entry):
     return await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+"""
+
+
+DIAGNOSTICS = """
+import os
+
+async def async_get_config_entry_diagnostics(hass, entry):
+    return {{"version": "{version}", "pid": os.getpid()}}
 """
 
 
@@ -145,6 +158,10 @@ async def everything(hass: HomeAssistant, site: aiohttp.ClientSession, entry) ->
     [answer] = answers
     found = (answer if isinstance(answer, dict) else json.loads(answer))["result"]
     said["command"] = [(found["version"], found["pid"])]
+    if entry is not None:
+        [asked] = hass.data["diagnostics"].platforms.values()
+        found = await asked.config_entry_diagnostics(hass, entry)
+        said["diagnostics"] = [(found["version"], found["pid"])]
     found = await about(hass)
     said["action"] = [(found["version"], found["pid"])]
     [who] = {who for found in said.values() for who in found}
@@ -153,9 +170,10 @@ async def everything(hass: HomeAssistant, site: aiohttp.ClientSession, entry) ->
 
 @pytest.mark.parametrize("isolated", [True, False])
 async def test_it_moves_there_and_back(hass, add_on, site, isolated: bool) -> None:  # noqa: F811
-    add_on.code = UNTIDY
+    add_on.code, add_on.more = UNTIDY, {"diagnostics.py": DIAGNOSTICS}
     add_on.install("1.0.0", isolated=isolated)
     assert await async_setup_component(hass, "psm_reloader", {})
+    assert await async_setup_component(hass, "diagnostics", {})
     entry = await add_entry(hass)
     assert await everything(hass, site, entry) == {"version": "1.0.0", "inside": not isolated}
     for version in ("2.0.0", "3.0.0", "4.0.0"):
@@ -209,6 +227,24 @@ async def test_one_that_cannot_be_unloaded_goes_on_where_it_is(
     assert await everything(hass, site, None) == {"version": "1.0.0", "inside": True}
 
 
+async def test_a_new_version_brings_what_the_last_one_did_not_have(
+    hass, add_on, site  # noqa: F811
+) -> None:  # fmt: skip
+    """Others look for it once, when an integration is loaded for the first time."""
+    assert await async_setup_component(hass, "psm_reloader", {})
+    assert await async_setup_component(hass, "diagnostics", {})
+    add_on.install("1.0.0")
+    entry = await add_entry(hass)
+    assert not hass.data["diagnostics"].platforms
+    for version in ("2.0.0", "3.0.0"):
+        add_on.more = {"diagnostics.py": DIAGNOSTICS}
+        add_on.install(version)
+        await helper().async_reload_integration(hass, "tryout")
+        await hass.async_block_till_done()
+        [asked] = hass.data["diagnostics"].platforms.values()
+        assert (await asked.config_entry_diagnostics(hass, entry))["version"] == version
+
+
 async def test_what_stays_is_said(hass, add_on, site) -> None:  # noqa: F811
     """It has put something in the place of what is Home Assistant's, and keeps a thread."""
     from homeassistant.util import dt, location
@@ -257,11 +293,22 @@ async def test_others_keep_theirs(hass, add_on, site) -> None:  # noqa: F811
     await add_entry(hass)
     hass.config.components.add("tryout_two")
     hass.data["tryout_two"] = hass.data["tryout_two_more"] = {"of": "another"}
+
+    class States:
+        """As a template sees them. It has its own opinion of names that it does not know."""
+
+        __module__ = "homeassistant.helpers.template"
+
+        def __getattr__(self, name):
+            raise RuntimeError(f"Invalid domain name {name}")
+
+    hass.data["template.states"] = states = {"all": States()}
     heard = []
     hass.bus.async_listen("tryout_asked", heard.append)
     asyncio.get_running_loop().call_later(0.01, heard.append, "time")
     add_on.install("2.0.0")
-    await helper().async_reload_integration(hass, "tryout")
+    assert (await helper().async_reload_integration(hass, "tryout"))["stays"] == []
     assert hass.data["tryout_two"] and hass.data["tryout_two_more"]
+    assert hass.data["template.states"] is states and list(states) == ["all"]
     hass.bus.async_fire("tryout_asked")
     await until(lambda: len(heard) == 2)

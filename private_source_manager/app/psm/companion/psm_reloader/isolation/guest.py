@@ -101,10 +101,18 @@ _descriptions: dict[type, type] = {}
 
 
 def _replace(module: types.ModuleType, remote: Any) -> None:
+    made = {}
     for key, found in list(vars(module).items()):
         if (type(found) is types.FunctionType and found.__module__ == module.__name__
                 and not hasattr(found, "_psm_import") and remote(key)):  # fmt: skip
-            setattr(module, key, _stub(module.__name__, key, found))
+            made[found] = _stub(module.__name__, key, found)
+            setattr(module, key, made[found])
+    # Some are another one with some of its arguments given.
+    for key, found in list(vars(module).items()):
+        if type(found) is functools.partial and type(found.func) is types.FunctionType and (
+            instead := made.get(found.func)
+        ):  # fmt: skip
+            setattr(module, key, functools.partial(instead, *found.args, **found.keywords))
 
 
 def _stub(module: str, name: str, local: types.FunctionType) -> types.FunctionType:

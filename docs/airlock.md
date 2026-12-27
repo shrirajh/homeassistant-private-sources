@@ -159,7 +159,7 @@ What it does not do, and what is done about it. Where the right side says "nothi
 | Limitation | What is done about it |
 |---|---|
 | Cards and pages run in your browser with your rights. That includes those of an integration that may show pages. | Showing pages is a permission, off to begin with. The code of cards is searched for what goes for your sign-in, and for WebAssembly, which nobody can read. Nothing holds them. |
-| What runs inside Home Assistant is not limited: integrations that you leave there, or that were there before. | The page says that nothing limits it. Moving one takes a switch and a restart. |
+| What runs inside Home Assistant is not limited: integrations that you leave there, or that were there before. | The page says that nothing limits it. Moving one takes a switch, and no restart. |
 | Some integrations cannot work apart: those that replace parts of Home Assistant, sign in through the browser, bring a kind of entity of their own, or that others bring parts for. | The review says so before the installation, going by the code. |
 | What a program or a compiled library was refused is not always shown, for the system does not say so. | Only the display suffers. It is refused all the same. |
 | Private Source Manager itself has the rights to change Home Assistant, or it could not do any of this. | All of its code is here, the versions of what it uses are pinned, and its own container has an AppArmor profile. You still have to trust it. |

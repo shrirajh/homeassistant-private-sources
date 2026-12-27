@@ -3,5 +3,5 @@
 from typing import Final
 
 DOMAIN: Final = "psm_reloader"
-VERSION: Final = "1.4.0"  # keep in step with manifest.json; the add-on compares it with its own
+VERSION: Final = "1.4.1"  # keep in step with manifest.json; the add-on compares it with its own
 FREEZES: Final = "psm_freezes"  # in the configuration directory

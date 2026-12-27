@@ -160,7 +160,7 @@ class AddOn:
     def __init__(self, config: Path) -> None:
         self.targets = Targets(config, config / "addons")
         self.config = config
-        self.code = CODE
+        self.code, self.more = CODE, {}
 
     def install(
         self, version: str, *, isolated: bool = True, access: dict | None = None,
@@ -175,6 +175,8 @@ class AddOn:
                         "iot_class": "local_push", "requirements": requirements or []}))  # fmt: skip
         text = self.code.format(version=version)
         (source / "__init__.py").write_text(text)
+        for name, more in self.more.items():
+            (source / name).write_text(more.format(version=version))
         (source / "sensor.py").write_text(SENSOR.format(version=version))
         (source / "scene.py").write_text(SCENE)
         (source / "config_flow.py").write_text(

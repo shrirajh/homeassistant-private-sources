@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.6
+
+- **Moving an integration takes no restart** any more, neither into a process of its own nor back into
+  Home Assistant. What it has left behind there is cleared away first.
+- The review shows beforehand what an integration uses of Home Assistant that is not on the reviewed
+  list, and which files of others it reads, so that you can decide before you install or move it.
+- An integration in a process of its own can describe scripts with fields to an assistant.
+- One that follows MQTT topics no longer logs errors when it is unloaded.
+- What a new version of an integration adds for others, such as diagnostics or media, is there at once.
+- If an integration was moved and does not start, the message says so, and what to do.
+- Helper 1.4.1. It takes its place with the next restart of Home Assistant.
+
 ## 0.6.5
 
 - **The helper updates itself** from this version (1.4.0) on: a newer one is put ready, and takes its
