@@ -254,7 +254,8 @@ export const base = css`
   }
   .banner.warn {
     background: color-mix(in srgb, var(--psm-warn) 14%, transparent);
-    color: var(--psm-warn);
+    border-left: 3px solid var(--psm-warn);
+    color: var(--psm-fg);
   }
 
   .empty {

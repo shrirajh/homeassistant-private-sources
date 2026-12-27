@@ -45,6 +45,10 @@ An add-on cannot touch what runs inside Home Assistant. A small integration (`ps
 does that for it: install it from **Settings → Helper** and restart Home Assistant once. The
 add-on then creates its entry by itself. It only answers administrators and the add-on.
 
+A newer helper comes along with an update of the add-on. It is put ready by itself and starts with the
+next restart of Home Assistant, whatever that is for. Nothing restarts Home Assistant without you. If
+something is left for you to do, the top of each tab says so.
+
 ## Airlock: integrations in processes of their own
 
 Normally every integration runs inside Home Assistant. One that hangs stops everything, one that

@@ -110,3 +110,46 @@ async def test_one_that_does_not_answer_is_missed(house: House, helper: Helper) 
     await asyncio.sleep(0.02)
     assert house.said == [ident, f"not {ident}"]
     watching.cancel()
+
+
+async def test_a_newer_one_is_put_ready_by_itself(
+    house: House, helper: Helper, tmp_path: Path, monkeypatch
+) -> None:
+    """If the one that is running makes room for it. The files of that one stay until then."""
+    here = tmp_path / "config/custom_components/psm_reloader/manifest.json"
+    ready = tmp_path / "config/psm_isolated/.helper/psm_reloader/manifest.json"
+
+    def is_running(version: str) -> None:
+        house.info = {"version": version, "active": True}
+        here.write_text(json.dumps({"version": version}))
+
+    is_running("1.4.0")
+    monkeypatch.setattr(Helper, "bundled_version", "1.4.1")
+    monkeypatch.setattr(helpers, "BUNDLED", tmp_path / "bundled")
+    (tmp_path / "bundled").mkdir()
+    (tmp_path / "bundled/manifest.json").write_text(json.dumps({"version": "1.4.1"}))
+    for _ in range(2):
+        assert (await helper.status())["state"] == "ready"
+        assert json.loads(ready.read_text())["version"] == "1.4.1"
+        assert helper.installed_version == "1.4.0"
+
+    is_running("1.3.1")  # does not know how
+    assert (await helper.status())["state"] == "outdated"
+    helper.install_files()
+    assert (await helper.status())["state"] == "restart_needed" and not ready.exists()
+    house.info = {"version": "1.4.1", "active": True}
+    assert (await helper.status())["state"] == "active"
+
+
+async def test_somebody_is_told_of_a_newer_one_once(house: House, helper: Helper) -> None:
+    ident = helpers.OUTDATED_NOTIFICATION
+    current, manifest = helper.installed_version, helper._target / "manifest.json"
+    house.info = {"version": "1.1.0", "active": True}
+    manifest.write_text(json.dumps({"version": "1.1.0"}))
+    told = await helper._remind("")
+    assert (told, await helper._remind(told), house.said) == ("outdated", "outdated", [ident])
+    helper.install_files()
+    assert await helper._remind(told) == "restart_needed" and house.said == [ident, ident]
+    house.info = {"version": current, "active": True}
+    assert await helper._remind("restart_needed") == ""
+    assert house.said == [ident, ident, f"not {ident}"]

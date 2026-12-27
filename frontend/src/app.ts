@@ -1,6 +1,6 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import { ApiError, api, type Credential, type Info, type VaultStatus } from "./api";
+import { ApiError, api, type Credential, type HelperStatus, type Info, type VaultStatus } from "./api";
 import { base, tokens } from "./styles";
 import type { Going } from "./views/acting";
 import "./views/ahead-view";
@@ -90,6 +90,10 @@ export class App extends LitElement {
   @state() private info?: Info;
   @state() private credentials: Credential[] = [];
   @state() private fatal = "";
+  @state() private helper?: HelperStatus;
+  /** Of what to do about the helper: asked for, on its way, or put off until the page is opened again. */
+  @state() private trouble = "";
+  @state() private renewal: "" | "asking" | "restarting" | "later" = "";
 
   connectedCallback() {
     super.connectedCallback();
@@ -149,9 +153,64 @@ export class App extends LitElement {
             </div>`
           : nothing}
 
+        ${this.renderHelper()}
         <main>${this.renderTab()}</main>
       </div>
     `;
+  }
+
+  /** On each tab, for whoever has no reason to open the settings would not know. */
+  private renderHelper() {
+    const { state, bundled_version: version } = this.helper ?? {};
+    if (this.renewal === "restarting") {
+      return html`<div class="banner ok">Home Assistant is restarting. This page works again in a minute.</div>`;
+    }
+    if (this.renewal === "later" || !["outdated", "restart_needed", "ready"].includes(state ?? "")) return nothing;
+    const text = {
+      outdated: `The helper in Home Assistant is an older one. Version ${version} needs one restart.`,
+      restart_needed: "The new helper is installed. Restart Home Assistant to start it. Until then, integrations in processes of their own cannot be started anew.",
+      ready: `Version ${version} of the helper is ready, and starts with the next restart of Home Assistant.`,
+    }[state as "outdated" | "restart_needed" | "ready"];
+    return html`${this.trouble ? html`<div class="banner bad">${this.trouble}</div>` : nothing}
+    <div class="banner ${state === "ready" ? "ok" : "warn"} row">
+      <span class="grow">${this.renewal === "asking" ? "Restart Home Assistant now? Nothing in the house can be controlled for a minute." : text}</span>
+      <button @click=${() => (this.renewal = this.renewal ? "" : "later")}>${this.renewal ? "Cancel" : "Later"}</button>
+      <button class="primary" @click=${this.onRenew}>
+        ${this.renewal ? "Restart" : state === "outdated" ? "Update and restart" : "Restart"}
+      </button>
+    </div>`;
+  }
+
+  private async onRenew() {
+    if (!this.renewal) {
+      this.renewal = "asking";
+      return;
+    }
+    this.renewal = "restarting";
+    this.trouble = "";
+    try {
+      if (this.helper?.state === "outdated") await api.helper.install();
+      await api.core.restart();
+    } catch (err) {
+      this.trouble = err instanceof ApiError ? err.message : String(err);
+      this.renewal = "";
+      await this.loadHelper();
+      return;
+    }
+    // This page is served by Home Assistant, so there are no answers at all for a while.
+    while (this.renewal === "restarting") {
+      await new Promise((done) => setTimeout(done, 5000));
+      await this.loadHelper();
+      if (this.helper?.state === "active") this.renewal = "";
+    }
+  }
+
+  private async loadHelper() {
+    try {
+      this.helper = await api.helper.status();
+    } catch {
+      /* the settings say what is wrong */
+    }
   }
 
   private renderTab() {
@@ -194,6 +253,7 @@ export class App extends LitElement {
       const [info, status] = await Promise.all([api.info(), api.vault.status()]);
       this.info = info;
       this.status = status;
+      void this.loadHelper();
       await this.loadCredentials();
     } catch (err) {
       this.fatal = err instanceof ApiError ? err.message : String(err);

@@ -544,7 +544,7 @@ export interface HacsRepository {
 }
 
 export interface HelperStatus {
-  state: "not_installed" | "restart_needed" | "active" | "outdated";
+  state: "not_installed" | "restart_needed" | "active" | "outdated" | "ready";
   bundled_version: string | null;
   installed_version: string | null;
   running_version: string | null;

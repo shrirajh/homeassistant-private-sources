@@ -5,6 +5,7 @@
 - Run integrations in processes of their own (isolation).
 - Trust the certificate authorities that the add-on keeps (certificates.py).
 - Watch for freezes, and write down which integration was running (freeze.py).
+- Make room for a newer version of itself when Home Assistant stops (renew.py).
 
 Every integration in a process of its own depends on this one. If this did not load, none of them
 would. So nothing of Home Assistant's is taken for granted here: each of these is a part of its own
@@ -35,6 +36,8 @@ with part("issues"):
     from . import issues
 with part("sign-in"):
     from . import signin
+with part("renewal"):
+    from . import renew
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -59,6 +62,8 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
         issues.async_watch(hass)
     with part("sign-in"):
         await signin.async_guard(hass)
+    with part("renewal"):
+        renew.async_wait(hass)
     return True
 
 

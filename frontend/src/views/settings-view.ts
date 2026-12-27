@@ -392,6 +392,8 @@ ${all.command}</textarea
         return "Installed. Restart Home Assistant once to start it.";
       case "outdated":
         return `Active (helper ${h.running_version}); version ${h.bundled_version} is available.`;
+      case "ready":
+        return `Active (helper ${h.running_version}); version ${h.bundled_version} starts with Home Assistant's next restart.`;
       default:
         return "Not installed: integrations run inside Home Assistant, and their updates need a restart.";
     }

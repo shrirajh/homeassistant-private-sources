@@ -212,3 +212,48 @@ async def test_stops_watching_when_home_assistant_stops(hass: HomeAssistant) -> 
     await hass.async_block_till_done()
     await hass.async_add_executor_job(thread.join, 30)
     assert watching() == []
+
+
+async def test_a_newer_helper_takes_its_place_when_home_assistant_stops(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    from homeassistant.setup import async_setup_component
+
+    here = tmp_path / "custom_components/psm_reloader"
+    hass.config.components |= {"http", "websocket_api"}  # not needed, and would want a port
+    assert await async_setup_component(hass, "psm_reloader", {})
+    ready = tmp_path / "psm_isolated/.helper/psm_reloader"
+    ready.mkdir(parents=True)
+    (ready / "manifest.json").write_text('{"version": "9.9.9"}')
+    await hass.async_block_till_done()
+    assert (here / "renew.py").exists(), "not while it is running"
+    await hass.async_stop(force=True)
+    assert [p.name for p in here.iterdir()] == ["manifest.json"]
+    assert not ready.exists()
+    assert [p.name for p in here.parent.iterdir()] == ["psm_reloader"], "nothing is left over"
+
+
+def test_if_it_cannot_the_old_one_stays(tmp_path: Path, monkeypatch) -> None:
+    import importlib
+
+    monkeypatch.syspath_prepend(str(COMPANION.parent))
+    renew = importlib.import_module("psm_reloader.renew")
+    here, ready = tmp_path / "custom_components/psm_reloader", tmp_path / renew.READY
+    here.mkdir(parents=True)
+    (here / "manifest.json").write_text("old")
+    assert renew.take_over(tmp_path) is False, "there is none"
+    ready.mkdir(parents=True)
+    (ready / "manifest.json").write_text("new")
+    rename = Path.rename
+
+    def fails(self: Path, target: Path) -> Path:
+        if self == ready:
+            raise OSError("no")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fails)
+    assert renew.take_over(tmp_path) is False
+    assert (here / "manifest.json").read_text() == "old"
+    monkeypatch.undo()
+    monkeypatch.syspath_prepend(str(COMPANION.parent))
+    assert renew.take_over(tmp_path) is True and (here / "manifest.json").read_text() == "new"

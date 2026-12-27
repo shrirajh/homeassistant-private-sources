@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.5
+
+- **The helper updates itself** from this version (1.4.0) on: a newer one is put ready, and takes its
+  place with the next restart of Home Assistant, whatever that is for.
+- If the helper needs something, every tab says so, with a button to do it. A notification in Home
+  Assistant tells you as well.
+- For this version, update it once more: "Update and restart" at the top of Private Sources.
+
 ## 0.6.4
 
 - The Credentials tab is a list that can be searched, by repository, key or fingerprint. What does not

@@ -39,7 +39,7 @@ def _git(cwd: Path, *args: str) -> None:
 
 
 class FakeHass(HomeAssistant):
-    def __init__(self, running: str | None = "1.3.1") -> None:
+    def __init__(self, running: str | None = "1.4.0") -> None:
         super().__init__("token")
         self.running, self.reloads, self.stopped = running, [], []
         self.refuses: str | None = None
@@ -184,7 +184,7 @@ async def test_without_a_helper_that_can_it_is_installed_as_ever_and_says_so(
     store: RepositoryStore, targets: Targets, source: Path, hass: FakeHass
 ) -> None:
     manifest = targets.ha_config_dir / "custom_components/psm_reloader/manifest.json"
-    manifest.write_text(manifest.read_text().replace('"1.3.1"', '"1.2.0"'))
+    manifest.write_text(manifest.read_text().replace('"1.4.0"', '"1.2.0"'))
     repo = await store.add(source.as_uri())
     await store.install(repo.id)
     seen, code = places(targets)

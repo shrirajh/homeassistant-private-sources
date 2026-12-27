@@ -26,6 +26,16 @@ _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "psm_reloader"
 SILENT_NOTIFICATION = "psm_helper_silent"
+OUTDATED_NOTIFICATION = "psm_helper_outdated"
+#: From this version on, a newer one that is put ready takes its place when Home Assistant stops.
+RENEWS_ITSELF = (1, 4, 0)
+_REMINDERS = {
+    "outdated": "This version of the Private Source Manager comes with a newer helper. Open "
+    "Private Sources to install it, which needs one restart of Home Assistant.",
+    "restart_needed": "The new helper of the Private Source Manager is installed, and starts with "
+    "the next restart of Home Assistant. Until then, integrations that run in processes of their "
+    "own cannot be started anew.",
+}
 BUNDLED = Path(__file__).with_name("companion") / DOMAIN
 
 
@@ -36,11 +46,15 @@ def _version(manifest: Path) -> str | None:
         return None
 
 
-def _isolates(version: str | None) -> bool:
+def _since(version: str | None, first: tuple[int, ...]) -> bool:
     try:
-        return tuple(map(int, (version or "").split("."))) >= isolate.SINCE
+        return tuple(map(int, (version or "").split("."))) >= first
     except ValueError:
         return False
+
+
+def _isolates(version: str | None) -> bool:
+    return _since(version, isolate.SINCE)
 
 
 def _release(version: str) -> tuple[int, ...]:
@@ -61,6 +75,8 @@ class Helper:
     def __init__(self, hass: HomeAssistant, targets: Targets) -> None:
         self._hass = hass
         self._target = targets.ha_config_dir / "custom_components" / DOMAIN
+        #: See ``renew.py`` in the helper.
+        self._ready = targets.ha_config_dir / "psm_isolated" / ".helper" / DOMAIN
 
     @property
     def bundled_version(self) -> str | None:
@@ -85,18 +101,28 @@ class Helper:
 
     def install_files(self) -> None:
         """Copy the bundled helper into custom_components, replacing an older copy in one step."""
-        self._target.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=".psm-helper-", dir=self._target.parent))
+        self._copy_to(self._target)
+        shutil.rmtree(self._ready.parent, ignore_errors=True)
+        _LOGGER.info("Installed the restart-free update helper %s", self.bundled_version)
+
+    def put_ready(self) -> None:
+        """For the one that is running to make room for when Home Assistant stops."""
+        self._copy_to(self._ready)
+        _LOGGER.info("The helper %s starts with Home Assistant's next restart",
+                     self.bundled_version)  # fmt: skip
+
+    def _copy_to(self, target: Path) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=".psm-helper-", dir=target.parent))
         try:
             shutil.copytree(BUNDLED, staging / DOMAIN, ignore=shutil.ignore_patterns("__pycache__"))
-            old = self._target.with_name(f".psm-old-{DOMAIN}-{uuid4().hex}")
-            if self._target.exists():
-                self._target.rename(old)
-            (staging / DOMAIN).rename(self._target)
+            old = target.with_name(f".psm-old-{DOMAIN}-{uuid4().hex}")
+            if target.exists():
+                target.rename(old)
+            (staging / DOMAIN).rename(target)
             shutil.rmtree(old, ignore_errors=True)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        _LOGGER.info("Installed the restart-free update helper %s", self.bundled_version)
 
     async def status(self) -> dict[str, Any]:
         """Where things stand; also finishes the setup (creates the config entry) once Home
@@ -120,6 +146,10 @@ class Helper:
             state = "active"
         if state == "active" and installed != self.bundled_version:
             state = "outdated"
+            if _since(running, RENEWS_ITSELF):
+                if _version(self._ready / "manifest.json") != self.bundled_version:
+                    await asyncio.to_thread(self.put_ready)
+                state = "ready"
         return {
             "state": state,
             "bundled_version": self.bundled_version,
@@ -160,12 +190,31 @@ class Helper:
         except HomeAssistantError:
             return False  # it is Home Assistant itself that does not answer
 
+    async def _remind(self, told: str) -> str:
+        """An update of the add-on brings a newer one along, which needs a restart. Said once, and
+        not at all of one that is put ready, for that comes with any restart."""
+        try:
+            state = (await self.status())["state"]
+        except HomeAssistantError:
+            return told
+        now = state if state in ("outdated", "restart_needed") and self._hass.available else ""
+        if now == "restart_needed" and await self._running_version() is None:
+            return told  # and then that is said elsewhere
+        if now and now != told:
+            await self._hass.notify(
+                "Private sources: update the helper", _REMINDERS[now], OUTDATED_NOTIFICATION
+            )
+        elif told and not now:
+            await self._hass.dismiss(OUTDATED_NOTIFICATION)
+        return now
+
     async def watch(self, every: float = 300.0) -> None:
         """If it does not work, it cannot say so itself. Twice in a row, for while Home Assistant
         starts there is a moment when it is not there yet."""
-        silent = 0
+        silent, told = 0, ""
         while True:
             await asyncio.sleep(every)
+            told = await self._remind(told)
             before, silent = silent, silent + 1 if await self._is_silent() else 0
             if silent == 2:
                 await self._hass.notify(
