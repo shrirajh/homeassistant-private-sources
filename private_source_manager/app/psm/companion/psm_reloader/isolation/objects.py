@@ -97,6 +97,7 @@ _OURS: Final = {
 _HANDED_ON: Final = frozenset(
     {("homeassistant.components.mqtt.subscription", "EntitySubscription")}
 )
+_SELECTORS: Final = "homeassistant.helpers.selector"
 #: Of an entry that belongs to another integration: which one it is, and how it is doing.
 _OF_ANY_ENTRY: Final = frozenset(
     {"created_at", "disabled_by", "domain", "entry_id", "error_reason_translation_key",
@@ -516,6 +517,7 @@ class Reach(Policy):
             or (frozen is not None and frozen.frozen)
             or getattr(kind, "__attrs_attrs__", None) is not None
             or getattr(value, "_psm_extension", None) is not None
+            or kind.__module__ == _SELECTORS  # what may be put in a field, and no more than that
             or isinstance(value, BaseException)
         ):
             return

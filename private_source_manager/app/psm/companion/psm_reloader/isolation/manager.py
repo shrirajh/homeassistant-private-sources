@@ -11,7 +11,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -20,7 +20,11 @@ from . import agent, files, host, rooms
 from .history import History
 from .machines import Machine, MachineError, Machines
 from .packages import Packages
-from .parts import part
+from .parts import part, works
+from .stand_in import is_inside, place
+
+with part("moving"):
+    from . import moving
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,29 +116,22 @@ class Manager:
         extension.compiled = settings.get("compiled") or {}
         return extension
 
-    async def async_renew(self, domain: str, forget: Any) -> list[ConfigEntry] | None:
-        """Run the code there is now, and with what it may do now. Answers with the entries that
-        were set up again, or None if it is not one of these.
+    async def async_renew(self, domain: str, forget: Any) -> Renewed | None:
+        """Run the code there is now, where it is to run now, and with what it may do now. None if
+        that is in Home Assistant, and always was.
 
         ``forget`` makes Home Assistant forget what it knows about the integration."""
         extension = await self._hass.async_add_executor_job(self._find, domain)
+        apart = extension is not None and not await self._hass.async_add_executor_job(
+            is_inside, Path(self._hass.config.config_dir), domain
+        )
         module = sys.modules.get(f"custom_components.{domain}")
-        if module is not None and hasattr(module, "_psm_stand_in") != (extension is not None):
-            raise NeedsRestartError(
-                f"{domain} has been running {'inside' if extension else 'outside'} Home Assistant, "
-                "and moves with the next restart"
-            )
-        if extension is None:
+        if module is not None and hasattr(module, "_psm_stand_in") != apart:
+            return await self._async_move(domain, forget, apart=apart)
+        if not apart:
             return None
 
-        # Also one that failed: the new code may be there to mend that.
-        up = [ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR]
-        if domain not in self._hass.config.components:
-            up.append(ConfigEntryState.NOT_LOADED)  # it did not get as far as its entries
-        there = self._hass.config_entries.async_entries(
-            domain, include_ignore=False, include_disabled=False
-        )
-        entries = [e for e in there if e.state in up]
+        entries = self._set_up(domain)
         for entry in entries:
             if entry.state is not ConfigEntryState.NOT_LOADED:
                 await self._hass.config_entries.async_unload(entry.entry_id)
@@ -142,13 +139,59 @@ class Manager:
         if not entries and domain in self._hass.config.components:
             # From configuration.yaml. The new process is told of that configuration by itself.
             await extension.async_ready()
-            return []
+            return Renewed([])
         extension.forget_setup()
         forget()
         for entry in entries:
             if entry.state is not ConfigEntryState.LOADED:
                 await self._hass.config_entries.async_setup(entry.entry_id)
-        return entries
+        return Renewed(entries)
+
+    def _set_up(self, domain: str) -> list[ConfigEntry]:
+        """Also those that failed: the new code may be there to mend that."""
+        up = [ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR]
+        if domain not in self._hass.config.components:
+            up.append(ConfigEntryState.NOT_LOADED)  # it did not get as far as its entries
+        there = self._hass.config_entries.async_entries(
+            domain, include_ignore=False, include_disabled=False
+        )
+        return [e for e in there if e.state in up]
+
+    async def _async_move(self, domain: str, forget: Any, *, apart: bool) -> Renewed:
+        """Out of Home Assistant into a process of its own, or back into it."""
+        hass, entries, ran = (
+            self._hass,
+            self._set_up(domain),
+            domain in self._hass.config.components,
+        )
+        why = "this version of Home Assistant is too new for the helper"
+        if works("moving"):
+            why = await moving.async_why_not(hass, domain, entries)
+        unloaded: list[ConfigEntry] = []
+        for entry in entries if why is None else ():
+            if not await hass.config_entries.async_unload(entry.entry_id):
+                why = f"{entry.title} refused to unload"
+                for one in unloaded:  # the old code is still the one that is loaded
+                    await hass.config_entries.async_setup(one.entry_id)
+                break
+            unloaded.append(entry)
+        if why is not None:
+            raise NeedsRestartError(f"{domain} moves with the next restart: {why}")
+
+        if not apart:
+            await self.async_drop(domain)
+        config, stays = Path(hass.config.config_dir), ["something of the old code"]
+        with part("moving"):
+            places = config / "custom_components" / domain, place(config, domain)
+            stays = await moving.async_take(hass, moving.Its(domain, places))
+        forget()
+        for entry in entries:
+            if entry.state is not ConfigEntryState.LOADED:
+                await hass.config_entries.async_setup(entry.entry_id)
+        if ran and not entries and not await moving.async_set_up_again(hass, domain):
+            raise NeedsRestartError(f"{domain} could not be set up (see the log)")
+        _LOGGER.info("%s runs %s now", domain, "on its own" if apart else "inside Home Assistant")
+        return Renewed(entries, stays)
 
     async def async_drop(self, domain: str) -> None:
         """It has been removed."""
@@ -250,6 +293,13 @@ class Manager:
             return found
 
         return await self._hass.async_add_executor_job(look)
+
+
+class Renewed(NamedTuple):
+    #: Those that were set up again.
+    entries: list[ConfigEntry]
+    #: What of the old code is there until the next restart.
+    stays: list[str] = []
 
 
 class NeedsRestartError(Exception):

@@ -9,7 +9,9 @@ export function said(err: unknown): string {
 }
 
 export function installed(repo: Repo, result: InstallResult): string {
-  if (result.reloaded) return `Installed ${repo.slug} and loaded it, no restart needed`;
+  if (result.reloaded) {
+    return `Installed ${repo.slug} and loaded it, no restart needed${result.reload_note ? `. ${result.reload_note}` : ""}`;
+  }
   if (repo.category !== "integration") return `Installed ${repo.slug}`;
   return `Installed ${repo.slug}. ${result.reload_note ?? "Restart Home Assistant to load it."}`;
 }

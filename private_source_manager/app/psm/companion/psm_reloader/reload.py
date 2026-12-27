@@ -8,13 +8,16 @@ import logging
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant import loader
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from .isolation.manager import Renewed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,12 +42,14 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
             raise ReloadError(f"{domain} isn't installed") from err
     if integration.is_built_in:
         raise ReloadError(f"{domain} is part of Home Assistant itself")
-    if (entries := await _renew_isolated(hass, domain)) is not None:
-        _check([e.title for e in entries if e.state is ConfigEntryState.SETUP_ERROR])
+    await hass.async_add_executor_job(_drop_bytecode, Path(integration.file_path))
+    if (renewed := await _renew_isolated(hass, domain)) is not None:
+        _check([e.title for e in renewed.entries if e.state is ConfigEntryState.SETUP_ERROR])
         new = await loader.async_get_integration(hass, domain)
         return {
             "domain": domain, "version": str(new.version) if new.version else None,
-            "entries": len(entries), "isolated": True,
+            "entries": len(renewed.entries), "stays": renewed.stays,
+            "isolated": domain in hass.data[DOMAIN]["manager"].extensions,
         }  # fmt: skip
 
     # Also one that failed: the new code may be there to mend that.
@@ -90,8 +95,8 @@ def _check(failed: list[str]) -> None:
         )
 
 
-async def _renew_isolated(hass: HomeAssistant, domain: str) -> list[ConfigEntry] | None:
-    """If it runs in a process of its own, give it another one."""
+async def _renew_isolated(hass: HomeAssistant, domain: str) -> Renewed | None:
+    """If it runs in a process of its own, give it another one, and if it is to move, move it."""
     if (manager := hass.data.get(DOMAIN, {}).get("manager")) is None:
         return None
     from .isolation.manager import NeedsRestartError

@@ -1407,13 +1407,15 @@ class RepositoryStore:
     ) -> tuple[bool, str | None]:
         """Load an updated integration without a restart, where the repository and the user allow
         it. One in a process of its own needs no permission from its repository: with the process,
-        everything it has started is gone.
+        everything it has started is gone. Nor does one that moves there, or back: the helper
+        clears up after it.
 
         Returns (reloaded, note): the note says why a restart is still needed, when a reload was
-        attempted."""
+        attempted, or what there is of the old code until then."""
         if not repo.hot_reload or not self._hass.available:
             return False, None
-        if apart:
+        stays: list[str] = []
+        if apart or repo.isolation_active:
             if not await self._helper.runs_them():
                 return False, "restart Home Assistant once, so that it loads the new helper"
         elif not (await self._psm_manifest(repo.id, ref)).hot_reload:
@@ -1422,13 +1424,18 @@ class RepositoryStore:
             return False, "this repository ships several integrations; restart to load them"
         for domain in layout.domains:
             try:
-                await self._hass.reload_integration(domain)
+                stays += (await self._hass.reload_integration(domain)).get("stays") or []
             except HomeAssistantError as err:
                 if err.code == "unknown_command":  # the helper isn't installed (or not loaded yet)
                     return False, None
                 _LOGGER.warning("Restart-free update of %s failed: %s", domain, err)
                 return False, f"couldn't load it in place ({err}); restart Home Assistant"
             _LOGGER.info("Loaded %s into Home Assistant without a restart", domain)
+        if stays:
+            return (
+                True,
+                f"Until the next restart, there still is of its old code: {', '.join(stays)}",
+            )
         return True, None
 
     async def _check_core_version(self, manifest: HacsManifest) -> None:

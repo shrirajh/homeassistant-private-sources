@@ -43,6 +43,7 @@ class FakeHass(HomeAssistant):
         super().__init__("token")
         self.running, self.reloads, self.stopped = running, [], []
         self.refuses: str | None = None
+        self.stays: list[str] = []
 
     async def helper_info(self) -> dict | None:
         return {"version": self.running, "active": True} if self.running else None
@@ -51,7 +52,7 @@ class FakeHass(HomeAssistant):
         self.reloads.append(domain)
         if self.refuses:
             raise HomeAssistantError(self.refuses, code="restart_required")
-        return {"domain": domain}
+        return {"domain": domain, "stays": self.stays}
 
     async def stop_integration(self, domain: str) -> None:
         self.stopped.append(domain)
@@ -178,6 +179,22 @@ async def test_it_can_be_switched_off_and_on_and_keeps_what_is_its_own(
     release(source, "v1.1.0")
     await store.install(repo.id)
     assert (code / "keep" / "data").read_text() == "more precious"
+
+
+async def test_it_moves_without_a_restart(
+    store: RepositoryStore, source: Path, hass: FakeHass
+) -> None:
+    """In both directions, and its repository need not say that it can be reloaded."""
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    store.update_settings(repo.id, isolated=False)
+    assert (await store.install(repo.id, ref="v1.0.0")).reloaded
+    assert not (await store.install(repo.id, ref="v1.0.0")).reloaded, "in there it has to say so"
+    store.update_settings(repo.id, isolated=True)
+    hass.stays = ["a thread (counting)"]
+    result = await store.install(repo.id, ref="v1.0.0")
+    assert result.reloaded and result.reload_note.endswith("old code: a thread (counting)")
+    assert hass.reloads == ["demo"] * 3
 
 
 async def test_without_a_helper_that_can_it_is_installed_as_ever_and_says_so(

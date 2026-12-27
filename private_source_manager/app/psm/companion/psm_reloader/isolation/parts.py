@@ -25,6 +25,7 @@ MEANS: Final = {
     "protection": "It could not be made sure that integrations stay within their limits",
     "history": "You are not told when an integration may do more than before",
     "machines": "Integrations cannot run on other machines",
+    "moving": "An integration that moves in or out of Home Assistant needs a restart after that",
     "dialogs": "Integrations in processes of their own cannot be set up or changed in dialogs",
     "entities": "Entities of integrations in processes of their own do not work",
     "signals": "Integrations in processes of their own do not hear what others signal",

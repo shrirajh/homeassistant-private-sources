@@ -72,8 +72,11 @@ their own, or that other integrations bring parts along for. The review says so 
 that. Switch it off for them, and know that **nothing limits what runs inside Home Assistant**.
 
 Integrations that were installed before version 0.6.0, and those taken over from HACS, stay where
-they are until you move them, on their page. Moving one, in either direction,
-takes one restart of Home Assistant, for the old code is still running inside it.
+they are until you move them, on their page. Moving one, in either direction, takes no restart
+of Home Assistant: the integration is unloaded, what it has left behind is cleared away, and it is
+set up again where it is to run. If something of the old code cannot be cleared away, such as a
+thread, you are told what that is, and it goes with the next restart. One that cannot be unloaded, or
+that has entities from `configuration.yaml`, goes on where it is and moves with the next restart.
 
 ### What it may do
 

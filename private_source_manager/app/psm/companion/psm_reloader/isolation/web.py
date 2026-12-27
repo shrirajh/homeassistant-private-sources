@@ -42,7 +42,7 @@ class Front:
         self, hass: Any, socket_path: str, pages: Callable[[], bool] = lambda: False,
         refuse: Callable[..., Any] = lambda *_a, **_k: None, domain: str = "",
     ) -> None:  # fmt: skip
-        self._hass, self._path, self._domain = hass, socket_path, domain
+        self._hass, self._path, self.domain = hass, socket_path, domain
         #: Whether it may show pages, and whom to tell if it wants to and may not.
         self._pages, self._refuse = pages, refuse
         self.secret = secrets.token_hex(32)
@@ -95,7 +95,7 @@ class Front:
         if not new:
             return
         for url in urls:
-            if url not in self.paths and is_taken(self._hass, url, self._domain, self.paths):
+            if url not in self.paths and is_taken(self._hass, url, self.domain, self.paths):
                 raise self._refuse(f"answering at {url[:120]}, where somebody else does")
         self._routes.update((u, m) for u in urls for m in new)
 

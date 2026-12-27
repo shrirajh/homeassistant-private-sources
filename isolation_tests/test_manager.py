@@ -160,6 +160,7 @@ class AddOn:
     def __init__(self, config: Path) -> None:
         self.targets = Targets(config, config / "addons")
         self.config = config
+        self.code = CODE
 
     def install(
         self, version: str, *, isolated: bool = True, access: dict | None = None,
@@ -172,7 +173,7 @@ class AddOn:
             json.dumps({"domain": "tryout", "name": "Tryout", "version": version, "codeowners": [],
                         "config_flow": True, "documentation": "https://example.invalid",
                         "iot_class": "local_push", "requirements": requirements or []}))  # fmt: skip
-        text = CODE.format(version=version)
+        text = self.code.format(version=version)
         (source / "__init__.py").write_text(text)
         (source / "sensor.py").write_text(SENSOR.format(version=version))
         (source / "scene.py").write_text(SCENE)
@@ -338,18 +339,6 @@ async def test_it_knows_the_time_of_the_house_and_what_is_asked_of_its_entities(
     async with asyncio.timeout(5):
         while (await activate())["zone"] != "Europe/Paris":
             await asyncio.sleep(0.05)
-
-
-@pytest.mark.parametrize("isolated_first", [True, False])
-async def test_moving_in_or_out_waits_for_a_restart(hass, add_on, isolated_first: bool) -> None:
-    add_on.install("1.0.0", isolated=isolated_first)
-    assert await async_setup_component(hass, "psm_reloader", {})
-    entry = await add_entry(hass)
-    add_on.install("2.0.0", isolated=not isolated_first)
-    with pytest.raises(helper().ReloadError, match="moves with the next restart"):
-        await helper().async_reload_integration(hass, "tryout")
-    assert entry.state is ConfigEntryState.LOADED, "and goes on until then"
-    assert (await about(hass))["version"] == "1.0.0"
 
 
 async def test_what_it_may_do_is_up_to_the_user_and_can_change(hass, add_on) -> None:

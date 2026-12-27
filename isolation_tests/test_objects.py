@@ -19,6 +19,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.helpers.selector import selector
 from isolation.access import allows
 from isolation.link import CALLS
 from isolation.objects import Reach, Refusals
@@ -304,6 +305,18 @@ def test_functions_of_others_are_theirs_to_call() -> None:
     for found in (entity_registry.async_load, {}.clear, functools.partial(print)):
         with pytest.raises(PermissionError, match="has no permission"):
             reach.invoke(found, 0)
+
+
+def test_what_may_be_put_in_a_field_can_be_handed_on() -> None:
+    """The fields of a script say so with Home Assistant's selectors, and whoever describes them to
+    an assistant hands those back. Something that can do more is still refused."""
+    reach = Reach("tryout", {}, Refusals())
+    for kind in ("text", "number", "entity", "boolean", "object"):
+        reach.within(
+            selector({kind: {}} if kind != "number" else {kind: {"min": 0, "max": 9}}), None
+        )
+    with pytest.raises(PermissionError, match="handing on a EntityComponent inside something"):
+        reach.within(object.__new__(EntityComponent), None)
 
 
 def test_of_people_there_is_who_they_are() -> None:
