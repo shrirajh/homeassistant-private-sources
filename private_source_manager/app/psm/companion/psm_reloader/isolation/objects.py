@@ -28,7 +28,7 @@ import sys
 import time
 import types
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Final
 
 import aiohttp
@@ -131,6 +131,16 @@ FOR_THREADS: Final = frozenset(
      ("EntityPlatform", "add_entities"), ("client", "subscribe"),
      ("issue_registry", "create_issue"), ("issue_registry", "delete_issue"),
      ("service", "extract_entity_ids")}
+)  # fmt: skip
+
+
+#: These read the database, which Home Assistant has a few threads for.
+READ_THE_DATABASE: Final = frozenset(
+    {*(("history", n) for n in ("get_last_state_changes", "get_significant_states",
+                                "state_changes_during_period")),
+     *(("statistics", n) for n in ("get_last_short_term_statistics", "get_last_statistics",
+                                   "get_metadata", "list_statistic_ids",
+                                   "statistic_during_period", "statistics_during_period"))}
 )  # fmt: skip
 
 
@@ -258,6 +268,19 @@ class Reach(Policy):
 
     def instead(self, owner: Any, name: str) -> str:
         return f"async_{name}" if (type(owner).__name__, name) in FOR_THREADS else name
+
+    def elsewhere(self, function: Any) -> Callable[[Callable], Awaitable] | None:
+        module = getattr(function, "__module__", None) or ""
+        if (module.rpartition(".")[2], getattr(function, "__name__", "")) in READ_THE_DATABASE and (
+            integration_in(module) == "recorder"
+        ):  # fmt: skip
+            return self._from_the_database
+        return None
+
+    async def _from_the_database(self, read: Callable) -> Any:
+        from homeassistant.helpers.recorder import get_instance
+
+        return await get_instance(self.hass).async_add_executor_job(read)
 
     def said(self, text: Any) -> Any:
         return self.sight.without(text) if isinstance(text, str) else text
@@ -632,6 +655,11 @@ class Reach(Policy):
                 raise self.refuse(f"passing off something of its own as a {_said_to_be(said)}")
         if isinstance(owner, ConfigEntry) and name.startswith("async_on_"):
             args[:] = [_unless_gone(a) for a in args]
+        if name == "async_add_executor_job" and args and is_remote(args[0]):
+            # There are few threads that read the database. If they waited for an extension that
+            # reads from it in turn, there would soon be none left to do it.
+            job = args[0]._psm_link.in_a_thread(*args)
+            return self.hass.async_create_background_task(job, f"{self.domain} in a thread"), CALLS
         if (instead := self._rules.apply(self, owner, name, args, more)) is not None:
             return instead
         if self.filters:

@@ -369,6 +369,9 @@ def allow(access: dict[str, Any], by: dict[str, Any]) -> dict[str, Any]:
             rule = [group, name] if sign else ["entity", by[does]]
             kept = [r for r in scope.get("rules") or () if list(r)[1:] != rule]
             scope["rules"] = [*kept, ["allow", *rule]]
+            # A group only counts for a side that goes by the list, as with hosts above.
+            if sign and all((scope.get(side) or "none") == "none" for side in _SIDES):
+                scope["ha"] = "list"
     elif path := by.get("file"):
         # One entry for both: allowed to change it includes reading it.
         shares["files"] = [*(shares.get("files") or ()),

@@ -109,3 +109,117 @@ def test_there_are_no_others_that_wait() -> None:
                     found.add((place, node.name))
     assert found & named == FOR_THREADS & found
     assert len(FOR_THREADS & found) >= len(FOR_THREADS) - 1
+
+
+PAST = """
+import asyncio
+import functools
+import threading
+from datetime import timedelta
+
+async def async_setup_entry(hass, entry):
+    from homeassistant.components.recorder import get_instance, history, statistics
+    from homeassistant.util import dt as dt_util
+    said, heard = {}, []
+    recorder, now = get_instance(hass), dt_util.utcnow()
+    which = (hass, now - timedelta(hours=1), now + timedelta(hours=1),
+             ["sensor.lamp", "sensor.safe"])
+
+    def read():
+        found = history.get_significant_states(*which, significant_changes_only=False)
+        return {name: [s.state for s in states] for name, states in found.items()}
+
+    async def there_is(name, what):
+        try:
+            said[name] = await what()
+        except Exception as err:
+            said[name] = f"{type(err).__name__}: {err}"
+
+    async def on_the_loop():
+        return read()
+
+    async def handed_over():
+        found = await recorder.async_add_executor_job(history.get_significant_states, *which)
+        return {name: [s.state for s in states] for name, states in found.items()}
+
+    async def at_once():
+        found = await asyncio.gather(*(recorder.async_add_executor_job(read) for _ in range(12)))
+        return [f == found[0] for f in found] == [True] * 12 and len(found[0])
+
+    async def later():
+        await there_is("its own function", lambda: recorder.async_add_executor_job(read))
+        await there_is("one with its arguments", lambda: recorder.async_add_executor_job(
+            functools.partial(read)))
+        await there_is("handed over", handed_over)
+        await there_is("a thread of its own", lambda: hass.async_add_executor_job(read))
+        await there_is("on the loop", on_the_loop)
+        await there_is("at once", at_once)
+        await there_is("statistics", lambda: recorder.async_add_executor_job(
+            lambda: statistics.statistics_during_period(
+                hass, now, None, {"sensor.lamp"}, "hour", None, {"mean"})))
+        await there_is("where", lambda: recorder.async_add_executor_job(
+            lambda: threading.current_thread() is threading.main_thread()))
+        hass.bus.async_fire("tryout_said", {"said": said, "heard": heard})
+
+    def rings(event):
+        heard.append(threading.current_thread() is threading.main_thread())
+        asyncio.run_coroutine_threadsafe(later(), hass.loop)
+
+    hass.bus.async_listen("tryout_ring", rings)
+    return True
+
+async def async_unload_entry(hass, entry):
+    return True
+"""
+
+
+async def test_the_past_is_read_in_a_thread(hass, tmp_path) -> None:  # noqa: F811
+    """Home Assistant does not let anybody read its database on the loop, and has a few threads for
+    it. An extension in a process of its own is served by the loop."""
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.helpers.recorder import async_initialize_recorder
+    from homeassistant.setup import async_setup_component
+
+    lamp = {"ha": "list", "rules": [["allow", "entity", "sensor.lamp"]]}
+    AddOn(tmp_path).install("1.0.0", access={"see": lamp}, open_=False)
+    (tmp_path / "psm_isolated/tryout/custom_components/tryout/__init__.py").write_text(PAST)
+
+    async_initialize_recorder(hass)
+    settings = {"db_url": f"sqlite:///{tmp_path}/past.db", "commit_interval": 0}
+    assert await async_setup_component(hass, "recorder", {"recorder": settings})
+    for number in ("1", "2"):
+        hass.states.async_set("sensor.lamp", number)
+        hass.states.async_set("sensor.safe", number)
+    await hass.async_block_till_done()
+    await get_instance(hass).async_block_till_done()
+
+    told = []
+    hass.bus.async_listen("tryout_said", lambda e: told.append(e.data))
+    await add_entry(hass)
+    hass.bus.async_fire("tryout_ring")
+    await until(lambda: told)
+    lamp = {"sensor.lamp": ["1", "2"]}
+    said = told[0]["said"]
+    assert said.pop("on the loop").startswith("RuntimeError: "), "as anywhere else"
+    assert said == {
+        "its own function": lamp, "one with its arguments": lamp, "handed over": lamp, "a thread of its own": lamp, "at once": 1,
+        "statistics": {}, "where": False,
+    }  # fmt: skip
+    assert told[0]["heard"] == [False], "nor does a plain function hold up the loop over there"
+
+
+def test_there_are_no_others_that_read_the_database() -> None:
+    from isolation import reviewed, trace
+    from isolation.objects import READ_THE_DATABASE
+
+    listed = json.loads(Path(reviewed.__file__).with_name("reviewed.json").read_text("utf-8"))
+    source = trace.Source(Path(homeassistant.__file__).parents[1])
+    found = {
+        (module.rpartition(".")[2], name)
+        for part in ("functions", "here", "by_name")
+        for module, names in listed[part].items() for name in names
+        if isinstance(source.node(module, name), ast.FunctionDef)
+        and "homeassistant.helpers.recorder:session_scope"
+        in source.follow([f"{module}:{name}"]).functions
+    }  # fmt: skip
+    assert found == READ_THE_DATABASE

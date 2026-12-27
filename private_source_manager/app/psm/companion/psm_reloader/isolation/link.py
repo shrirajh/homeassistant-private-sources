@@ -48,7 +48,7 @@ import uuid
 import weakref
 import zoneinfo
 from collections import deque
-from collections.abc import Callable, Mapping, MappingView, Sequence, Set
+from collections.abc import Awaitable, Callable, Mapping, MappingView, Sequence, Set
 from typing import Any, Final
 
 import msgpack
@@ -245,6 +245,10 @@ class Policy:
         """The name of what is to run in place of this. All that the guest calls runs in the loop,
         and one that is for threads would wait there for the loop, and so for itself."""
         return name
+
+    def elsewhere(self, function: Any) -> Callable[[Callable], Awaitable] | None:
+        """What runs this one, if it is not for the loop to do."""
+        return None
 
     def says(self, value: Any, words: bool) -> bool:
         """Whether names in there are to be gone through, for one that is copied whole."""
@@ -661,6 +665,13 @@ def find_markers(importable: Callable[[str], bool]) -> None:
             for key, held in list(vars(module).items()):
                 if _only_itself(held):
                     _markers.setdefault(id(held), (name, key))
+
+
+def _call_of(function: Any, args: tuple) -> tuple:
+    """How to ask for one of theirs to be called, whether it is a method or not."""
+    if (member := getattr(function, "_psm_member", None)) is not None:
+        return _INVOKE_MEMBER, member[0]._psm_id, member[1], args, {}
+    return _INVOKE, function._psm_id, args, {}
 
 
 def is_remote(value: Any) -> bool:
@@ -1397,7 +1408,7 @@ class Link:
 
     def _ask_from_afar(self, what: tuple) -> Any:
         async def there() -> Any:
-            return await self._ask_async(*what)
+            return await self._ask_async(*what, afar=True)
 
         waiting = asyncio.run_coroutine_threadsafe(there(), self._loop)
         try:
@@ -1449,13 +1460,14 @@ class Link:
         if threading.get_ident() != self._thread:
             self._loop.call_soon_threadsafe(self.tell, function, *args)
         elif not self.closed:
-            if (member := getattr(function, "_psm_member", None)) is not None:
-                what = (_INVOKE_MEMBER, member[0]._psm_id, member[1], args, {})
-            else:
-                what = (_INVOKE, function._psm_id, args, {})
-            self._send([_POST, 0, 0, *self._boxed(what)])
+            self._send([_POST, 0, 0, *self._boxed(_call_of(function, args))])
 
-    async def _ask_async(self, *what: Any) -> Any:
+    async def in_a_thread(self, function: Any, *args: Any) -> Any:
+        """Call one of theirs that may take its time, without a thread of ours waiting for it."""
+        return await self._ask_async(*_call_of(function, args), afar=True)
+
+    async def _ask_async(self, *what: Any, afar: bool = False) -> Any:
+        """``afar``: it is called from a thread, and may take its time over there as well."""
         self._alive()
         if self._sifts and (what := self._may_hear(what)) is None:
             return None
@@ -1463,7 +1475,7 @@ class Link:
             self._seen.clear()
         ident = next(self._ids)
         waiting = self._waiting[ident] = self._loop.create_future()
-        self._send([_ACALL, ident, 0, *self._boxed(what), *self._more(what)])
+        self._send([_ACALL, ident, int(afar), *self._boxed(what), *self._more(what)])
         try:
             return await waiting
         except asyncio.CancelledError:
@@ -1653,7 +1665,7 @@ class Link:
         try:
             before, self._chain = self._chain, 0
             try:
-                found, given = self._do(frame[3:])
+                found, given = self._do(frame[3:], afar=bool(frame[2]) and not self._host)
             finally:
                 self._chain = before
             if frame[3] != _IMPORT and inspect.isawaitable(found):
@@ -1685,7 +1697,16 @@ class Link:
         finally:
             self._giving, self._words = before, False
 
-    def _do(self, what: list) -> tuple[Any, int]:
+    def _run(self, function: Any, args: list, more: dict[str, Any], afar: bool) -> Any:
+        """Whoever calls a plain function from a thread expects that it may take its time, so it
+        gets one here as well."""
+        if afar and _kind_of(function) == "s" and isinstance(
+            function, (types.FunctionType, types.MethodType, functools.partial)
+        ):  # fmt: skip
+            return self._loop.run_in_executor(None, functools.partial(function, *args, **more))
+        return function(*args, **more)
+
+    def _do(self, what: list, afar: bool = False) -> tuple[Any, int]:
         """What it asks for, and what it may do with the answer."""
         op = what[0]
         if op == _IMPORT:
@@ -1725,8 +1746,11 @@ class Link:
                 instead = self._policy.call(None, owner, args, more)
             if instead is not None:
                 return instead
+            if (elsewhere := self._policy.elsewhere(owner)) is not None:
+                self._for_threads = True
+                return elsewhere(functools.partial(owner, *args, **more)), CALLS
             answers = 0 if isinstance(owner, types.BuiltinFunctionType) else CALLS
-            return self._undoable(owner(*args, **more), args, more), answers
+            return self._undoable(self._run(owner, args, more, afar), args, more), answers
         name = what[2]
         if op == _SPECIAL:
             args = tuple(map(self._unbox, what[3]))
@@ -1777,7 +1801,7 @@ class Link:
             if (instead := self._policy.call(owner, name, args, more)) is not None:
                 return instead
             answers = given if isinstance(owner, _HOLDERS) else self._policy.answers(owner, name)
-            return self._undoable(method(*args, **more), args, more), answers
+            return self._undoable(self._run(method, args, more, afar), args, more), answers
         if op == _SET_:
             return setattr(owner, name, self._unbox(what[3])), 0
         return delattr(owner, name), 0

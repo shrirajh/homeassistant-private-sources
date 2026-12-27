@@ -58,6 +58,18 @@ def test_a_host_opens_only_its_side() -> None:
     assert (network["internet"], network["lan"]) == ("listed", "none")
 
 
+def test_a_group_of_entities_that_is_allowed_counts() -> None:
+    none = {"ha": "none", "ext": "none", "rules": [], "sens": []}
+    see = allow({"see": none}, {"see": "type:light"})["see"]
+    assert see == {**none, "ha": "list", "rules": [["allow", "type", "light"]]}
+    assert allow({}, {"control": "area:kitchen"})["control"]["ha"] == "list"
+    see = allow({"see": none}, {"see": "light.kitchen"})["see"]
+    assert see == {**none, "rules": [["allow", "entity", "light.kitchen"]]}, "that is one by itself"
+    for ha, ext in (("all", "none"), ("none", "list")):
+        see = allow({"see": {**none, "ha": ha, "ext": ext}}, {"see": "type:light"})["see"]
+        assert (see["ha"], see["ext"]) == (ha, ext), "what somebody has chosen stays"
+
+
 @pytest.mark.parametrize(
     "by",
     [{}, {"permission": "everything"}, {"device": "disk"}, {"file": "psm_remote"},

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.13
+
+- An integration in a process of its own can read history and statistics from the database.
+- A plain function of such an integration that Home Assistant calls in a thread runs in a thread there
+  as well.
+- Allowing a group of entities by itself, such as those of one type, takes effect. Before, it was only
+  shown as allowed. If that is so for one of yours, open its permissions and choose "Chosen".
+- Helper 1.4.6, which takes over by itself.
+
 ## 0.6.12
 
 - An integration in a process of its own can read Home Assistant's record of the last voice commands,
