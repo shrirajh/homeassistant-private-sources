@@ -35,7 +35,7 @@ class House:
             case "psm_reloader/info":
                 process = {"running": True, "refused": self.refused, "turned_away": {},
                            "uses": {"see": 7.0}}  # fmt: skip
-                return {"version": "1.3.0", "active": True, "isolated": {"demo": process}}
+                return {"version": "1.3.1", "active": True, "isolated": {"demo": process}}
             case "psm_reloader/choices":
                 return {"entities": [], "areas": [], "labels": [], "extensions": []}
             case "psm_reloader/history":

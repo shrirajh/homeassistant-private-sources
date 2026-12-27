@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+- An integration that ran on another machine and was lost, by a power cut for example, could now and
+  then not be started again until Home Assistant was restarted. Other encrypted connections of Home
+  Assistant could break at the same moment. Both had one cause, which is gone.
+- Update the helper (1.3.1) on the Settings tab and restart Home Assistant once to get this.
+
 ## 0.6.0
 
 - **Airlock: integrations run in processes of their own**, unless you switch that off for one. One that hangs

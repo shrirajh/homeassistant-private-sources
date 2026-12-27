@@ -137,7 +137,7 @@ class House:
         match message["type"]:
             case "psm_reloader/info":
                 process = {"running": True, "refused": self.refused, "turned_away": {}}
-                return {"version": "1.3.0", "active": True, "isolated": {"demo": process}}
+                return {"version": "1.3.1", "active": True, "isolated": {"demo": process}}
             case "config_entries/get":
                 assert message["domain"] == "demo"
                 return [{"entry_id": i, "title": t} for i, t in self.entries.items()]

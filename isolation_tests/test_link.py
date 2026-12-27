@@ -7,18 +7,23 @@ import builtins
 import gc
 import json
 import socket
+import ssl
 import statistics
+import threading
 import traceback
 import zoneinfo
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import guest_code
 import pytest
+from isolation import agent, machines, tls
 from isolation import link as link_module
 from isolation.link import GuestLost, Link, Policy
 
-from conftest import until
+from conftest import certificate, until
 
 pytestmark = pytest.mark.asyncio
 
@@ -517,3 +522,87 @@ class Ends:
 
     def __next__(self):
         raise self.error
+
+
+# --- over TLS, when the other side is gone without a word ------------------------------------
+
+
+def _shaken(there: socket.socket, room: Path) -> ssl.SSLSocket:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(room / "there.crt", room / "there.key")
+    return context.wrap_socket(there, server_side=True)
+
+
+def _is_well(connection: ssl.SSLSocket) -> bool:
+    """It has nothing to read yet, and that is all there is to say about it."""
+    with pytest.raises(OSError) as told:
+        connection.recv(1)
+    return isinstance(told.value, ssl.SSLWantReadError)
+
+
+@pytest.fixture
+def connect(tmp_path):
+    """Two ends of a connection. Made in other threads, for that is where Home Assistant has them
+    from, and making one takes away what this is about."""
+    certificate("there", tmp_path)
+
+    def one() -> tuple[ssl.SSLSocket, ssl.SSLSocket]:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        with socket.create_server(("127.0.0.1", 0)) as listening:
+            here = socket.create_connection(listening.getsockname())
+            there, _ = listening.accept()
+        with ThreadPoolExecutor(1) as other:
+            shaking = other.submit(_shaken, there, tmp_path)
+            here, there = context.wrap_socket(here), shaking.result()
+        there.sendall(b".")
+        assert here.recv(1) == b"."
+        here.setblocking(False)
+        return here, there
+
+    yield lambda: asyncio.to_thread(one)
+    tls.forget_errors()
+
+
+@pytest.mark.parametrize("by", ["reading", "writing"])
+async def test_one_that_is_lost_takes_no_other_connection_along(connect, by) -> None:
+    """Home Assistant has others in the same thread, and so do we: the next one of the same
+    extension, for a start."""
+    (lost, there), (other, _other_there) = await connect(), await connect()
+    assert _is_well(other)
+    link = Link(lost, host=True)
+    there.shutdown(socket.SHUT_RDWR)
+    link.ping()  # to which the answer is that there is nobody
+    if by == "writing":
+        link.ping()
+        assert "Broken pipe" in link.closed
+    await until(lambda: link.closed)
+    assert _is_well(other)
+
+
+async def test_nor_does_a_machine_that_hangs_up(connect, tmp_path, monkeypatch) -> None:
+    """What is asked of one is asked in threads, and those are for everybody as well."""
+    other, _other_there = await connect()
+    agent.make_identity(tmp_path, "home-assistant")
+    gone, send = threading.Event(), agent.send
+    listening = socket.create_server(("127.0.0.1", 0))
+
+    def hang_up() -> None:
+        with _shaken(listening.accept()[0], tmp_path) as there:
+            there.shutdown(socket.SHUT_RDWR)
+        gone.set()
+
+    def send_too_late(*what) -> None:
+        gone.wait(10)
+        send(*what)
+        send(*what)
+
+    monkeypatch.setattr(agent, "send", send_too_late)
+    garage = machines.Machine(
+        tmp_path, "Garage", *listening.getsockname(), (tmp_path / "there.crt").read_text()
+    )
+    with listening, ThreadPoolExecutor(1) as there:
+        there.submit(hang_up)
+        with pytest.raises(machines.MachineError, match="Broken pipe"):
+            garage.ask({"do": "about"})
+    assert _is_well(other)

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
-from . import agent
+from . import agent, tls
 
 FOLDER: Final = "psm_remote"  # in the configuration directory
 _CONNECT: Final = 10.0
@@ -57,6 +57,7 @@ class Machine:
             agent.send(sealed, what, more)
             answer, _ = agent.receive(sealed)
         except (OSError, ValueError) as err:
+            tls.forget_errors()
             raise MachineError(f"{self.name} ({self.address}:{self.port}): {err}") from err
         if "error" in answer:
             sealed.close()
@@ -223,6 +224,7 @@ class Machines:
                                         "secret": base64.b64encode(secret).decode()})  # fmt: skip
                     answer, _ = agent.receive(sealed)
             except (OSError, ValueError) as err:
+                tls.forget_errors()
                 raise MachineError(f"{address}:{port} did not accept that: {err}") from err
             kept = {"name": name.strip(), "address": address, "port": port, "certificate": pem}
             self._path(name).write_text(json.dumps(kept, indent=2), encoding="utf-8")

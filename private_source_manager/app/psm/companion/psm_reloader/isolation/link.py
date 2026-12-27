@@ -53,6 +53,8 @@ from typing import Any, Final
 
 import msgpack
 
+from .tls import forget_errors
+
 __all__ = ["GuestLost", "Link", "Policy", "RemoteError", "is_remote"]
 
 
@@ -1962,6 +1964,8 @@ class Link:
         if self._writing:
             self._loop.remove_writer(self._sock.fileno())
         self._sock.close()
+        if self._sealed:
+            forget_errors()
         waiting, self._waiting = self._waiting, {}
         for future in waiting.values():
             if not future.done():
