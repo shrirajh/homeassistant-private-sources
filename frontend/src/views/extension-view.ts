@@ -390,9 +390,11 @@ export class ExtensionView extends Acting {
 
   /** There is nothing to decide, and what others have made is all there is to look at. */
   private renderOwn(repo: Repo, one: Overview) {
-    const others = one.flags
-      .map((f) => ({ ...f, places: f.places.filter((p) => p.package) }))
-      .filter((f) => f.places.length);
+    const from = (theirs: boolean) =>
+      one.flags
+        .map((f) => ({ ...f, places: f.places.filter((p) => !!p.package === theirs) }))
+        .filter((f) => f.places.length);
+    const [others, mine] = [from(true), from(false)];
     return html`
       <div class="card">
         <h3>It is yours</h3>
@@ -408,6 +410,16 @@ export class ExtensionView extends Acting {
             <header><h2>What stands out in the packages that it brings along</h2></header>
             <psm-flags .flags=${others}></psm-flags>
           </section>`
+        : nothing}
+      ${mine.length
+        ? html`<details class="card">
+            <summary><b>What stands out in your own code: ${mine.length === 1 ? "1 thing" : `${mine.length} things`}</b></summary>
+            <p class="hint">
+              Nothing has to be done about it. The same is looked for in every extension, and much of it is
+              ordinary. Libraries that are part of your files count as yours.
+            </p>
+            <psm-flags .flags=${mine}></psm-flags>
+          </details>`
         : nothing}
       ${undecided(one)
         ? html`<section class="card group">

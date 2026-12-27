@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.16
+
+- Your own extensions are no longer marked "Suspicious code" for what is in your own files. Their page shows
+  what stands out in there, folded up.
+- The mark says why when you point at it.
+
 ## 0.6.15
 
 - **Python packages that are new in an update** are installed when an integration inside Home Assistant is

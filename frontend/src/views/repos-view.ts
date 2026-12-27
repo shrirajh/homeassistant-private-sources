@@ -150,7 +150,10 @@ export class ReposView extends Acting {
   private renderRow(repo: Repo) {
     const one = this.all.find((o) => o.id === repo.id);
     const open = one ? undecided(one) : 0;
-    const risky = one?.flags.some((f) => ["sign-in", "psm", "obfuscated"].includes(f.name));
+    // Of somebody's own only what others have made, as on its page.
+    const risky = (one?.flags ?? []).filter(
+      (f) => ["sign-in", "psm", "obfuscated"].includes(f.name) && (!one!.own || f.places.some((p) => p.package)),
+    );
     return html`<div class="row ext"><button class="ext" @click=${() => this.go({ page: "extension", id: repo.id })}>
       <span class="grow" style="flex-basis:320px">
         <b>${one?.name ?? repo.name}</b>
@@ -167,7 +170,9 @@ export class ReposView extends Acting {
             ${one!.category === "plugin" ? "No limits: a card" : "No limits: runs inside Home Assistant"}
           </span>`
         : nothing}
-      ${risky ? html`<span class="pill warn">Suspicious code</span>` : nothing}
+      ${risky.length
+        ? html`<span class="pill warn" title=${risky.map((f) => f.means).join(". ")}>Suspicious code</span>`
+        : nothing}
       ${one?.domains.some((d) => this.errors[d]) ? html`<span class="pill warn">New errors</span>` : nothing}
       ${one?.domains.some((d) => this.uses?.extensions[d]?.unusual.length)
         ? html`<span class="pill warn">Uses more than usual</span>`
