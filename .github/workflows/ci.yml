@@ -42,20 +42,29 @@ jobs:
 
   confined:
     name: The add-on in its container, under its AppArmor profile
-    runs-on: ubuntu-latest
+    # Home Assistant runs on both kinds of processor, and each has system calls of its own.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash tools/try_confined.sh
 
   companion:
     name: Helper integration in Home Assistant
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         ha: ["2026.11.0", "stable"]
+        runner: [ubuntu-latest]
+        include:
+          - ha: stable
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Reload tests in ghcr.io/home-assistant/home-assistant:${{ matrix.ha }}

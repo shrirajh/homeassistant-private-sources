@@ -20,7 +20,8 @@ clean() {
 }
 trap clean EXIT
 
-base=$(sed -n 's/^ *amd64: *//p' "$ADDON/build.yaml")
+arch=$(uname -m | sed 's/^x86_64$/amd64/') # as the Supervisor calls it
+base=$(sed -n "s/^ *$arch: *//p" "$ADDON/build.yaml")
 docker build -q --build-arg "BUILD_FROM=$base" -t psm-try "$ADDON"
 sed "s/^profile private_source_manager /profile $NAME /" "$ADDON/apparmor.txt" > "$work/profile"
 sudo apparmor_parser --replace --skip-cache "$work/profile"
