@@ -256,8 +256,7 @@ def _grow_up(
 
 def settle_in(domain: str) -> None:
     """A copy, about to become a process of its own."""
-    with contextlib.suppress(OSError):
-        Path("/proc/self/comm").write_text(f"psm:{domain}"[:15])
+    confine.call_it(f"psm:{domain}")
     _differ()
     gc.enable()
 

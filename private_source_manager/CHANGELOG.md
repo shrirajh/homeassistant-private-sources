@@ -25,6 +25,11 @@
   An automatic update that brings something like that along waits for you.
 - **All Python packages are read,** also those that are only needed by others, and the versions that
   were read are the ones that get installed.
+- **Compiled code is a permission,** by package, for nobody can read it. Linux does not run any that you
+  have not allowed. The review shows what it calls and whether there is a source, and an AI gets both.
+- **Data that is code:** what stored data in Python's pickle format may call while it is loaded is
+  limited to plain data. Compiled Python that a package brings along is thrown away and made anew from
+  the text that everybody reads.
 - **Porthole: an AI can read the code** before you install or update something, if you name a server for that
   (Settings), which can be one of your own. It can only read and report. Its notes are shown next to
   the permission and the line that they are about. It decides nothing and takes nothing back.

@@ -376,7 +376,9 @@ export type NamedShare =
   | "actions"
   | "starts"
   | "hears"
-  | "topics";
+  | "topics"
+  | "native"
+  | "loads";
 
 export interface Shares {
   /** From the configuration folder, or whole for others. */
@@ -397,6 +399,11 @@ export interface Shares {
   hears: string[];
   /** MQTT topics, with + and #. */
   topics: string[];
+  /** Packages whose compiled code runs, "its own files" for that of the extension itself, and "in
+   * memory" for what is put together there. */
+  native: string[];
+  /** What stored data may call while it is loaded, by its place in Python. */
+  loads: string[];
 }
 
 /** What it wanted and was not given, by what would allow it. */
@@ -457,6 +464,8 @@ export interface Review {
     uploaded: string | null;
     /** Who asks for it, unless it is the extension itself. */
     by?: string[];
+    /** Home Assistant has it already, so it is not installed. */
+    there: boolean;
   }[];
   suggested: Access;
   asks_for_more: string[];

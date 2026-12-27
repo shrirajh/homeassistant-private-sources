@@ -25,9 +25,9 @@ FLAGS: Final[dict[str, str]] = {
     "talks-to-ai": "Has text in it that is meant for an AI or a reviewer, and not for people",
     "starts-with-python": "Runs by itself whenever Python starts, whoever starts it",
     "runs-on-install": "Runs code of its own while it is installed",
-    "native-code": "Comes with compiled code or calls some, which cannot be read here",
+    "native-code": "Comes with compiled code or calls some, which nobody can read",
     "runs-text": "Runs code that it has put together",
-    "loads-objects": "Loads data in a form that can run code while it is read",
+    "loads-objects": "Loads data in a form that can run code while it is read, such as pickle",
     "reaches-around": "Reaches into Python itself, around what it was given",
     "opens-doors": "Opens locks or doors, or switches alarms off",
     "tells-others": "Reads something about your home, and sends something to a server",
@@ -122,9 +122,6 @@ _AROUND: Final = frozenset(
 )  # fmt: skip
 #: Files that Python looks for by these names, and runs before anything else.
 AT_START: Final = re.compile(r"(?:^|/)(?:[^/]+\.pth|sitecustomize\.py|usercustomize\.py)$")
-#: Compiled, for one kind of machine or for all.
-COMPILED: Final = (".so", ".pyd", ".pyc", ".pyo", ".dll", ".dylib", ".a", ".o", ".wasm", ".node",
-                   ".exe", ".bin", ".jar")  # fmt: skip
 _OF_OURS = re.compile(r"_psm_|psm_reloader|psm_isolated|private_source_manager")
 _NOW: Final = ("now", "utcnow", "today", "time", "time_ns")
 _MACHINE: Final = frozenset(
@@ -136,8 +133,6 @@ def read_name(name: str, tell: Tell) -> None:
     """What a file says by being there."""
     if AT_START.search(name):
         tell("flags", "starts-with-python", name)
-    if name.endswith(COMPILED) and "__pycache__" not in name:
-        tell("flags", "native-code", f"{name} (compiled)")
 
 
 def read_text(text: str, name: str, tell: Tell) -> None:

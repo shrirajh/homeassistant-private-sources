@@ -122,7 +122,8 @@ async def test_what_a_file_says_by_being_there(tmp_path: Path) -> None:
     for name in ("lib/fast.cpython-314-x86_64-linux-musl.so", "start.pth", "sitecustomize.py"):
         (folder / name).write_text("")
     found = await flags(folder, "")
-    assert found["native-code"] == ["lib/fast.cpython-314-x86_64-linux-musl.so (compiled)"]
+    where = "lib/fast.cpython-314-x86_64-linux-musl.so"
+    assert found["native-code"] == [f"{where} (compiled, for Linux)"]
     assert sorted(found["starts-with-python"]) == ["sitecustomize.py", "start.pth"]
 
 
@@ -150,17 +151,20 @@ def test_the_file_that_is_read_is_the_one_that_is_installed(tmp_path: Path, monk
                      "-cp310-abi3-musllinux_1_2_aarch64.whl", "-py3-none-any.whl", ".tar.gz"]  # fmt: skip
 
 
-def test_of_an_archive_the_names_are_kept_and_no_way_out(tmp_path: Path) -> None:
+def test_of_an_archive_it_is_code_that_is_kept_and_no_way_out(tmp_path: Path) -> None:
     with zipfile.ZipFile(tmp_path / "x.whl", "w") as wheel:
         for name in ("lib/a.py", "lib/b.so", "evil.pth", "../../out.pth", "/abs.py", "lib/c.txt"):
             wheel.writestr(name, "import os")
+        wheel.writestr("lib/picture.png", b"\x7fELF")
     target = tmp_path / "a/b/there"
     target.mkdir(parents=True)
     _unpack((tmp_path / "x.whl").read_bytes(), "x.whl", target)
     there = {
         p.relative_to(target).as_posix(): p.read_text() for p in target.rglob("*") if p.is_file()
     }
-    assert there == {"lib/a.py": "import os", "lib/b.so": "", "evil.pth": "import os"}
+    assert there == {"lib/picture.png": "\x7fELF"} | dict.fromkeys(
+        ("lib/a.py", "lib/b.so", "evil.pth"), "import os"
+    )
     assert not list(tmp_path.rglob("out.pth"))
 
 

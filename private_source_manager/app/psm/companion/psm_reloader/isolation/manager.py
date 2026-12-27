@@ -109,6 +109,7 @@ class Manager:
         extension.history = self.history
         extension.machine = settings.get("machine")
         extension.read = settings.get("read") or {}
+        extension.compiled = settings.get("compiled") or {}
         return extension
 
     async def async_renew(self, domain: str, forget: Any) -> list[ConfigEntry] | None:

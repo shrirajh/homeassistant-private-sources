@@ -64,6 +64,8 @@ _RULES: Final = {
 #: Where files are that are the user's. The same as the helper has.
 _FOLDERS: Final = ("/media", "/share", "/ssl", "/addon_configs", "/backup")
 _INTEGRATION = re.compile(r"[a-z0-9_]+")
+#: What of ``native`` is in none of its packages. The same words as the helper has.
+ITSELF, IN_MEMORY = "its own files", "in memory"
 #: The shares that are lists of names, with what a name in there has to look like.
 _NAMES: Final = {
     "secrets": re.compile(r"[^\s:#][^\n:#]*"),
@@ -74,11 +76,13 @@ _NAMES: Final = {
     "starts": re.compile(r"(?:script|scene|automation)\.[a-z0-9_]+|(?:event|tag):\S[^\n]{0,250}"),
     "hears": re.compile(r"\S[^\n]{0,250}"),
     "topics": re.compile(r"[^\s\0][^\n\0]{0,250}"),
+    "native": re.compile(rf"{ITSELF}|{IN_MEMORY}|[a-z0-9]+(?:-[a-z0-9]+)*"),
+    "loads": re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"),
 }
 #: What one of them is called where a single one is asked for.
 _ONE: Final = {"secret": "secrets", "storage": "storage", "integration": "integrations",
                "call": "calls", "action": "actions", "start": "starts", "hear": "hears",
-               "topic": "topics"}  # fmt: skip
+               "topic": "topics", "native": "native", "load": "loads"}  # fmt: skip
 #: Endings of files that nobody runs or takes orders from.
 _NO_ORDERS: Final = frozenset(
     {".bin", ".bmp", ".csv", ".db", ".flac", ".gif", ".gz", ".ico", ".jpeg", ".jpg", ".log", ".mkv",
@@ -281,6 +285,12 @@ def opens(by: dict[str, Any]) -> str | None:
             f"{name.partition(':')[2]} of Home Assistant, which nobody has reviewed yet. It runs "
             "with Home Assistant's own rights, so this is as good as running inside it"
         )
+    if by.get("native") == IN_MEMORY:
+        return "Putting machine code together in memory and running it, which nobody can read"
+    if name := by.get("native"):
+        return f"Running the compiled code of {name}, which nobody can read"
+    if name := by.get("load"):
+        return f"Calling {name} because stored data says so"
     if name := by.get("storage"):
         return f"What is stored as {name}, to read and to change"
     if by.get("secret"):

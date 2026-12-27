@@ -288,6 +288,8 @@ export class ReviewView extends Acting {
     const shares: Record<string, string[]> = {
       scripts: d.shares.starts,
       mqtt: d.shares.topics,
+      native: d.shares.native,
+      loads: d.shares.loads,
       secrets: [...d.shares.secrets, ...d.shares.storage],
       others: d.shares.integrations,
       unreviewed: [...d.shares.actions, ...d.shares.calls],
@@ -383,6 +385,7 @@ export class ReviewView extends Acting {
               (p) => html`<div class="part">
                 ${p.name} ${p.version ?? "(any version)"}
                 <span class="hint">
+                  ${p.there ? "Home Assistant has it already;" : ""}
                   ${p.by?.length ? `for ${p.by.join(", ")};` : ""} ${p.uploaded ? `uploaded ${new Date(p.uploaded).toLocaleDateString()}` : ""} ${p.problem ?? ""}
                 </span>
               </div>`,

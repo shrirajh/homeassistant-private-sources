@@ -14,7 +14,11 @@ export function placeText(place: Place): string {
 }
 
 /** Whether there is a line to go to. */
-const canShow = (place: Place) => /\.(py|m?js|html?|json|ya?ml|css|svg|toml|txt|ts)$/i.test(place.file);
+/** Of compiled files there is what could be read off them. Those are known by why they are named. */
+const canShow = (place: Place) =>
+  /\.(py|m?js|html?|json|ya?ml|css|svg|toml|txt|ts)$/i.test(place.file) ||
+  place.file.startsWith("source/") ||
+  /^(compiled|starts programs|opens connections|loads more code|runs Python|looks into)/.test(place.why ?? "");
 
 /** Where it is, each a way to the code. */
 export function renderPlaces(places: Place[] | undefined, show: (place: Place) => void) {
@@ -270,7 +274,7 @@ export class CodeDialog extends LitElement {
 const RISKY = new Set([
   "sign-in", "psm", "hidden-text", "talks-to-ai", "obfuscated", "starts-with-python",
   "past-its-permissions", "changes-code", "runs-text", "loads-code", "opens-doors", "listens-in",
-  "tried-protected", "talks-aside",
+  "tried-protected", "talks-aside", "hidden-code", "packed-code", "native-no-source", "native-reaches", "loads-objects",
 ]);
 
 /** What stands out in its code, and in what it has tried. */

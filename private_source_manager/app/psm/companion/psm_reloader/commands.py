@@ -6,7 +6,9 @@ others are there."""
 from __future__ import annotations
 
 import contextlib
+import importlib.metadata
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,7 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_info, ws_choices, ws_history, ws_reload, ws_stop, ws_certificates,
                     ws_release_from_hacs, ws_machines, ws_pair, ws_forget_machine,
-                    ws_usage):  # fmt: skip
+                    ws_usage, ws_packages):  # fmt: skip
         websocket_api.async_register_command(hass, command)
 
 
@@ -67,6 +69,26 @@ async def ws_usage(
     """What each extension takes of the machine. The add-on asks this every few minutes."""
     manager: Manager | None = hass.data.get(DOMAIN, {}).get("manager")
     connection.send_result(msg["id"], await manager.async_usage(msg["disk"]) if manager else None)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/packages"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_packages(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The Python packages that Home Assistant has. An extension gets these and no others of them,
+    so whoever reads what comes along with one has to know."""
+
+    def find() -> dict[str, str]:
+        found = {}
+        for one in importlib.metadata.distributions():
+            with contextlib.suppress(KeyError, TypeError):
+                name = re.sub(r"[-_.]+", "-", one.metadata["Name"]).lower()
+                found.setdefault(name, one.version)  # the first one is the one that is imported
+        return found
+
+    connection.send_result(msg["id"], await hass.async_add_executor_job(find))
 
 
 def _review() -> dict[str, Any] | None:

@@ -37,7 +37,8 @@ from typing import Any, Final
 
 from . import access as allowed
 from . import confine, gate, network, nursery, usage
-from .packages import Packages, install_apart
+from .packages import Packages, install_apart, its_own
+from .packages import compiled as compiled_in
 from .rooms import furnish, the_socket
 
 PORT: Final = 8127
@@ -445,6 +446,7 @@ class Agent:
         access: dict[str, Any], wanted: list[str], requirements: list[str], home_assistant: str,
         authorities: list[str] | None = None, time_zone: str = "UTC",
         known: dict[str, Any] | None = None, read: dict[str, str] | None = None,
+        compiled: dict[str, str] | None = None,
     ) -> None:  # fmt: skip
         """Become the process of an extension. Does not return."""
         from homeassistant.const import __version__
@@ -511,6 +513,10 @@ class Agent:
         limits["hidden"] += [str(self._data / n) for n in _OURS]
         limits["siblings"] = [[str(p.parent), str(p)] for p in (own, packages.folder)]
         limits["reads"] = [str(packages.folder)]
+        code_at = Path(config, inside, "custom_components", domain)
+        limits |= allowed.compiled(
+            access, compiled_in(packages.folder) | its_own(code_at, compiled or {})
+        )
         self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))
         environment = _trusting(room, authorities or [])
         missing = confine.confine(str(room), limits, apart=True)

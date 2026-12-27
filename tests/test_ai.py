@@ -426,10 +426,15 @@ class Watched:
         await self.client.patch(f"/api/repos/{self.rid}", json={"auto_update": True})
         assert (await self.client.post(f"/api/repos/{self.rid}/install")).status == 200
 
-    async def check(self) -> dict[str, Any]:
-        """Goes on when all that comes of it by itself has come."""
+    async def check(self, model: Model | None = None) -> dict[str, Any]:
+        """Goes on when all that comes of it by itself has come. ``model`` does not get to an end
+        before this has been looked at."""
+        if model is not None:
+            model.wait = asyncio.Event()
         said = await (await self.client.post("/api/updates/check")).json()
         self.before = await self.version()
+        if model is not None:
+            model.wait.set()
         async with asyncio.timeout(60):
             while going := list(self.client.app[UPDATER]._following.values()):
                 await asyncio.gather(*going)
@@ -463,7 +468,7 @@ async def test_an_update_that_nobody_watches_is_read_first(watched: Watched, mod
     assert kept["always"], "unless somebody says otherwise"
 
     release(watched.folder, "v1.1.0", code(GO.format(2)))
-    said = await watched.check()
+    said = await watched.check(model)
     # A part that nobody can read was there before.
     assert len(said["reading"]) == 1 and said["reading"][0].endswith("/demo v1.1.0")
     assert (said["upgraded"], said["updates"], said["asking"]) == ([], [], {})
@@ -609,7 +614,7 @@ async def test_what_can_be_installed_is_read_first(watched: Watched, model: Mode
     release(watched.folder, "v1.2.0", code(GO.format(2)))
     await watched.client.put("/api/ai", json={"url": model.url})
     model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
-    said = await watched.check()
+    said = await watched.check(model)
     assert said["reading"] and said["held_back"] and await watched.version() == "v1.1.0"
     second = ["return 2" in json.dumps(said["messages"]) for _, said in model.asked]
     first = second.index(True)

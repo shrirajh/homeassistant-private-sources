@@ -8,6 +8,10 @@ that nothing ordinary makes. What an extension ordinarily does with files goes o
 configuration directory to write in, and that is one of its own. In the one that everybody shares is
 what Home Assistant takes its orders from.
 
+Code for the machine nobody can read. So of that it runs what came with Home Assistant, and what
+somebody has allowed by name: whatever else it brings along, fetches or writes is data for the
+system, and so is what it puts together in memory. Python is no part of this. It can be read.
+
 This is no protection from a page. What an extension puts into Home Assistant's frontend runs in the
 browser of whoever looks at it, with their rights.
 
@@ -42,6 +46,7 @@ class NotHeld(RuntimeError):
 
 
 _MS_NOSUID, _MS_NODEV, _MS_NOEXEC = 2, 4, 8
+_ATTR_RDONLY, _ATTR_NOEXEC = 1, 8
 _MS_BIND, _MS_REC, _MS_PRIVATE = 4096, 16384, 1 << 18
 _AT_FDCWD, _AT_RECURSIVE, _AT_EMPTY_PATH = -100, 0x8000, 0x1000
 _NEWNS, _NEWIPC, _NEWPID = 0x20000, 0x8000000, 0x20000000
@@ -69,6 +74,7 @@ _REFUSED: Final = {
         "reboot": 169, "swapon": 167, "swapoff": 168, "acct": 163, "quotactl": 179,
         "settimeofday": 164, "clock_settime": 227, "clock_adjtime": 305, "sethostname": 170,
         "setdomainname": 171, "iopl": 172, "ioperm": 173, "io_uring_setup": 425,
+        "modify_ldt": 154, "uselib": 134,
     },
     "aarch64": {
         "ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271, "mount": 40,
@@ -82,6 +88,17 @@ _REFUSED: Final = {
         "setdomainname": 162, "io_uring_setup": 425,
     },
 }  # fmt: skip
+#: What makes memory with code in it out of memory with data, and where that can be seen.
+_MAKES_CODE: Final = {
+    "x86_64": {"mmap": 9, "mprotect": 10, "pkey_mprotect": 329, "shmat": 30, "personality": 135,
+               "memfd_create": 319, "memfd_secret": 447},
+    "aarch64": {"mmap": 222, "mprotect": 226, "pkey_mprotect": 288, "shmat": 196,
+                "personality": 92, "memfd_create": 279, "memfd_secret": 447},
+}  # fmt: skip
+_PROT_EXEC, _MAP_ANONYMOUS, _SHM_EXEC, _READ_IMPLIES_EXEC = 4, 0x20, 0o100000, 0x400000
+_JUST_ASKS: Final = 0xFFFFFFFF
+#: On x86, the same calls once more by other numbers, for programs that nobody has.
+_X32: Final = 0x40000000
 _ARCH: Final = {"x86_64": (0xC000003E, 56), "aarch64": (0xC00000B7, 220)}  # audit number, clone
 _CLONE3: Final = 435
 _NEW_ANYTHING: Final = 0x7E020000  # every CLONE_NEW* there is, bar the one that is a signal number
@@ -97,6 +114,11 @@ def _call(name: str, *args: Any) -> int:
 def system_call(number: int, *args: Any) -> int:
     numbers = [ctypes.c_long(a) if isinstance(a, int) else a for a in (number, *args)]
     return _call("syscall", *numbers)
+
+
+def call_it(name: str) -> None:
+    """This process, in lists of processes."""
+    _libc.prctl(15, name.encode()[:15], 0, 0, 0)
 
 
 def hold(pid: int) -> int:
@@ -185,14 +207,51 @@ def hidden(limits: dict[str, Any]) -> list[str]:
         path for folder, own in limits.get("siblings", ()) for path in each([f"{folder}/*"])
         if path != own
     ]  # fmt: skip
-    return sorted({*each(limits["hidden"]), *others})
+    return sorted({*each(limits["hidden"]), *limits.get("gone", ()), *others})
+
+
+def _change_mount(path: str, on: int, off: int, *, below: bool = False) -> None:
+    """Of a mount, and not of what it shows."""
+    change = struct.pack("QQQQ", on, off, 0, 0)
+    flags = _AT_RECURSIVE if below else 0
+    system_call(_SYS_MOUNT_SETATTR, _AT_FDCWD, path.encode(), flags, change, len(change))
 
 
 def _allow_writing(path: str, allowed: bool, *, below: bool = False) -> None:
-    """Of a mount, and not of what it shows."""
-    change = struct.pack("QQQQ", 0 if allowed else 1, 1 if allowed else 0, 0, 0)
-    flags = _AT_RECURSIVE if below else 0
-    system_call(_SYS_MOUNT_SETATTR, _AT_FDCWD, path.encode(), flags, change, len(change))
+    """Nothing in there runs either way, unless ``_let_run`` says so afterwards."""
+    on, off = (0, _ATTR_RDONLY) if allowed else (_ATTR_RDONLY, 0)
+    _change_mount(path, on | _ATTR_NOEXEC, off, below=below)
+
+
+def _programs() -> set[str]:
+    """The mounts with Python and the system's own programs and libraries. They cannot be written
+    to, and what an extension has on one of them has a mount of its own."""
+    lines = Path("/proc/self/mountinfo").read_text().splitlines()
+    mounts = {line.split()[4].encode().decode("unicode_escape") for line in lines}
+    found = set()
+    for path in ("/usr", "/bin", "/sbin", "/lib", "/lib64", sys.prefix, sys.base_prefix,
+                 sys.executable, struct.__file__, ctypes.__file__):  # fmt: skip
+        if os.path.exists(path):
+            at = Path(os.path.realpath(path))
+            found.add(next(str(p) for p in (at, *at.parents) if str(p) in mounts))
+    return found
+
+
+def _let_run(paths: list[str]) -> None:
+    """Single files, each as it is now: they cannot be changed as long as they can be run."""
+    how = struct.pack("QQQ", os.O_PATH | os.O_CLOEXEC, 0, NO_LINKS)
+    for path in paths:
+        try:
+            found = system_call(SYS_OPENAT2, _AT_FDCWD, path.encode(), how, len(how))
+        except FileNotFoundError:
+            continue
+        try:
+            tree = _hold("", found)
+            system_call(_SYS_MOVE_MOUNT, tree, b"", _AT_FDCWD, path.encode(), 4)
+            os.close(tree)
+        finally:
+            os.close(found)
+        _change_mount(path, _ATTR_RDONLY, _ATTR_NOEXEC)
 
 
 def _cover(path: str, room: str, limits: dict[str, Any], picked: dict[str, str]) -> None:
@@ -333,7 +392,8 @@ def _arrange_devices(patterns: list[str]) -> None:
         os.mkdir(f"/dev/{name}")
     _mount("devpts", "/dev/pts", "devpts", _MS_NOSUID | _MS_NOEXEC, "newinstance,ptmxmode=0666")
     # This is memory, and as much as a container has. Without a limit it would be half of all.
-    _mount("tmpfs", "/dev/shm", "tmpfs", _MS_NOSUID | _MS_NODEV, "mode=1777,size=64m")  # noqa: S108
+    flags = _MS_NOSUID | _MS_NODEV | _MS_NOEXEC
+    _mount("tmpfs", "/dev/shm", "tmpfs", flags, "mode=1777,size=64m")  # noqa: S108
     for name, target in (("ptmx", "pts/ptmx"), ("fd", "/proc/self/fd"), ("stdin", "fd/0"),
                          ("stdout", "fd/1"), ("stderr", "fd/2")):  # fmt: skip
         os.symlink(target, f"/dev/{name}")
@@ -383,7 +443,10 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
     held, picked = _hold_all(limits), _picked(limits, room)
     _give_folders(room, limits)
     writable = [p for p in each([*limits["writable"], *_PASSING]) if os.access(p, os.W_OK)]
+    programs = _programs()
     _allow_writing("/", False, below=True)
+    for path in programs:
+        _change_mount(path, 0, _ATTR_NOEXEC)
     for path in writable:
         _keep(path, writable=True)
     # These may be below one of those. Of our folder it gets one part, for what covers things is in
@@ -400,15 +463,20 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
         _allow_writing(home, True)
     for path in each(limits["readonly"]):
         _keep(path, writable=False)
-    for path in each(limits["own"]):
+    own = each(limits["own"])
+    for path in own:
         _keep(path, writable=True)
+    _let_run(limits.get("runs") or [])
+    for path in own:
         # Some know their folder by where Home Assistant has it, and stand-ins are of no use here.
         if os.path.isdir(usual := limits["place"]) and usual != path:
-            _mount(path, usual, None, _MS_BIND)
-            _allow_writing(usual, True)
+            _mount(path, usual, None, _MS_BIND | _MS_REC)
+            _change_mount(usual, _ATTR_NOEXEC, _ATTR_RDONLY)
 
     _arrange_devices(limits["devices"])
     _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
+    # Among other things a process could write over its own code there.
+    _allow_writing("/proc", False)
     for path in filter(os.path.exists, _KERNEL):
         _keep(path, writable=False)
     for path in [*hidden(limits), *each(list(_KERNELS_OWN))]:
@@ -475,22 +543,47 @@ def _drop_capabilities(keep: list[str]) -> None:
     _call("capset", header, data)
 
 
-def _filter_calls() -> bool:
+def _makes_code(machine: str, refuse: int, allow: int) -> list[tuple[int, int, int, int]]:
+    """No memory that is data becomes code. Libraries that are allowed are files, and stay so."""
+    load, equal, bits, answer = 0x20, 0x15, 0x45, 0x06
+    number = _MAKES_CODE[machine]
+    protects, flags = 32, 40  # where the third and the fourth argument are
+    lines = []
+
+    def of(call: str, *checks: tuple[int, int, int, int]) -> None:
+        lines.extend([(equal, 0, len(checks) + 1, number[call]), *checks, (answer, 0, 0, allow)])
+
+    of("mmap", (load, 0, 0, protects), (bits, 0, 3, _PROT_EXEC), (load, 0, 0, flags),
+       (bits, 0, 1, _MAP_ANONYMOUS), (answer, 0, 0, refuse))  # fmt: skip
+    for call in ("mprotect", "pkey_mprotect"):
+        of(call, (load, 0, 0, protects), (bits, 0, 1, _PROT_EXEC), (answer, 0, 0, refuse))
+    of("shmat", (load, 0, 0, protects), (bits, 0, 1, _SHM_EXEC), (answer, 0, 0, refuse))
+    of("personality", (load, 0, 0, 16), (equal, 2, 0, _JUST_ASKS), (bits, 0, 1, _READ_IMPLIES_EXEC),
+       (answer, 0, 0, refuse))  # fmt: skip
+    for call in ("memfd_create", "memfd_secret"):
+        lines.extend([(equal, 0, 1, number[call]), (answer, 0, 0, refuse)])
+    return lines
+
+
+def _filter_calls(*, in_memory: bool = False) -> bool:
+    """``in_memory``: whether it may put code together there, as somebody has allowed."""
     machine = platform.machine()
     if machine not in _REFUSED:
         return False
     audit, clone = _ARCH[machine]
-    load, equal, bits, answer = 0x20, 0x15, 0x45, 0x06
+    load, equal, bits, answer, at_least = 0x20, 0x15, 0x45, 0x06, 0x35
     allow, refuse, unknown = 0x7FFF0000, 0x00050000 | 1, 0x00050000 | 38
     refused = sorted(set(_REFUSED[machine].values()))
     program = [
         (load, 0, 0, 4), (equal, 1, 0, audit), (answer, 0, 0, 0x80000000),
-        (load, 0, 0, 0),
+        (load, 0, 0, 0), (at_least, 0, 1, _X32), (answer, 0, 0, unknown),
         # Its flags cannot be looked at, so there is none, and libraries take the older one.
         (equal, 0, 1, _CLONE3), (answer, 0, 0, unknown),
     ]  # fmt: skip
     for number in refused:
         program += [(equal, 0, 1, number), (answer, 0, 0, refuse)]
+    if not in_memory:
+        program += _makes_code(machine, refuse, allow)
     program += [
         (equal, 0, 3, clone), (load, 0, 0, 16), (bits, 0, 1, _NEW_ANYTHING), (answer, 0, 0, refuse),
         (answer, 0, 0, allow),
@@ -529,7 +622,7 @@ def confine(room: str, limits: dict[str, Any], *, apart: bool, files: int = 4096
         missing.append(f"capabilities stay ({err})")
     if _libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
         missing.append("may gain privileges")
-    if not _filter_calls():
+    if not _filter_calls(in_memory=bool(limits.get("in_memory"))):
         missing.append("system calls are not filtered")
     if missing and not limits.get("unheld"):
         raise NotHeld(missing)

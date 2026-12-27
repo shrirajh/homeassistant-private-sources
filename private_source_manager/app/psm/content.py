@@ -150,8 +150,10 @@ def detect(files: Sequence[str], manifest: HacsManifest | None = None) -> Catego
 
 
 def _walk(root: Path) -> Iterator[Path]:
+    """Without what Python makes of its text. It runs that in place of the text, which is what
+    everybody reads, and makes it by itself."""
     for path in sorted(root.rglob("*")):
-        if path.is_file():
+        if path.is_file() and "__pycache__" not in path.relative_to(root).parts:
             yield path
 
 

@@ -9,6 +9,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import sys
@@ -32,10 +33,12 @@ from .link import GuestLost, Link, _find
 from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
 from .names import Names, servers
+from .notice import LOAD, RUN
 from .nursery import Nursery, NurseryError, Worker
 from .objects import Reach, Refusals, integration_in, kinds
-from .packages import PATIENCE, Packages, constraints
+from .packages import IN_MEMORY, ITSELF, PATIENCE, Packages, compiled, constraints, its_own
 from .packages import limits as limits_to_install
+from .pickled import can_be_allowed
 from .radio import Radio
 from .rooms import Room
 from .shared import STORED, importable, kept_by, read_again, teach, together
@@ -118,6 +121,8 @@ class Extension:
         self._remote = remote
         #: The versions of its packages that somebody could look at before this was installed.
         self.read: dict[str, str] = {}
+        #: Its own compiled files, with what they were when they were installed.
+        self.compiled: dict[str, str] = {}
         #: Those that there are now, by the name.
         self.installed: dict[str, str] = {}
         #: What the process finds in its environment besides ours. May leave files in the
@@ -157,7 +162,7 @@ class Extension:
         self._deaths = 0
         #: What it wanted and was not given, since it was started.
         self.refusals = Refusals()
-        self._reported: set[tuple[str, bool]] = set()
+        self._reported: set[tuple[str, bool | str]] = set()
         #: States that it has set without there being an entity, and when it last made use of what
         #: it was allowed.
         self._made: set[str] = set()
@@ -334,9 +339,11 @@ class Extension:
             table.forget(address)
 
     @callback
-    def _missed(self, path: str, write: bool) -> None:
+    def _missed(self, path: str, write: bool | str) -> None:
         """Its process says that it was about to open something that it will not get. It may say
         what it likes, and as often."""
+        if write in (RUN, LOAD):
+            return self._not_run(path, write)
         if not isinstance(path, str) or len(self._reported) >= _REPORTS or (
             (path, bool(write)) in self._reported
         ):  # fmt: skip
@@ -356,6 +363,24 @@ class Extension:
                 self.refusals.add(*found)
 
         self.hass.async_create_background_task(note(), f"psm-missed-{self.domain}")
+
+    def _not_run(self, name: Any, how: str) -> None:
+        """Compiled code that nobody has allowed, by whose it is. Or what stored data has named."""
+        if not isinstance(name, str) or len(name) > 200 or len(self._reported) >= _REPORTS or (
+            (name, how) in self._reported
+        ):  # fmt: skip
+            return
+        if how == RUN and (
+            name in (ITSELF, IN_MEMORY) or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
+        ):
+            what = "putting code together" if name == IN_MEMORY else "running the compiled code of"
+            self.refusals.add(f"{what} {name}", {"native": name})
+        elif how == LOAD and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", name):
+            by = {"load": name} if can_be_allowed(name) else {}
+            self.refusals.add(f"loading data that calls {name}", by)
+        else:
+            return
+        self._reported.add((name, how))
 
     def state(self) -> dict[str, Any]:
         """The memory it has, and where it wanted to connect to and was not let. Not on the loop,
@@ -451,6 +476,8 @@ class Extension:
             allowed.settle_folder(self.access, config, self.domain)
             limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
             limits |= {"reads": [packages], "siblings": [[str(Path(packages).parent), packages]]}
+            unread = compiled(Path(packages)) | its_own(Path(own), self.compiled)
+            limits |= allowed.compiled(self.access, unread)
             self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
             return limits, allowed.environment(self.access) | self._environment(Path(room))
 
@@ -493,7 +520,7 @@ class Extension:
                 wanted=[*self._remote, *allowed.remote(self.access)], room=room,
                 authorities=authorities,
                 time_zone=os.environ.get("TZ") or self.hass.config.time_zone, known=known,
-                read=self.read,
+                read=self.read, compiled=self.compiled,
             )  # fmt: skip
         except MachineError as err:
             raise GuestLost(f"{self.domain} could not be started: {err}") from err

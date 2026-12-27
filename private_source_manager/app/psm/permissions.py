@@ -13,7 +13,7 @@ from typing import Any, Final
 
 from .access import DEVICES, allows_host, given, name_of, opens, takes_orders
 from .review import Review
-from .sources import Place
+from .sources import MADE_OF, Place
 
 GROUPS: Final = (
     ("all", "As powerful as Home Assistant or you"),
@@ -136,6 +136,17 @@ ALL: Final = (
         kind="files", share="files",
     ),
     Permission(
+        "loads", "data", "Stored data that calls something",
+        "What data in Python's own format, pickle, may call while it is loaded", "", "names",
+        "loads",
+    ),
+    Permission(
+        "native", "hw", "Compiled code",
+        "By package. What came with Home Assistant is no part of this",
+        "Nobody can read what it does. It is held to everything else here all the same.",
+        "names", "native",
+    ),
+    Permission(
         "devices", "hw", "Devices of the machine", "Serial ports, cameras, USB, graphics",
         kind="devices",
     ),
@@ -155,7 +166,8 @@ BY_ID: Final = {p.ident: p for p in ALL}
 _BELONGS: Final = {
     "see": "see", "hear": "see", "control": "control", "file": "files", "change": "files",
     "secret": "secrets", "storage": "secrets", "integration": "others", "action": "unreviewed",
-    "call": "unreviewed", "start": "scripts", "topic": "mqtt",
+    "call": "unreviewed", "start": "scripts", "topic": "mqtt", "native": "native",
+    "load": "loads",
 }  # fmt: skip
 #: Entities by the kind that has to be named. See isolation/sight.py of the helper.
 _SENSITIVE: Final = {
@@ -164,7 +176,8 @@ _SENSITIVE: Final = {
 }  # fmt: skip
 #: Those that a review does not suggest to allow.
 _RATHER_NOT: Final = frozenset({p.ident for p in ALL if p.group == "all"} | {
-    "scripts", "assistant", "secrets", "others", "dbus", "raw_network"})  # fmt: skip
+    "scripts", "assistant", "secrets", "others", "dbus", "raw_network", "native",
+    "loads"})  # fmt: skip
 
 
 def _is_near(host: str) -> bool:
@@ -230,7 +243,7 @@ def wants(review: Review) -> list[Want]:
     for does in ("see", "control"):
         found += [Want({does: n}, "", p) for n, p in review.of(does).items()]
     for kind, one in (("integrations", "integration"), ("actions", "action"),
-                      ("starts", "start"), ("topics", "topic")):  # fmt: skip
+                      ("starts", "start"), ("topics", "topic"), ("native", "native")):  # fmt: skip
         found += [Want({one: n}, "", p) for n, p in review.of(kind).items()]
     found += _network(review)
     order = {p.ident: at for at, p in enumerate(ALL)}
@@ -292,12 +305,15 @@ def open_ones(
 
 #: Seldom there for a good reason, and no permission holds it.
 _ODD: Final = frozenset(
-    {"changes-code", "hidden-text", "listens-in", "loads-code", "obfuscated", "opens-doors",
-     "past-its-permissions", "psm", "runs-text", "sign-in", "starts-with-python", "talks-aside",
-     "talks-to-ai"}
+    {"changes-code", "hidden-code", "hidden-text", "listens-in", "loads-code", "loads-objects",
+     "native-code", "native-no-source", "native-reaches", "obfuscated", "opens-doors",
+     "packed-code", "past-its-permissions", "psm", "runs-text", "sign-in", "starts-with-python",
+     "talks-aside", "talks-to-ai"}
 )  # fmt: skip
 #: Libraries have reasons for most of that.
-_ODD_IN_PACKAGES: Final = frozenset({"starts-with-python"})
+_ODD_IN_PACKAGES: Final = frozenset(
+    {"hidden-code", "native-reaches", "packed-code", "starts-with-python"}
+)
 
 
 def asks_for_more(
@@ -359,11 +375,18 @@ def alarms(before: Review | None, after: Review) -> list[str]:
     found = []
     for flag in Review({"flags": new}).as_dict()["flags"]:
         for place in flag["places"]:
+            if place["file"].startswith(f"{MADE_OF}/"):
+                continue  # what counts is what the compiled file says
             if flag["name"] in (_ODD_IN_PACKAGES if place["package"] else _ODD):
                 where = " ".join(filter(None, (place["package"], place["file"])))
                 found.append(f"New in its code: {flag['means']} ({where})")
                 break
-    return found
+    known = before.of("native") if before is not None else ()
+    return found + [
+        f"New: compiled code of {name}, which nobody can read"
+        for name in sorted(after.of("native"))
+        if name not in known
+    ]
 
 
 def what_changed(before: Review, after: Review) -> dict[str, Any]:
@@ -415,6 +438,10 @@ def _items(ident: str, access: dict[str, Any]) -> tuple[bool, list[dict[str, Any
             return ident in permissions, listed("secrets", "secret") + listed("storage", "storage")
         case "others":
             return False, listed("integrations", "integration")
+        case "native":
+            return False, listed("native", "native")
+        case "loads":
+            return False, listed("loads", "load")
         case "unreviewed":
             return False, listed("actions", "action") + listed("calls", "call")
         case "files":

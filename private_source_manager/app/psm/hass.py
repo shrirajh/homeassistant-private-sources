@@ -129,6 +129,15 @@ class HomeAssistant:
                 return True
         return False
 
+    async def packages(self) -> dict[str, str]:
+        """The Python packages that Home Assistant has, by name and version. Nothing if the helper
+        is not there to say so: then all of them count as new."""
+        try:
+            found = await self._command({"type": "psm_reloader/packages"})
+        except HomeAssistantError:
+            return {}
+        return {str(k): str(v) for k, v in found.items()} if isinstance(found, dict) else {}
+
     async def helper_info(self) -> dict[str, Any] | None:
         """The restart-free update helper's status, or None when Home Assistant doesn't run it."""
         try:

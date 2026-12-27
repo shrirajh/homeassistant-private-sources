@@ -210,6 +210,8 @@ class Findings:
         self.found: dict[str, dict[str, list[str]]] = {}
         #: Where it has Home Assistant give out files, which are pages if any of them is.
         self.shows: list[str] = []
+        #: Of what was compiled, by its name: what can be told of it.
+        self.facts: dict[str, str] = {}
 
     def add(self, kind: str, what: str, where: str) -> None:
         places = self.found.setdefault(kind, {}).setdefault(what, [])
@@ -587,14 +589,68 @@ _NOT_RUN: Final = frozenset({"tests", "test", "testing", "docs", "doc", "example
 _A_TEST = re.compile(r"tests?\.py|test_\w+\.py|\w+_test\.py|conftest\.py|noxfile\.py|setup\.py")
 
 
-def _files(folder: Path, *, builds: bool = False) -> Iterator[Path]:
-    """``builds``: what makes a package out of its source runs as well."""
-    for path in sorted(folder.rglob("*")):
+#: Names in some Python that could be those of files: what it imports, and a dotted name in a text.
+_NAMED = re.compile(
+    r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]*)|import[ \t]+([^\n#]+))"
+    r"|[\"']([\w.]*\.[\w.]+)[\"']",
+    re.MULTILINE,
+)
+
+
+def _all_files(folder: Path) -> Iterator[Path]:
+    return (p for p in sorted(folder.rglob("*")) if p.is_file() and not p.is_symlink())
+
+
+def _files(folder: Path, *, builds: bool = False) -> list[Path]:
+    """``builds``: what makes a package out of its source runs as well.
+
+    Tests and the like come along with many, and nobody runs them there. Unless something else
+    imports them, for a folder with that name can have anything in it."""
+    found, others = [], {}
+    for path in _all_files(folder):
         inside = path.relative_to(folder).parts
-        if path.is_symlink() or not path.is_file() or _NOT_RUN & set(inside[:-1]):
-            continue
-        if not _A_TEST.fullmatch(path.name) or (builds and path.name == "setup.py"):
-            yield path
+        if part := next((p for p in inside[:-1] if p in _NOT_RUN), None):
+            others[path] = part
+        elif _A_TEST.fullmatch(path.name) and not (builds and path.name == "setup.py"):
+            others[path] = path.stem
+        else:
+            found.append(path)
+    look = list(found)
+    while look and others:
+        named = _named(look)
+        look = [path for path, part in others.items() if part in named and part != ".git"]
+        for path in look:
+            del others[path]
+        found += look
+    return sorted(found)
+
+
+def _named(files: list[Path]) -> set[str]:
+    named: set[str] = set()
+    for path in files:
+        if path.suffix == ".py" and path.stat().st_size <= _BIGGEST:
+            for groups in _NAMED.findall(path.read_text("utf-8", "replace")):
+                named.update(re.findall(r"\w+", " ".join(groups)))
+    return named
+
+
+def _look_at_compiled(folder: Path, findings: Findings) -> set[Path]:
+    """All of it, wherever it is and whatever it is called. Answers with which files that are."""
+    compiled = _part("compiled")
+    return {
+        path for path in _all_files(folder)
+        if compiled.look(path, path.relative_to(folder).as_posix(), findings.add, findings.facts)
+    }  # fmt: skip
+
+
+def read_sources(folder: Path, findings: Findings) -> None:
+    """What compiled code was made of, or is said to be."""
+    compiled = _part("compiled")
+    for path in _files(folder):
+        if path.suffix in compiled.SOURCES and path.stat().st_size <= _BIGGEST:
+            name = path.relative_to(folder).as_posix()
+            findings.facts[name] = ""
+            compiled.read_source(path.read_text("utf-8", "replace"), name, findings.add)
 
 
 def _about(folder: Path) -> dict[str, Any]:
@@ -631,16 +687,15 @@ def read_code(text: bytes, name: str, findings: Findings, about: dict[str, Any])
 
 def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> None:
     about, pages = _about(folder), []
+    if _look_at_compiled(folder, findings):
+        findings.add("unclear", "comes with compiled code", sorted(findings.facts or [""])[0])
     for path in _files(folder, builds=builds):
         name = path.relative_to(folder).as_posix()
         _part("suspicions").read_name(name, findings.add)
         _read_text(path, name, findings)
         if path.suffix in (".js", ".mjs", ".html", ".htm"):
             pages.append(path)
-        if path.suffix in (".so", ".pyd", ".pyc", ".dll", ".dylib"):
-            if "__pycache__" not in name:
-                findings.add("unclear", "comes with compiled code", name)
-        elif path.suffix == ".py":
+        if path.suffix == ".py":
             if path.stat().st_size > _BIGGEST:
                 findings.add("unclear", "is too large to be read", name)
             else:
@@ -669,6 +724,7 @@ def _part(name: str) -> Any:
 
 def read_javascript(folder: Path, findings: Findings) -> None:
     script = _part("scan_js")
+    _look_at_compiled(folder, findings)
     for path in _files(folder):
         _read_text(path, path.relative_to(folder).as_posix(), findings)
         if path.suffix not in (".js", ".mjs", ".html", ".htm"):
@@ -695,9 +751,11 @@ def main() -> None:
     findings = Findings()
     if category == "plugin":
         read_javascript(folder, findings)
+    elif category == "native":
+        read_sources(folder, findings)
     else:
         read_python(folder, findings, builds=category == "source")
-    result: dict[str, Any] = findings.found
+    result: dict[str, Any] = {**findings.found, "facts": findings.facts}
     json.dump(result, sys.stdout)
 
 

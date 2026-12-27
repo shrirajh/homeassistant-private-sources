@@ -6,6 +6,7 @@ sees them, and they are gone with its process."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import secrets
@@ -61,13 +62,18 @@ def put(config: Path, domain: str, access: dict[str, Any] | None = None, **more:
     shutil.rmtree(source, ignore_errors=True)
     source.mkdir(parents=True)
     about = {"domain": domain, "name": domain.title(), "version": "1.0.0", "codeowners": [],
-             "config_flow": True, "iot_class": "calculated", "requirements": []}  # fmt: skip
+             "config_flow": True, "iot_class": "calculated",
+             "requirements": more.get("requirements") or []}  # fmt: skip
     (source / "manifest.json").write_text(json.dumps(about))
     (source / "__init__.py").write_text(RUNS.replace("DOMAIN", domain))
     (source / "config_flow.py").write_text(
         "from homeassistant.config_entries import ConfigFlow\n\n\n"
         f"class Flow(ConfigFlow, domain={domain!r}):\n    VERSION = 1\n"
     )
+    also: dict[str, bytes] = more.get("also") or {}
+    for name, data in also.items():
+        (source / name).write_bytes(data)
+        (source / name).chmod(0o755)
     root = config / "custom_components" / domain
     plan = Plan(Category.INTEGRATION, [(p, root / p.name) for p in source.iterdir()],
                 swap_roots=(root,), domains=(domain,))  # fmt: skip
@@ -75,7 +81,10 @@ def put(config: Path, domain: str, access: dict[str, Any] | None = None, **more:
     for path, target in apart(plan, targets, config / "scratch" / domain).files:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(path, target)
-    write_settings(targets, domain, access or {"network": OPEN["network"]}, more.get("machine"))
+    write_settings(
+        targets, domain, access or {"network": OPEN["network"]}, more.get("machine"),
+        compiled={name: hashlib.sha256(data).hexdigest() for name, data in also.items()},
+    )  # fmt: skip
 
 
 async def tell(hass, domain: str, code: str) -> Any:  # noqa: F811

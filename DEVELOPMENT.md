@@ -145,7 +145,8 @@ gigabytes on a device that has two.
 ### What stands out in the code of extensions
 
 `scan.py`, `scan_js.py` and `suspicions.py` read code, `depends.py` finds all packages that come along
-as an installer would, and `behaviour.py` goes by what was tried while running. Each kind of finding
+as an installer would, `compiled.py` tells what can be told of compiled files, and `behaviour.py`
+goes by what was tried while running. Each kind of finding
 has a name and a sentence in `FLAGS`. A new one needs a test with something that has to be found, and
 one with ordinary code that must not be. Try it with some large packages too: a finding that every
 library has helps nobody.

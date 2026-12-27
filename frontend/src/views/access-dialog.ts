@@ -39,6 +39,8 @@ const LISTS: Record<string, [NamedShare, string, string][]> = {
     ["calls", "Functions", "homeassistant.core:StateMachine.something_new"],
   ],
   mqtt: [["topics", "Only these topics, with + and # as MQTT has them", "beeper/#"]],
+  native: [["native", "Packages, or “its own files” for those of the extension, or “in memory”", "numpy"]],
+  loads: [["loads", "What stored data may call, by its place in Python", "statistics.NormalDist"]],
 };
 const ALL: Record<string, string> = {
   scripts: "All scripts, scenes and automations, also those that you add later",

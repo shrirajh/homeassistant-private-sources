@@ -766,12 +766,13 @@ def load(modules: list[str]) -> bool:
 
 
 def _compile(code: str) -> None:
-    """In a process that takes the memory for it along when it ends."""
+    """In a process that takes the memory for it along when it ends. All of it each time, for it can
+    write to this folder, and what is in there runs in place of the text that everybody reads."""
     if (child := os.fork()) == 0:
         with contextlib.suppress(Exception):
             import compileall
 
-            compileall.compile_dir(code, quiet=2)
+            compileall.compile_dir(code, quiet=2, force=True)
         os._exit(0)
     os.waitpid(child, 0)
 

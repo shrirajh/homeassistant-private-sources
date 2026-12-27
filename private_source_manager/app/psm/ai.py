@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from . import harness
+from .compiled import READ_OFF, SOURCES
 from .content import Category, ContentError
 from .crypto import Sealed
 from .db import Database
@@ -31,7 +32,7 @@ from .harness import HarnessError, Server
 from .hosts import HostError
 from .repos import BeingRead, Repo, RepositoryError, RepositoryStore
 from .review import FLAGS, Review
-from .sources import Place, Sources
+from .sources import MADE_OF, Place, Sources
 from .vault import Tier, Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,6 +58,8 @@ _WIDE: Final = 1500  # characters in a line, past which nobody can read it
 _PACKAGE_UNITS: Final = 40
 _AROUND: Final = 40
 AT_ONCE: Final = 3
+#: Of what compiled code was made of. Some bring a whole library along.
+_SOURCE_UNITS: Final = 40
 _AT_A_TIME: Final = 12  # of one that nobody waits for, before others get their turn
 _KIND: Final = {
     Category.INTEGRATION.value: "an integration, which connects Home Assistant with a device or a "
@@ -150,10 +153,21 @@ def plan(
             doubts = tuple(n for n in ("talks-to-ai", "hidden-text") if n in about)
             units.append(Unit(key[:24], key, file, last - first + 1, job, doubts))
 
+    no_source = {Place.of(p) for p in review.of("flags").get("native-no-source", ())}
+    made_of: list[tuple[str, str, list[tuple[int, int]], list[tuple[str, Place]]]] = []
     for file in sources.files(repo.id, sha):
         text = _plain(sources.read(repo.id, sha, Place(file)) or "")
         texts[file] = text
         found = by_file.get((None, file), [])
+        if text.startswith(READ_OFF):
+            add(file, text, [(1, text.count("\n") + 1)], found, _task_of_compiled(what, file))
+            continue
+        if file.startswith(f"{MADE_OF}/"):
+            if file.endswith(SOURCES) and text.strip():
+                size = text.count("\n") + 1
+                made_of += [(file, text, [(n + 1, min(n + _LINES, size))], found)
+                            for n in range(0, size, _LINES)]  # fmt: skip
+            continue
         if not found and (not file.endswith(_CODE) or not text.strip()):
             continue
         lines = text.split("\n")
@@ -165,16 +179,33 @@ def plan(
         add(file, text, windows, found, f"This belongs to {what}. Go through the file {file}. "
             "The other files are there for you to understand it.")  # fmt: skip
 
+    made_of.sort(key=lambda one: not one[3])  # those first in which something stands out
+    for file, text, windows, found in made_of[:_SOURCE_UNITS]:
+        add(file, text, windows, found, f"{what} comes along with compiled code, and this is said "
+            f"to be what that was made of. Go through the file {file}.")  # fmt: skip
+    if len(made_of) > _SOURCE_UNITS:
+        unread.append(f"{len(made_of) - _SOURCE_UNITS} more parts of what its compiled code was "
+                      "made of")  # fmt: skip
+    # By their names only, or the next version of it would count as something new.
+    unread += sorted({f"{p.package.rpartition(' ')[0] if p.package else p.file}, which is compiled "
+                      "and comes without its source" for p in no_source})  # fmt: skip
+
     packages = [(p, f, found) for (p, f), found in by_file.items() if p is not None]
     order = list(FLAGS)
     packages.sort(key=lambda one: min(order.index(n) for n, _ in one[2]))
     for package, file, found in packages[:_PACKAGE_UNITS]:
         place = Place(file, package=package)
-        if (text := sources.read(repo.id, sha, place)) is None or not file.endswith(_CODE):
+        if (text := sources.read(repo.id, sha, place)) is None or not (
+            file.endswith((*_CODE, *SOURCES)) or text.startswith(READ_OFF)
+        ):
             continue
         named = f"packages/{package}/{file}"
         texts[named] = text = _plain(text)
         size = text.count("\n") + 1
+        if text.startswith(READ_OFF):
+            of = f"{package}, a Python package that comes along with {what}"
+            add(named, text, [(1, size)], found, _task_of_compiled(of, named))
+            continue
         windows = _windows([p.line or 1 for _, p in found], size)
         add(named, text, windows, found, f"This is a part of {package}, a Python package that "
             f"comes along with {what}. Something stands out in it. Say whether that is what such "
@@ -182,6 +213,14 @@ def plan(
     if len(packages) > _PACKAGE_UNITS:
         unread.append(f"{len(packages) - _PACKAGE_UNITS} more files of packages")
     return units, texts, unread
+
+
+def _task_of_compiled(what: str, file: str) -> str:
+    return (
+        f"Of {what}, one file is compiled, and nobody can read that. In its place you get what was "
+        "read off it without running it: what it calls, and some of the text in it. Go through "
+        f"the file {file}, and say what in there the purpose of it does not explain."
+    )
 
 
 def _plain(text: str) -> str:

@@ -70,12 +70,22 @@ integration. The add-on puts an integration's code into `psm_isolated/<domain>/`
 - `rooms.py` makes a folder for each process, which has its `/tmp`, its home, its web socket, and what
   covers the things that it does not see. The process can write to the first three and not to the last,
   and the folder goes with it. If Home Assistant is ended all of a sudden, the next start cleans up.
+- **Machine code** runs only if it came with Home Assistant, or if somebody has allowed it by the name of
+  the package. All mounts but those with Python and the system's programs are marked so that nothing on
+  them can be run, and each file that is allowed gets a mount of its own, on which it cannot be changed.
+  Of the integration's own files only those count that are still as they were installed. Unless some is
+  allowed, the filter also refuses memory that data can be written to and that is run afterwards. In Home
+  Assistant's container that includes functions of Python's that are called from C (`ctypes`), and so it
+  can be allowed by itself. `/proc` is read-only, for a process could write over its own code there.
+- `pickled.py` is asked about each name that stored data wants to call. This one is in the process
+  itself, for it protects the integration from its data, and not others from the integration.
 - If any of this fails, the integration is not started.
 - `network.py` puts it into a control group. Small BPF programs in the kernel look up the address of
   each connection and packet in a table. `names.py` answers all lookups of names, and only then opens
   the addresses of a name that is allowed.
 - `packages.py` installs Python packages in a process that is held in the same way, into a folder that
-  nobody else uses.
+  nobody else uses. What Python has compiled is always made there from the text, and never taken from a
+  package.
 
 ### The link
 
@@ -129,6 +139,8 @@ What it does not do, and what is done about it. Where the right side says "nothi
 | Code behind an entry of the list can change with a new Home Assistant. It goes on working then, or every update would stop integrations. | The Settings tab says how many have changed. The list is compared each week with the coming versions, and [new versions are looked through](porthole.md#new-versions-of-home-assistant) before you install them. What is new is refused. |
 | It needs what Home Assistant OS allows its container. On other systems some of it may not be there. | Then the integration does not start. You can allow it to run without protection, one by one, and its page says what does not hold it. |
 | There is no limit on processor time, memory or disk space, but for 64 MB in `/dev/shm`. | All three are measured, and you are told if one takes more than it usually does. One that does not answer is ended. If memory runs out, these processes are the first to go, before Home Assistant. Nothing keeps one from filling the disk. |
+| Compiled code that you allow can do anything within the limits of its process, and nobody can read what that is. | It is off to begin with and allowed by name. The review shows what it calls of the system, whether there is a source, and if that starts programs or opens connections. All other permissions hold for it. |
+| Without any compiled code of its own, an integration can still call what is in the libraries of Python and the system (`ctypes`). | That can be read in its code, and is shown. It gets no further than the rest of it. |
 | What it has in `/tmp` is on the disk, and not encrypted. | Nobody else sees it, and it is deleted with the process. |
 
 ### What has been allowed
@@ -146,7 +158,7 @@ What it does not do, and what is done about it. Where the right side says "nothi
 
 | Limitation | What is done about it |
 |---|---|
-| Cards and pages run in your browser with your rights. That includes those of an integration that may show pages. | Showing pages is a permission, off to begin with. The code of cards is searched for what goes for your sign-in. Nothing holds them. |
+| Cards and pages run in your browser with your rights. That includes those of an integration that may show pages. | Showing pages is a permission, off to begin with. The code of cards is searched for what goes for your sign-in, and for WebAssembly, which nobody can read. Nothing holds them. |
 | What runs inside Home Assistant is not limited: integrations that you leave there, or that were there before. | The page says that nothing limits it. Moving one takes a switch and a restart. |
 | Some integrations cannot work apart: those that replace parts of Home Assistant, sign in through the browser, bring a kind of entity of their own, or that others bring parts for. | The review says so before the installation, going by the code. |
 | What a program or a compiled library was refused is not always shown, for the system does not say so. | Only the display suffers. It is refused all the same. |

@@ -15,15 +15,19 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from . import compiled
+
 _TEXT: Final = frozenset(
     {".cfg", ".css", ".htm", ".html", ".ini", ".js", ".json", ".md", ".mjs", ".pth", ".py", ".pyi",
-     ".svg", ".toml", ".ts", ".txt", ".yaml", ".yml"}
+     ".svg", ".toml", ".ts", ".txt", ".yaml", ".yml", *compiled.SOURCES}
 )  # fmt: skip
+#: Under this name is what compiled code was made of, or is said to be, apart from the rest.
+MADE_OF: Final = "source"
 _LARGEST: Final = 4 << 20
 _MOST: Final = 60 << 20  # of one version
 _KEPT: Final = 90 * 86400  # seconds, of a package that nobody has looked at
 _PLACE = re.compile(
-    r"(?:(?P<package>[\w.-]+ [\w.!+-]+): )?(?P<file>[^:]+)(?::(?P<line>\d+))?(?::(?P<column>\d+))?"
+    r"(?:(?P<package>[\w.-]+ [\w.!+-]+): )?(?P<file>[^:]+?)(?::(?P<line>\d+))?(?::(?P<column>\d+))?"
     r"(?: \((?P<why>.*)\))?"
 )
 
@@ -64,8 +68,13 @@ class Sources:
     def _of_package(self, label: str) -> Path:
         return self._folder / "packages" / _name(label)
 
-    def keep(self, repo_id: str, sha: str, folders: list[Path], also: Collection[str]) -> None:
-        """``also`` are the versions whose code is to stay as well. Runs in a thread."""
+    def keep(
+        self, repo_id: str, sha: str, folders: list[Path], also: Collection[str],
+        facts: dict[str, str] | None = None, made_of: tuple[Path, set[str]] | None = None,
+    ) -> None:  # fmt: skip
+        """``also`` are the versions whose code is to stay as well. ``facts`` is what there is to
+        read of what was compiled, by its name, and ``made_of`` where its source is, with the names
+        of the files. Runs in a thread."""
         target = self._at(repo_id, sha)
         stay = {_name(one) for one in (sha, *also)}
         if target.parent.is_dir():
@@ -75,18 +84,24 @@ class Sources:
         shutil.rmtree(target, ignore_errors=True)
         for folder in folders:
             _copy(folder, target, None)
+        _write(target, facts or {})
+        if made_of is not None:
+            _copy(made_of[0], target / MADE_OF, made_of[1])
         target.mkdir(parents=True, exist_ok=True)
 
     def keep_package(
-        self, label: str, folder: Path, found: dict[str, dict[str, list[str]]]
-    ) -> None:
-        """Only the files that something was found in."""
+        self, label: str, folder: Path, found: dict[str, dict[str, list[str]]],
+        facts: dict[str, str] | None = None, part: str = "",
+    ) -> None:  # fmt: skip
+        """Only the files that something was found in. ``part`` is for what comes from somewhere
+        else, next to what is there."""
         names = {Place.of(p).file for some in found.values() for ps in some.values() for p in ps}
-        target = self._of_package(label)
+        target = self._of_package(label) / part
         shutil.rmtree(target, ignore_errors=True)
         _copy(folder, target, names)
+        _write(target, facts or {})
         target.mkdir(parents=True, exist_ok=True)
-        for old in target.parent.iterdir():
+        for old in self._of_package(label).parent.iterdir():
             if old.stat().st_mtime < time.time() - _KEPT:
                 shutil.rmtree(old, ignore_errors=True)
 
@@ -143,6 +158,15 @@ def content_of(folders: list[Path]) -> str:
                     of_it = hashlib.file_digest(file, "sha256").digest()
                 whole.update(b"%d file %b%b" % (len(name), name, of_it))
     return whole.hexdigest()
+
+
+def _write(target: Path, facts: dict[str, str]) -> None:
+    """In place of the files that nobody can read."""
+    for name, text in facts.items():
+        path = target / name
+        if text and path.resolve().is_relative_to(target.resolve()):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
 
 
 def _copy(folder: Path, target: Path, only: set[str] | None) -> None:

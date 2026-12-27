@@ -10,7 +10,9 @@ What Home Assistant has already in the version that is wanted is taken from ther
 
 from __future__ import annotations
 
+import compileall
 import contextlib
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -28,6 +30,10 @@ from .compared import version
 
 #: Seconds. Some are large, and some are made on the spot.
 PATIENCE: Final = 900.0
+#: What an extension has that is in none of its packages. No package can be called that.
+ITSELF: Final = "its own files"
+#: And that is in no file at all.
+IN_MEMORY: Final = "in memory"
 #: Until the next version of Home Assistant, which comes with another file system.
 _ALWAYS: Final = Path("/var/cache/psm")
 #: In the folder with the packages.
@@ -109,6 +115,9 @@ def limits(folder: Path, unheld: bool = False) -> dict[str, Any]:
         **{name: [] for name in ("orders", "own", "readonly", "secrets")},
         "config": None, "place": "/nonexistent", "writable": [str(folder)], "devices": [],
         "unheld": unheld, "siblings": [[str(folder.parent), str(folder)]],
+        # In Home Assistant's container, Python itself needs that for ``ctypes``. There is nothing
+        # else in reach of this process.
+        "in_memory": True,
         "keep": ["chown", "dac_override", "fowner"],
         "hidden": [*found["hidden"], "/backup", "/config", "/data", "/homeassistant", "/media",
                    "/share", "/ssl", "/addon_configs"],
@@ -145,7 +154,61 @@ def install(
                 found[_name_of(one.metadata["Name"])] = one.version
         (there / INSTALLED).write_text(json.dumps(found, sort_keys=True), "utf-8")
         _drop_what_is_there(there)
+        _compile(there)
     return code
+
+
+def is_compiled(path: Path) -> bool:
+    """For the machine, going by how it begins, for a name says nothing. Or Python without the text
+    that it was made of."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    if path.suffix in (".pyc", ".pyo"):
+        return "__pycache__" not in path.parts
+    if path.suffix in (".py", ".pyi", ".txt", ".json"):
+        return False
+    with contextlib.suppress(OSError), path.open("rb") as file:
+        return file.read(4) == b"\x7fELF"
+    return False
+
+
+def compiled(folder: Path) -> dict[str, list[str]]:
+    """The files in there that nobody can read, by the package that has brought them."""
+    found: dict[str, list[str]] = {}
+    for about in sorted(folder.glob("*.dist-info")):
+        one = importlib.metadata.PathDistribution(about)
+        with contextlib.suppress(KeyError, TypeError, ValueError, OSError):
+            name = _name_of(one.metadata["Name"])
+            for file in one.files or ():
+                path = Path(os.path.normpath(folder / file))
+                if folder in path.parents and is_compiled(path):
+                    found.setdefault(name, []).append(str(path))
+    return found
+
+
+def its_own(code: Path, known: dict[str, str]) -> dict[str, list[str]]:
+    """The same of the extension itself. It can write to its folder, so only those count that are
+    still what was installed. ``known`` has what they were."""
+    found = []
+    for name, digest in known.items():
+        path = Path(os.path.normpath(code / name))
+        if code in path.parents and is_compiled(path):
+            with path.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() == digest:
+                    found.append(str(path))
+    return {ITSELF: found} if found else {}
+
+
+def _compile(folder: Path) -> None:
+    """Python runs what is in ``__pycache__`` in place of the text next to it, and that text is what
+    everybody reads. So what a package brings along of these goes, and new ones are made of the
+    text. That runs none of it. Nobody else could: the extension cannot write in here."""
+    for cache in list(folder.rglob("__pycache__")):
+        if cache.is_symlink():
+            cache.unlink()
+        else:
+            shutil.rmtree(cache, ignore_errors=True)
+    compileall.compile_dir(folder, quiet=2)
 
 
 def _name_of(requirement: str) -> str:

@@ -86,6 +86,7 @@ def limits(access: dict[str, Any], config: str, domain: str, own: str) -> dict[s
                   if path not in {p for p, _ in shown}]  # fmt: skip
     found["shown"] = shown
     found["unheld"] = _has(access, "unheld")
+    found["loads"] = list((access.get("shares") or {}).get("loads") or ())
     if _has(access, "dbus") or _has(access, "bluetooth_adapter"):
         found["hidden"].remove("/run/dbus")
     if _has(access, "raw_network") or _has(access, "bluetooth_adapter"):
@@ -93,6 +94,24 @@ def limits(access: dict[str, Any], config: str, domain: str, own: str) -> dict[s
     if _has(access, "bluetooth_adapter"):
         found["keep"].append("net_admin")
     return found
+
+
+def compiled(access: dict[str, Any], found: dict[str, list[str]]) -> dict[str, Any]:
+    """Further limits, by what it has that nobody can read: ``found`` has the files, by whose they
+    are. The system runs those that somebody has allowed. ``unread`` are the others, for its process
+    to say so when it tries one."""
+    allowed = set((access.get("shares") or {}).get("native") or ())
+    others = {path: whose for whose, paths in found.items() if whose not in allowed
+              for path in paths}  # fmt: skip
+    runs = [path for whose, paths in found.items() if whose in allowed for path in paths]
+    return {
+        "runs": runs,
+        # What is allowed could do that in ways of its own, and some of it has to.
+        "in_memory": bool(runs) or "in memory" in allowed,
+        "unread": others,
+        # Python runs these itself, and asks nobody. So they are not there.
+        "gone": [path for path in others if path.endswith((".pyc", ".pyo"))],
+    }
 
 
 def _shared(access: dict[str, Any], config: str) -> list[list]:

@@ -54,18 +54,20 @@ class Package:
     extras: bool = False
     #: The packages that need it. Empty if the extension itself names it.
     by: list[str] = field(default_factory=list)
+    #: Whether Home Assistant has it already, in a version that fits. Then it is not installed.
+    there: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "name": self.name, "version": self.version, "pinned": self.pinned,
-            "problem": self.problem, "by": self.by,
+            "problem": self.problem, "by": self.by, "there": self.there,
             "uploaded": self.uploaded.isoformat() if self.uploaded else None,
         }  # fmt: skip
 
     @classmethod
     def load(cls, kept: dict[str, Any]) -> Package:
         return cls(kept["name"], kept["version"], parse(kept["uploaded"]), kept["pinned"],
-                   kept["problem"], by=kept["by"])  # fmt: skip
+                   kept["problem"], by=kept["by"], there=kept["there"])  # fmt: skip
 
 
 @dataclass
@@ -81,9 +83,13 @@ class _Wanted:
 class Tree:
     """``about`` asks the package index: of one version, or of the latest with a list of all."""
 
-    def __init__(self, about: About, before: datetime | None = None) -> None:
-        """``before``: where there is a choice, one that has been public since then."""
+    def __init__(
+        self, about: About, before: datetime | None = None, there: dict[str, str] | None = None
+    ) -> None:  # fmt: skip
+        """``before``: where there is a choice, one that has been public since then. ``there`` are
+        those that Home Assistant has, by name and version."""
         self._ask, self._known, self._before = about, {}, before
+        self._there = there or {}
         self._where = {**default_environment(), **_WHERE, "platform_machine": platform.machine()}
 
     async def _about(self, name: str, version: str | None = None) -> dict[str, Any]:
@@ -181,6 +187,8 @@ class Tree:
             chosen[name] = package
             try:
                 version = exact.pop() if len(exact) == 1 else None
+                if (has := self._there.get(name)) is not None and entry.allows(has):
+                    version, package.there = has, True
                 if version is None:
                     version = _best_of(await self._about(entry.name), entry, self._before)
                 abouts[name] = await self._about(entry.name, version)

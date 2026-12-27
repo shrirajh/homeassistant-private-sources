@@ -206,6 +206,8 @@ def _read_script(text: str, name: str, tell: Tell, first_line: int) -> None:
                 at + 2 < size and found[at + 1][1] in (".", "?.") and found[at + 2][1] == "data"
             ):  # fmt: skip
                 flag("sign-in", where, "auth.data")
+            elif what == "WebAssembly" and before not in ("const", "let", "var"):
+                flag("native-code", where, "runs WebAssembly")
             elif what == "eval" and is_sign(at + 1, "(") and before not in (".", "function"):
                 flag("runs-text", where, "eval")
             elif what == "Function" and is_sign(at + 1, "(") and before not in (".", "?."):

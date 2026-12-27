@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from . import compiled
 from .content import Plan, Targets
 from .db import Database
 from .isolate import FOLDER
@@ -72,8 +73,8 @@ def _forget_compiled(source: Path) -> None:
     """What Python has made of a file that is gone. Nobody else would ever take it away, and the
     folder would stay for it."""
     cache = source.with_name("__pycache__")
-    for compiled in cache.glob(f"{glob.escape(source.stem)}.*.pyc"):
-        compiled.unlink(missing_ok=True)
+    for made in cache.glob(f"{glob.escape(source.stem)}.*.pyc"):
+        made.unlink(missing_ok=True)
     if cache.is_dir() and not any(cache.iterdir()):
         cache.rmdir()
 
@@ -105,6 +106,20 @@ class Installer:
         )
         there = [(r["path"], r["sha256"]) for r in rows if Path(r["path"]).is_file()]
         return [path for path, sha256 in there if sha256_file(Path(path)) != sha256]
+
+    def compiled(self, repo_id: str, code: Path) -> dict[str, str]:
+        """The files in there that were compiled, with the hash that each had when it was installed.
+        What has taken the place of one since then has another one."""
+        rows = self._db.all(
+            "SELECT path, sha256 FROM installed_files WHERE repo_id = ?", (repo_id,)
+        )
+        found = {}
+        for path, sha256 in ((Path(row["path"]), row["sha256"]) for row in rows):
+            if path.is_relative_to(code) and path.is_file():
+                with path.open("rb") as file:
+                    if compiled.kind(path.name, file.read(8)) is not None:
+                        found[path.relative_to(code).as_posix()] = sha256
+        return found
 
     def remove(self, repo_id: str, *, force: bool = False) -> RemovalResult:
         rows = self._db.all(

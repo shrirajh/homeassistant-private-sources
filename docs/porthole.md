@@ -40,7 +40,9 @@ That leaves whoever fools it with very little: silence from the least important 
 ### Extensions
 
 Each file of an extension is read, in parts if it is long. Of Python packages, which can be a hundred times
-as much, it reads the places where the heuristics have found something. Its notes are shown in a list, at
+as much, it reads the places where the heuristics have found something. Nobody can read compiled code, but
+if there is a source, in the repository or with the package, it reads that, and it gets what can be read off
+the compiled file without running it: which libraries it needs, what it calls, and the text in it. Its notes are shown in a list, at
 the permission that they are about, and at the line.
 
 An automatic update waits until it has been read. It is installed right after that, unless there is a serious
@@ -73,7 +75,7 @@ project.
 | `compare.py` | What is different between two versions of Home Assistant or its system. A program of its own, for it takes some 300 MB |
 | `triage.py` | Puts that into an order, asks about it, and writes the report |
 | `ahead.py` | Does that by itself, at night |
-| `scan.py`, `scan_js.py`, `suspicions.py`, `behaviour.py`, `depends.py` | What is found without a model |
+| `scan.py`, `scan_js.py`, `suspicions.py`, `compiled.py`, `behaviour.py`, `depends.py` | What is found without a model |
 
 What was said about a file is kept by its content, the model and the instructions. The same is not asked
 twice, and a change to any of these asks again.
@@ -91,7 +93,8 @@ and is only sent to the server that it was entered for.
 | **It raises false alarms,** and can sound sure of them. | It has to quote the line, and says how sure it is. Everything from it is marked as an AI's guess, with a way to the line. It can delay an automatic update, and never one that you install yourself. |
 | **It sees one part at a time.** Something that is spread over several files, each of them harmless, can go unnoticed. | It can read and search the others. What such code does in the end still has to get past Airlock. |
 | **It reads code, and not what the code fetches later.** | Loading code while running is something that the rules find. What such code can do is Airlock's business. |
-| **Minified and compiled code** cannot be read by it. | These files are named. One that is new holds back an automatic update. The rules read minified JavaScript as well. |
+| **Minified code** cannot be read by it. | These files are named. One that is new holds back an automatic update. The rules read minified JavaScript as well. |
+| **Compiled code** cannot be read by it either. A source that comes along need not be what the file was made of, and what can be read off the file can be hidden. | The rules say if there is no source, and that is shown whatever the model says. New compiled code holds back an automatic update. Airlock runs none that you have not allowed. |
 | **Of packages** it reads only the places that stand out, and at most 40 files. | The rules read all of every package, those included that are only needed by others. The page says how many files were left. |
 | **Of the operating system** it reads the settings, scripts and patches for your kind of device. Linux and the programs in it are millions of lines by others. | The other versions are listed, and so is a file with the same name and another checksum. Files for other devices are listed as well. |
 | **The hidden test** shows that it is awake, and not that it is right. | The page says no more than that. |

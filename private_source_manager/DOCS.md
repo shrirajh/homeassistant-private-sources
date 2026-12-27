@@ -111,6 +111,8 @@ Files, secrets and hardware:
 | Secrets | All of them, or single ones by name, and what others have stored |
 | Other extensions | Their settings, passwords included, one by one |
 | Files | Single files and folders of yours, to read or to change |
+| Stored data that calls something | What data in Python's own format (pickle) may call while it is loaded: see below |
+| Compiled code | By package, or that of the integration itself: see below |
 | Devices | Serial ports, cameras, graphics, sound, GPIO, USB, each for itself |
 | Bluetooth adapter, D-Bus, raw network | Past Home Assistant, to the system. Bluetooth through Home Assistant needs no permission |
 
@@ -164,6 +166,32 @@ Without this permission an integration cannot show, add or replace any page, car
 an address of its own, not at one that belongs to Home Assistant or to somebody else, and not by
 putting it into `www`. Pictures, sound and data are no pages, and need none.
 
+### Compiled code, and data that is code
+
+**Compiled code** (`.so` files and programs) cannot be read, neither by you nor by this add-on or an
+AI. Many Python packages bring some along, often far down among those that others need. None of it runs
+unless you allow it, by the name of the package, or as "its own files" for what the integration has
+itself. Linux sees to that, whatever the files are called and however somebody tries to start them.
+Machine code that is only put together in memory is refused as well. Some libraries need that, and it is
+called "in memory" here. What came with Home Assistant needs no permission. What you allow is held to all
+the other permissions as before.
+
+Before the installation, the review says which packages have compiled code, what that calls of the
+system, such as starting programs or opening connections, and whether there is a source for it. If
+there is one, the places that stand out in it can be looked at. That is no proof that the file was made
+of this very source.
+
+**Compiled Python** that a package brings along in `__pycache__` would run in place of the text next to
+it, which is what everybody reads. It is thrown away, and made anew from that text.
+
+**Pickle** is Python's format for storing objects, and such data can call any function while it is
+loaded. So a file or the answer of a server could start a program in an integration that means no harm.
+Only plain data and what belongs to the integration and its packages can be loaded. Everything else is
+refused and shown. Some of it can be allowed one by one, and what starts programs or runs code cannot.
+
+None of this holds for cards, and for integrations that run inside Home Assistant. There it is only
+found and shown.
+
 ### What stands out in the code
 
 Some things no permission can hold: what an integration does with what you have allowed, what it does
@@ -172,8 +200,9 @@ with foul play:
 
 - code that is run from text (`eval`, `exec` and their kin), or put together, decoded or fetched while
   it runs, and objects that are loaded from data in a way that can run code
-- modules that were compiled, for nobody can read those, and code that runs when a package is
-  installed or whenever Python starts
+- modules that were compiled, above all if there is no source for them or if they start programs,
+  compiled Python that hides behind its text, code in archives, WebAssembly in cards, and code that runs
+  when a package is installed or whenever Python starts
 - reaching around the limits: into the insides of Python or Home Assistant, or for something that
   it was not given
 - reading who is where and sending something to a server, searching your network, steering devices
@@ -210,7 +239,8 @@ Once a server is set up, it reads everything you are about to install and every 
 without being asked. You can turn that off, and start it with the button on the page of an extension
 or in the review before an installation. You can pause it, and it goes on where it was, also after a
 restart. What it has read once is not read again until the file changes. It goes through every file
-of the extension, and in the Python packages through the places where something stands out.
+of the extension, and in the Python packages through the places where something stands out. Of compiled
+code it gets the source, if there is one, and what can be read off the file itself.
 
 Its notes appear in three places: in a list of their own, at the permission that they are about, and
 at the line in the source. What they are worth:

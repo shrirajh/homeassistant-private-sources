@@ -54,6 +54,8 @@ _SHARES: Final = {
     "integrations": "use everything of {}, its passwords included", "calls": "call {}, which "
     "nobody has reviewed", "actions": "use the action {}", "starts": "start {}",
     "hears": "hear the event {}", "topics": "use the MQTT topic {}",
+    "native": "run compiled code, which nobody can read: {}",
+    "loads": "call {} when it loads stored data",
 }  # fmt: skip
 _NOTHING: Final = {"network": {"internet": "none", "lan": "none"}}
 #: What has all of these already.

@@ -18,7 +18,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from io import BytesIO
@@ -29,11 +29,11 @@ import aiohttp
 from packaging import tags
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 
-from . import scan_js, suspicions
-from .access import DEVICES, PERMISSIONS
+from . import compiled, scan_js, suspicions
+from .access import DEVICES, ITSELF, PERMISSIONS
 from .content import Category
 from .depends import Package, Tree, uploaded
-from .sources import Place, Sources
+from .sources import MADE_OF, Place, Sources
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,13 +41,14 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 7  # of what is found; reviews by an older one are made again
+_VERSION: Final = 9  # of what is found; reviews by an older one are made again
 
 #: All that can stand out, with the worst first.
 FLAGS: Final = {
-    name: {**suspicions.FLAGS, **scan_js.FLAGS}[name]
+    name: {**suspicions.FLAGS, **scan_js.FLAGS, **compiled.FLAGS}[name]
     for name in (
         "sign-in", "psm", "hidden-text", "talks-to-ai", "obfuscated", "starts-with-python",
+        "hidden-code", "packed-code", "native-no-source", "native-reaches",
         "past-its-permissions", "changes-code", "runs-text", "loads-code", "runs-on-install",
         "opens-doors", "listens-in", "tells-others", "steers-by-mqtt", "native-code",
         "loads-objects", "reaches-around", "talks-aside", "searches-network", "sends-out", "admin",
@@ -56,7 +57,9 @@ FLAGS: Final = {
 }  # fmt: skip
 #: What is said of a package that comes along. The rest is about Home Assistant, or no ground for a
 #: question: a library may well import with care.
-_OF_PACKAGES: Final = ("files", "flags", "hosts", "devices", "permissions", "programs")
+_OF_PACKAGES: Final = ("files", "flags", "hosts", "devices", "native", "permissions", "programs")
+#: And of those that Home Assistant has already. The rest is for Home Assistant to look after.
+_OF_THEIRS: Final = ("files", "hosts", "devices", "permissions", "programs")
 
 
 @dataclass
@@ -73,6 +76,10 @@ class Review:
     #: Of a release archive, which can be replaced under the same name: what was in it.
     content: str | None = None
     at: float = 0.0
+    #: Only as it was just made: what can be told of what was compiled, by the name of the file, and
+    #: where the source of that is, with the files there.
+    facts: dict[str, str] = field(default_factory=dict)
+    made_of: tuple[Path, set[str]] | None = None
 
     @property
     def digest(self) -> str:
@@ -109,8 +116,8 @@ class Review:
                 for n in DEVICES if n in self.of("devices")
             ],
             **{kind: listed(kind) for kind in
-               ("changes", "files", "hosts", "inside", "integrations", "network", "programs",
-                "unclear", "uses", "rights")},
+               ("changes", "files", "hosts", "inside", "integrations", "native", "network",
+                "programs", "unclear", "uses", "rights")},
             "flags": [
                 {"name": n, "means": FLAGS[n],
                  "places": [Place.of(p).as_dict() for p in self.of("flags")[n]]}
@@ -166,7 +173,9 @@ def suggest(review: Review) -> dict[str, Any]:
                       if path != "secrets.yaml"],
             "secrets": [], "storage": [], "integrations": sorted(review.of("integrations")),
             # Which of these it needs shows once it runs.
-            "calls": [], "actions": [], "hears": [],
+            "calls": [], "actions": [], "hears": [], "loads": [],
+            # Nobody can say what is in there, so that is for somebody to decide.
+            "native": [],
             "starts": sorted(review.of("starts")), "topics": sorted(review.of("topics")),
         },
         # Which ones, only the user can say.
@@ -189,22 +198,29 @@ class Reviewer:
             self._session = None
 
     async def review(
-        self, category: Category, folders: list[Path], before: datetime | None = None
-    ) -> Review:
+        self, category: Category, folders: list[Path], before: datetime | None = None, *,
+        there: dict[str, str] | None = None, made_of: Callable[[], Awaitable[Path]] | None = None,
+    ) -> Review:  # fmt: skip
         """``folders`` hold what would be installed, each a whole integration, card or add-on.
-        ``before`` is for the packages that come along: how long they are to have been public."""
+        ``before`` is for the packages that come along: how long they are to have been public. And
+        ``there`` are those that Home Assistant has. ``made_of`` gets the whole repository, in which
+        there may be the source of what was compiled."""
         if category is Category.THEME:
             return Review()
         if category is Category.ADDON:
             return await asyncio.to_thread(_addon, folders)
         review = Review()
         for folder in folders:
-            _merge(review.found, await _scan(folder, category.value))
+            found, facts = await _scan(folder, category.value)
+            _merge(review.found, found)
+            review.facts |= facts
+        if review.facts:
+            await self._own_compiled(review, folders, made_of)
         if category is Category.INTEGRATION:
             manifests = [_manifest(folder) for folder in folders]
             review.iot_class = next((m["iot_class"] for m in manifests if m.get("iot_class")), None)
             named = [str(r) for m in manifests for r in m.get("requirements") or ()]
-            review.packages, abouts = await Tree(self._about, before).grow(named)
+            review.packages, abouts = await Tree(self._about, before, there).grow(named)
             found = await asyncio.gather(
                 *(self._read_package(p, abouts.get(canonicalize_name(p.name)))
                   for p in review.packages)
@@ -236,6 +252,22 @@ class Reviewer:
             _merge(review.found, found, label=f"{name} {version}")
         return sorted(others)
 
+    async def _own_compiled(
+        self, review: Review, folders: list[Path], made_of: Callable[[], Awaitable[Path]] | None
+    ) -> None:
+        """What the extension itself has of it, and whether there is anything that was made of."""
+        review.found["native"] = {ITSELF: [f"{name} (compiled)" for name in sorted(review.facts)]}
+        where = folders if made_of is None else [await made_of()]
+        named: set[str] = set()
+        for folder in where:
+            found, sources = await _scan(folder, "native")
+            named |= sources.keys()
+            _merge(review.found, _put_below(found, MADE_OF))
+            review.made_of = (folder, named)
+        if not named:
+            no_source = review.found.setdefault("flags", {}).setdefault("native-no-source", [])
+            no_source += [f"{name} (compiled)" for name in sorted(review.facts)[:8]]
+
     # --- packages --------------------------------------------------------------------------
 
     async def _about(self, name: str, version: str | None) -> dict[str, Any]:
@@ -256,6 +288,8 @@ class Reviewer:
             async with self._few:
                 label = f"{package.name} {package.version}"
                 found = await self._scan_file(file := _best(files), label)
+                if not package.there:
+                    found = await self._made_of(package, files, file, found, label)
             found = _built(found, file)
             if not package.extras:
                 found = _without_extras(found, about["info"].get("requires_dist") or ())
@@ -265,7 +299,36 @@ class Reviewer:
             return {}
         # What compiled code or a cautious import in a library says is no ground for a question,
         # and what it reaches and touches is.
-        return {k: v for k, v in found.items() if k in _OF_PACKAGES}
+        of_interest = _OF_THEIRS if package.there else _OF_PACKAGES
+        return {k: v for k, v in found.items() if k in of_interest}
+
+    async def _made_of(
+        self, package: Package, files: list[dict[str, Any]], file: dict[str, Any],
+        found: dict[str, dict[str, list[str]]], label: str,
+    ) -> dict[str, dict[str, list[str]]]:  # fmt: skip
+        """With what it has that was compiled, and with its source, if there is one. Whether it was
+        made of this very source is not known."""
+        name = canonicalize_name(package.name)
+        there = [p for p in (found.get("flags") or {}).get("native-code", ())
+                 if str(Place.of(p).why).startswith("compiled")]  # fmt: skip
+        source = next((f for f in files if f["filename"].endswith((".tar.gz", ".zip"))), None)
+        if file is source:
+            if not (found.get("made of") or {}).get("sources"):
+                return found
+            # It is compiled where it is installed, if there is anything there to do that with.
+            there = [f"{file['filename']} (is compiled where it is installed)"]
+        if not there:
+            return found
+        found = {k: dict(v) for k, v in found.items()} | {"native": {name: there[:3]}}
+        flags = found.setdefault("flags", {})
+        if source is not None and file is not source:
+            with contextlib.suppress(aiohttp.ClientError, TimeoutError, OSError, ValueError):
+                more = await self._scan_file(source, label, only_sources=True)
+                if (more.get("made of") or {}).get("sources"):
+                    _merge(found, _put_below({"flags": more.get("flags") or {}}, MADE_OF))
+                    return found
+        flags["native-no-source"] = [f"{Place.of(p).file} (compiled)" for p in there[:3]]
+        return found
 
     async def _get_json(self, url: str) -> dict[str, Any]:
         async with self._ensure_session().get(url) as answer:
@@ -277,9 +340,12 @@ class Reviewer:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120))
         return self._session
 
-    async def _scan_file(self, file: dict[str, Any], label: str) -> dict[str, dict[str, list[str]]]:
+    async def _scan_file(
+        self, file: dict[str, Any], label: str, *, only_sources: bool = False
+    ) -> dict[str, dict[str, list[str]]]:
+        """``only_sources``: what its compiled code is made of, next to what was read of it."""
         digest = file["digests"]["sha256"]
-        kept = self._cache / f"{digest}-{_VERSION}.json"
+        kept = self._cache / f"{digest}-{_VERSION}{'-sources' if only_sources else ''}.json"
         if kept.is_file():
             return json.loads(kept.read_text(encoding="utf-8"))
         if int(file.get("size") or 0) > _LARGEST:
@@ -297,8 +363,21 @@ class Reviewer:
             await asyncio.to_thread(_unpack, data, file["filename"], Path(folder))
             # One that is there as a source only is built where it is installed, by its own code.
             how = "package" if file["filename"].endswith(".whl") else "source"
-            found = await _scan(Path(folder), how)
-            await asyncio.to_thread(self.sources.keep_package, label, Path(folder), found)
+            found, facts = await _scan(Path(folder), "native" if only_sources else how)
+            if how == "source" and not only_sources:
+                more, facts = await _scan(Path(folder), "native")
+                _merge(found, more)
+            if how == "source" and facts:
+                found["made of"] = {"sources": [str(len(facts))]}
+                facts = {}
+            await asyncio.to_thread(
+                self.sources.keep_package,
+                label,
+                Path(folder),
+                found,
+                facts,
+                MADE_OF if only_sources else "",
+            )
         self._cache.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(found), encoding="utf-8")
         return found
@@ -396,30 +475,43 @@ def _unpack(data: bytes, name: str, folder: Path) -> None:
         path = PurePosixPath(inside)
         if ".." in path.parts or path.is_absolute() or not path.name:
             return
-        only_name = inside.endswith(suspicions.COMPILED)
-        if not only_name and path.suffix not in (".py", ".pth"):
-            return
-        total += 0 if only_name else size
-        if total > _UNPACKED:
-            raise ValueError("too large when unpacked")
-        target = folder.joinpath(*path.parts)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"" if only_name else read())
+        with read() as file:
+            begins = file.read(8)
+            if path.suffix not in (".py", ".pth", *compiled.SOURCES) and (
+                compiled.kind(path.name, begins) is None and not begins.startswith(compiled.PACKED)
+            ):
+                return
+            total += size
+            if total > _UNPACKED:
+                raise ValueError("too large when unpacked")
+            target = folder.joinpath(*path.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(begins + file.read())
 
     if name.endswith((".whl", ".zip")):
         with zipfile.ZipFile(BytesIO(data)) as archive:
             for one in archive.infolist():
                 if not one.is_dir():
-                    write(one.filename, one.file_size, lambda one=one: archive.read(one))
+                    write(one.filename, one.file_size, lambda one=one: archive.open(one))
     else:
         with tarfile.open(fileobj=BytesIO(data)) as archive:
             for member in archive:
                 if member.isfile():
-                    write(member.name, member.size, lambda m=member: archive.extractfile(m).read())
+                    write(member.name, member.size, lambda m=member: archive.extractfile(m))
 
 
-async def _scan(folder: Path, category: str) -> dict[str, dict[str, list[str]]]:
-    """In a process of its own, which may fail without any harm."""
+def _put_below(
+    found: dict[str, dict[str, list[str]]], folder: str
+) -> dict[str, dict[str, list[str]]]:
+    return {kind: {name: [f"{folder}/{p}" for p in places] for name, places in things.items()}
+            for kind, things in found.items()}  # fmt: skip
+
+
+async def _scan(
+    folder: Path, category: str
+) -> tuple[dict[str, dict[str, list[str]]], dict[str, str]]:
+    """In a process of its own, which may fail without any harm. Answers with what was found, and
+    with what can be told of compiled code, or, for the category ``native``, with its sources."""
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-I", str(Path(__file__).with_name("scan.py")), str(folder), category,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
@@ -431,11 +523,12 @@ async def _scan(folder: Path, category: str) -> dict[str, dict[str, list[str]]]:
     except TimeoutError:
         process.kill()
         await process.wait()
-        return {"unclear": {"could not be read in time": []}}
+        return {"unclear": {"could not be read in time": []}}, {}
     if process.returncode != 0:
         _LOGGER.warning("Reading %s failed: %s", folder, trouble.decode("utf-8", "replace")[-500:])
-        return {"unclear": {"could not be read": []}}
-    return json.loads(said)
+        return {"unclear": {"could not be read": []}}, {}
+    found = json.loads(said)
+    return found, found.pop("facts")
 
 
 def _merge(into: dict[str, dict[str, list[str]]], found: dict[str, dict[str, list[str]]], *,

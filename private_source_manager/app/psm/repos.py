@@ -652,12 +652,23 @@ class RepositoryStore:
             if young is not None and young.since is not None:
                 before = young.since
         folders = _folders(layout, staging)
-        review = await self._reviewer.review(Category(repo.category), folders, before)
+
+        async def whole() -> Path:
+            if content is None:
+                return staging  # that is all of it already
+            await self._git.export(repo.id, sha, tree := staging.with_name("all"))
+            return tree
+
+        there = await self._hass.packages() if repo.category == Category.INTEGRATION else {}
+        review = await self._reviewer.review(
+            Category(repo.category), folders, before, there=there, made_of=whole
+        )
         review.early, review.content = young is not None, content
         review.at = self._clock().timestamp()
         await asyncio.to_thread(
-            self._reviewer.sources.keep, repo.id, sha, folders, self._wanted(repo.id)
-        )
+            self._reviewer.sources.keep, repo.id, sha, folders, self._wanted(repo.id),
+            review.facts, review.made_of,
+        )  # fmt: skip
         self._keep_review(repo, sha, review)
         return review
 
@@ -1017,6 +1028,7 @@ class RepositoryStore:
             isolate.write_settings(
                 self._targets, domain, repo.access or {}, repo.machine, WHO.get(),
                 review.versions() if review is not None else None,
+                self._installer.compiled(repo_id, isolate.code_of(self._targets, domain)),
             )  # fmt: skip
             try:
                 await self._hass.reload_integration(domain)
@@ -1030,6 +1042,8 @@ class RepositoryStore:
         if not book.enforced or target.sha == repo.installed_ref:
             return
         for package in review.packages:
+            if package.there:
+                continue  # and is not installed
             what = f"{package.name} {package.version or ''}".strip()
             verdict = book.judge(target.sha, package.uploaded, "its upload to the package index")
             if verdict.eligible:
@@ -1105,6 +1119,7 @@ class RepositoryStore:
                 isolate.write_settings(
                     self._targets, domain, repo.access or {}, repo.machine, WHO.get(),
                     review.versions() if review is not None else None,
+                    self._installer.compiled(repo.id, isolate.code_of(self._targets, domain)),
                 )  # fmt: skip
             else:
                 isolate.clear(self._targets, domain, moved=True)

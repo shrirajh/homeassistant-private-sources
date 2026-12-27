@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 NOTHING = {
     "files": [], "secrets": [], "storage": [], "integrations": [], "calls": [], "actions": [],
-    "starts": [], "hears": [], "topics": [],
+    "starts": [], "hears": [], "topics": [], "native": [], "loads": [],
 }  # fmt: skip
 NOBODY = {"ha": "none", "ext": "none", "rules": [], "sens": []}
 
@@ -458,7 +458,8 @@ def test_what_somebody_allows_is_looked_at() -> None:
     assert check_access({"shares": shares})["shares"] == {
         "files": [{"path": "letters", "write": True}, {"path": "/ssl/a.pem", "write": False}],
         "secrets": ["gate"], "storage": ["core.area_registry"], "integrations": ["sun_chaser"],
-        "calls": [], "actions": [], "starts": [], "hears": [], "topics": [],
+        "calls": [], "actions": [], "starts": [], "hears": [], "topics": [], "native": [],
+        "loads": [],
     }  # fmt: skip
     for bad in (
         [],

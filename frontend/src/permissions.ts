@@ -140,6 +140,8 @@ export const NO_SHARES: Shares = {
   starts: [],
   hears: [],
   topics: [],
+  native: [],
+  loads: [],
 };
 
 export type Draft = Access & { shares: Shares; see: Scope; control: Scope };
@@ -213,6 +215,8 @@ export const ONE = {
   start: "starts",
   hear: "hears",
   topic: "topics",
+  native: "native",
+  load: "loads",
 } as const;
 
 /** The same with these allowed. As app/psm/access.py has it. */
