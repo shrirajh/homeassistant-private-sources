@@ -114,6 +114,8 @@ with, for whoever asks?
 - `entities` are classes that Home Assistant makes one of for an entity of the integration's, and
   `provided` those that an integration hands over for Home Assistant to call.
 - `actions` are those of Home Assistant's own integrations. `without` names what may not be given to one.
+- `only_with` has classes of which an integration is told nothing without a certain permission, such as
+  the record of voice commands.
 
 Each has fingerprints of the code that was looked at, with all that it calls, as far as that can be
 followed. `approved` is the fingerprint of the whole list that a person has said yes to. The tests fail

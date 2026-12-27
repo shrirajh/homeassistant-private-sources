@@ -404,7 +404,9 @@ class Reach(Policy):
             return self.reviewed.may_change(kind, name)
         if kind.__module__.startswith("homeassistant.auth") and "accounts" in self.permissions:
             return not name.startswith("_")
-        if self.reviewed.has(kind, name) or _place(kind, name) in self.calls:
+        if _place(kind, name) in self.calls or (
+            self.reviewed.has(kind, name) and self._has_what_it_takes(kind)
+        ):  # fmt: skip
             return True
         library = kind.__module__.partition(".")[0]
         if whose is None and library not in ("homeassistant", *_PLAIN_LIBRARIES) and (
@@ -421,6 +423,9 @@ class Reach(Policy):
             (types.FunctionType, types.MethodType, ssl.SSLContext),  # see ``touch``
         )
 
+    def _has_what_it_takes(self, kind: type) -> bool:
+        return (needs := self.reviewed.needs(kind)) is None or needs in self.permissions
+
     def _not_its(self, owner: Any, kind: type, name: str, change: bool) -> PermissionError:
         """What to say, and what would allow it."""
         what = f"{'changing ' if change else ''}{kind.__name__}.{name}"
@@ -436,6 +441,10 @@ class Reach(Policy):
         whose = integration_of(kind)
         if whose is not None and whose not in BUILDING_BLOCKS and whose != "psm_reloader":
             return self.refuse(f"{what}, which belongs to {whose}", integration=whose)
+        if not change and self.reviewed.has(kind, name) and (
+            (needs := self.reviewed.needs(kind)) is not None
+        ):  # fmt: skip
+            return self.refuse(what, permission=needs)
         place = _place(kind, name)
         if place is None or name.startswith("_") or change:
             return self.refuse(what)

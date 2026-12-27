@@ -112,7 +112,8 @@ ALL: Final = (
         "assistant", "home", "Use the assistant or an AI",
         "Conversation, voice commands, voice pipelines, AI tasks, and tools of its own for them",
         "The assistant can switch whatever you have exposed to it. It goes by what a tool answers, "
-        "and whoever offers one is told what was asked.",
+        "and whoever offers one is told what was asked. It can also read the record of the last "
+        "voice commands: what was said to any assistant, and the answers.",
     ),
     Permission(
         "internet", "out", "Internet", "Which addresses it may connect to",

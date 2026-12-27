@@ -122,7 +122,7 @@ Your home, and what it can reach:
 | See entities | States, history, statistics, events and camera pictures |
 | Control entities | Switch, set, open, rename. What it may control it also sees |
 | Start scripts and automations | Also scenes, tags, and events that your automations listen for. All, or single ones |
-| Use the assistant or an AI | Conversation, voice commands, voice pipelines, AI tasks. An integration that *is* an assistant, a voice or a tool for one does not need it |
+| Use the assistant or an AI | Conversation, voice commands, voice pipelines, AI tasks, and the record of the last voice commands: what was said to any assistant, and its answers. An integration that *is* an assistant, a voice or a tool for one does not need it |
 | Internet, home network | Everything, nothing, or a list: see below |
 | MQTT | All topics, or single ones such as `beeper/#` |
 | Send notifications | To your phone and to the bell in Home Assistant |

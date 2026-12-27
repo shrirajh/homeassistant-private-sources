@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import review  # noqa: E402
 from isolation import reviewed, trace  # noqa: E402
 
+from psm import permissions  # noqa: E402
 from psm.compare import on_the_list  # noqa: E402
 
 CAMERA = '''
@@ -108,7 +109,7 @@ def listed(house: Path, tmp_path: Path, monkeypatch) -> dict[str, Any]:
         "home_assistant": ["2030.1.0"], "approved": True,
         "functions": {"homeassistant.components.camera": {"async_get_image": []}},
         "here": {}, "by_name": {}, "changed": {}, "kept": [], "behind_actions": {},
-        "provided": [],
+        "provided": [], "only_with": {},
         "entities": ["homeassistant.components.camera.CameraEntity"],
         "members": {"homeassistant.core.StateMachine": {"get": []},
                     "homeassistant.components.camera.CameraEntity": {"brand": []}},
@@ -244,6 +245,7 @@ def test_what_was_looked_at_where_it_is_now_stays_as_it_is(house: Path, listed) 
     was, now = "homeassistant.components.camera", "homeassistant.components.camera.entity"
     whole["members"][f"{now}.CameraEntity"] = {"model": None}
     whole["behind_actions"] |= {f"{was}:CameraEntity.go": [], f"{was}:CameraEntityToo.go": []}
+    whole["only_with"] = {f"{was}.CameraEntity": "see"}
     reviewed.LIST.write_text(json.dumps(whole), "utf-8")
     moved, _gone = reviewed.places(trace.Source(house), whole)
     assert moved == {f"{was}:CameraEntity": f"{now}:CameraEntity"}
@@ -252,6 +254,7 @@ def test_what_was_looked_at_where_it_is_now_stays_as_it_is(house: Path, listed) 
     assert f"{now}.CameraEntity" not in found.entities, "which it was not found fit for there"
     assert f"{now}:CameraEntity.go" in found.behind_actions
     assert f"{now}:CameraEntityToo.go" not in found.behind_actions, "that did not move"
+    assert found.only_with[f"{now}.CameraEntity"] == "see", "and still not for everybody"
 
 
 def test_what_cannot_be_followed_is_said(house: Path) -> None:
@@ -307,6 +310,8 @@ def test_the_list_that_goes_out_is_whole() -> None:
         assert action not in listed.actions[domain] and action in refused["actions"][domain]
     for domain in ("shell_command", "hassio", "downloader"):
         assert domain not in listed.actions
+    assert whole["only_with"] and whole["only_with"].keys() <= whole["members"].keys()
+    assert set(whole["only_with"].values()) <= {p.ident for p in permissions.ALL}
 
 
 def test_somebody_approves_exactly_what_there_is(listed: dict[str, Any]) -> None:

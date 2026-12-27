@@ -446,3 +446,34 @@ def iterators():
 def about_a_user(user, asks):
     kept["user"] = user
     return [user.id, user.is_active, user.name if asks else None]
+
+
+def last_commands(record):
+    """What an integration does that measures how long voice commands take."""
+    found = []
+    for run, debug in [i for runs in record.pipeline_debug.values() for i in runs.items()]:
+        events = [(str(e.type), e.data, e.timestamp) for e in debug.events]
+        found.append((run, debug.timestamp, events))
+    return found
+
+
+def asks_what_was_said(record, what):
+    [debug] = [d for runs in record.pipeline_debug.values() for d in runs.values()]
+    return str(getattr(debug, what))
+
+
+def rewrites_what_was_said(record):
+    [debug] = [d for runs in record.pipeline_debug.values() for d in runs.values()]
+    first, refused = debug.events[0], []
+    for name, change in (
+        ("the list", lambda: debug.events.clear()),
+        ("when", lambda: setattr(debug, "timestamp", "never")),
+        ("an event", lambda: setattr(first, "type", "error")),
+        ("its data", lambda: first.data.update(conversation_id="another")),
+        ("another run", lambda: record.pipeline_debug["kitchen"].clear()),
+    ):
+        try:
+            change()
+        except (AttributeError, PermissionError):
+            refused.append(name)
+    return refused

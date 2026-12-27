@@ -1,6 +1,6 @@
 {
 "home_assistant": ["2026.11.0", "2026.12.2", "2026.12.3"],
-"approved": "69877ce2635bf543be33b610ced014270672a1363339064a55889be75fa959d7",
+"approved": "1309d70d300566f1807883a85aba69af7a2eb4338c4b44295b4ded622b7c783d",
 "functions": {
   "homeassistant.components.assist_pipeline": {"async_pipeline_from_audio_stream": ["350a1ce9d2a7", "440485a55588"]},
   "homeassistant.components.assist_pipeline.pipeline": {"async_get_pipeline": ["915a9e90493b"], "async_get_pipelines": ["d8a1d0dadbbe"]},
@@ -162,8 +162,10 @@
   "homeassistant.components.ai_task.task.GenImageTask": {"attachments": null, "instructions": null, "name": null},
   "homeassistant.components.air_quality.entity.AirQualityEntity": {"air_quality_index": ["703da0febe96"], "carbon_dioxide": ["b260979c64d7"], "carbon_monoxide": ["1ced516499b6"], "nitrogen_dioxide": ["255c00e8240f"], "nitrogen_monoxide": ["90160bb7b8c1"], "nitrogen_oxide": ["8003b149a2c5"], "ozone": ["014035cbbef0"], "particulate_matter_0_1": ["bef3c5d7aea9"], "particulate_matter_10": ["9246d3fb9ecc"], "particulate_matter_2_5": ["7fb2d20a6d80"], "state": ["69378ea99a8f"], "state_attributes": ["b54aaa881c8c"], "sulphur_dioxide": ["40ed50380ac2"], "unit_of_measurement": ["1e2029a63a3b"]},
   "homeassistant.components.alarm_control_panel.entity.AlarmControlPanelEntity": {"alarm_state": ["72b45b4a84fd"], "changed_by": ["241f701c5deb"], "code_arm_required": ["472e42a6de8f"], "code_format": ["c22ee42c952b"], "entity_description": null, "state": ["505785366cf8"], "state_attributes": ["994b94b178d5"], "supported_features": ["001d9775ebf2"]},
+  "homeassistant.components.assist_pipeline.models.PipelineEvent": {"data": null, "timestamp": null, "type": null},
   "homeassistant.components.assist_pipeline.pipeline.PipelineStorageCollection": {"async_get_preferred_item": ["7c8ea0f49b99"]},
   "homeassistant.components.assist_pipeline.runtime.PipelineData": {"pipeline_debug": null, "pipeline_store": null},
+  "homeassistant.components.assist_pipeline.runtime.PipelineRunDebug": {"events": null, "timestamp": null},
   "homeassistant.components.assist_pipeline.select.AssistPipelineSelect": {"entity_description": null},
   "homeassistant.components.assist_pipeline.select.VadSensitivitySelect": {"entity_description": null},
   "homeassistant.components.assist_satellite.entity.AssistSatelliteAnnouncement": {"media_id": null, "media_id_source": null, "message": null, "original_media_id": null, "preannounce_media_id": null, "tts_token": null},
@@ -417,6 +419,10 @@
   "zeroconf._core.Zeroconf": {"add_listener": null, "add_service_listener": null, "async_add_listener": null, "async_add_service_listener": null, "async_check_service": null, "async_get_service_info": null, "async_notify_all": null, "async_register_service": null, "async_remove_all_service_listeners": null, "async_remove_listener": null, "async_remove_service_listener": null, "async_send": null, "async_unregister_service": null, "async_update_service": null, "async_wait": null, "async_wait_for_start": null, "cache": null, "done": null, "get_service_info": null, "notify_all": null, "question_history": null, "record_manager": null, "register_service": null, "registry": null, "remove_listener": null, "remove_service_listener": null, "started": null, "unicast": null, "unregister_service": null, "update_service": null},
   "zeroconf._history.QuestionHistory": {"add_question_at_time": null, "async_expire": null, "clear": null, "suppresses": null},
   "zeroconf.asyncio.AsyncZeroconf": {"async_add_service_listener": null, "async_get_service_info": null, "async_register_service": null, "async_remove_all_service_listeners": null, "async_remove_service_listener": null, "async_unregister_service": null, "async_update_service": null, "zeroconf": null}
+},
+"only_with": {
+  "homeassistant.components.assist_pipeline.models.PipelineEvent": "assistant",
+  "homeassistant.components.assist_pipeline.runtime.PipelineRunDebug": "assistant"
 },
 "changed": {
   "homeassistant.components.conversation.chat_log.ChatLog": ["content"],

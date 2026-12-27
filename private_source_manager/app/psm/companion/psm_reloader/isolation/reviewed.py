@@ -114,6 +114,8 @@ class Reviewed:
         self.provided = frozenset(_whole()["provided"])
         #: Names in ``hass.data`` for what is no object with a class to go by.
         self.kept = frozenset(_whole()["kept"])
+        #: By class, the permission that it takes to be told what is in one.
+        self.only_with: dict[str, str] = dict(_whole()["only_with"])
         looked_at = frozenset(self.members)
         for was, now in (moved or {}).items():
             self._move(was, now, looked_at)
@@ -136,6 +138,8 @@ class Reviewed:
                 self.entities |= {after}
             if before in self.provided:
                 self.provided |= {after}
+        if before in self.only_with:
+            self.only_with.setdefault(after, self.only_with[before])
         for ref in tuple(self.behind_actions):
             module, _, inside = ref.partition(":")
             if module == old and inside.partition(".")[0] == name:
@@ -149,6 +153,11 @@ class Reviewed:
     def may_change(self, kind: type, name: str) -> bool:
         return any(name in self.changed.get(f"{c.__module__}.{c.__qualname__}", ())
                    for c in kind.__mro__)  # fmt: skip
+
+    def needs(self, kind: type) -> str | None:
+        """The permission without which what is listed of this class is not to be had."""
+        names = (f"{c.__module__}.{c.__qualname__}" for c in kind.__mro__)
+        return next((self.only_with[n] for n in names if n in self.only_with), None)
 
     def knows(self, kind: type) -> bool:
         return any(f"{c.__module__}.{c.__qualname__}" in self.members for c in kind.__mro__)

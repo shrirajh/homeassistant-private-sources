@@ -4,6 +4,7 @@ extension does not see, or to be any different from when there is no such thing.
 
 from __future__ import annotations
 
+import copy
 from types import MappingProxyType, SimpleNamespace
 
 import pytest
@@ -451,3 +452,56 @@ async def test_only_who_asks_for_a_name_has_asked_for_it(house, guest, asks: boo
 
     alex.is_active = False
     assert (await call("about_a_user", alex, asks))[1] is False, "as it is now"
+
+
+@pytest.fixture
+def commands():
+    """Home Assistant's record of voice commands, with one in it."""
+    from homeassistant.components.assist_pipeline import models, runtime
+
+    record = object.__new__(runtime.PipelineData)
+    debug = runtime.PipelineRunDebug()
+    for kind, data in (
+        ("run-start", {"conversation_id": "one", "satellite_id": "assist_satellite.kitchen"}),
+        ("intent-end", {"intent_output": {"speech": {"plain": "The cake is in the attic"}}}),
+        ("run-end", None),
+    ):
+        debug.events.append(models.PipelineEvent(models.PipelineEventType(kind), data))
+    record.pipeline_debug = {"kitchen": {"first": debug}}
+    return record
+
+
+ASSISTANT = {"permissions": ["assistant"], "see": {"ha": "all"}}
+
+
+async def test_who_may_use_the_assistant_reads_what_was_said_to_it(house, guest, commands) -> None:  # noqa: F811
+    debug = commands.pipeline_debug["kitchen"]["first"]
+    reach = reaching(house, ASSISTANT)
+    [(run, timestamp, events)] = await guest(policy=reach)("last_commands", commands)
+    assert (run, timestamp) == ("first", debug.timestamp)
+    assert events == [(str(e.type), e.data, e.timestamp) for e in debug.events]
+    assert [e[0] for e in events] == ["run-start", "intent-end", "run-end"]
+    assert not reach.refusals.all()
+
+
+@pytest.mark.parametrize("what", ["events", "timestamp"])
+async def test_nobody_else_is_told_what_was_said(house, guest, commands, what) -> None:  # noqa: F811
+    reach = reaching(house, {"see": {"ha": "all"}})
+    with pytest.raises(PermissionError):
+        await guest(policy=reach)("asks_what_was_said", commands, what)
+    [refused] = reach.refusals.all()
+    assert refused["what"] == f"PipelineRunDebug.{what}"
+    assert refused["allowed_by"] == {"permission": "assistant"}
+    [event, *_] = commands.pipeline_debug["kitchen"]["first"].events
+    for name in ("type", "data", "timestamp"):
+        with pytest.raises(PermissionError):
+            reach.attribute(event, name)
+    with pytest.raises(PermissionError):
+        reach.special(event, "__repr__")
+
+
+async def test_the_record_of_voice_commands_is_only_to_be_read(house, guest, commands) -> None:  # noqa: F811
+    before = copy.deepcopy(commands.pipeline_debug)
+    refused = await guest(policy=reaching(house, ASSISTANT))("rewrites_what_was_said", commands)
+    assert {"the list", "when", "an event"} <= set(refused)
+    assert commands.pipeline_debug == before

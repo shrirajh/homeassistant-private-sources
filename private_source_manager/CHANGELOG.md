@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.12
+
+- An integration in a process of its own can read Home Assistant's record of the last voice commands,
+  with their timings and errors, if it has the permission "Use the assistant or an AI". It holds what
+  was said to any assistant. The permission says so now.
+- Helper 1.4.5, which takes over by itself.
+
 ## 0.6.11
 
 - An integration in a process of its own no longer shows up as asking for the name of a user when it
