@@ -232,6 +232,33 @@ export const base = css`
   }
 
   code,
+  .version {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--psm-muted);
+  }
+  .version .one {
+    white-space: nowrap;
+  }
+  .version .name {
+    color: var(--psm-fg);
+    font-weight: 500;
+  }
+  .version .sha {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 12px;
+  }
+  .version svg {
+    width: 12px;
+    height: 12px;
+    margin-right: 3px;
+    vertical-align: -1px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+  }
+
   .mono {
     font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
     font-size: 12px;

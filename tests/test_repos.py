@@ -407,6 +407,67 @@ async def test_an_untagged_commit_is_named_by_its_short_hash(
     assert store.get(repo.id).installed_version == commit[:7]
 
 
+def _move(repo: Path, text: str) -> str:
+    (repo / "notes.txt").write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", text)
+    return _head(repo)
+
+
+async def test_a_commit_goes_by_the_tags_and_branches_that_are_at_it(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    first = _head(integration_repo)
+    _git(integration_repo, "tag", "stable")
+    _git(integration_repo, "tag", "-a", "v1.0.1", "-m", "the same again")
+    _git(integration_repo, "branch", "also-here")
+    repo = await store.add(integration_repo.as_uri())
+    await store.install(repo.id, ref=first)
+
+    there = store.get(repo.id)
+    assert there.follows is None, "it follows releases"
+    assert there.names == {
+        first: {
+            "tags": ["v1.0.1", "v1.0.0", "stable"],
+            "branches": ["main", "also-here"],
+            "behind": None,
+        }
+    }
+
+    second = _move(integration_repo, "more")
+    after = await store.refresh(repo.id)
+    assert after.names[first]["branches"] == ["also-here"], "main has gone on"
+    assert after.names[first]["behind"] is None, "and it does not follow that"
+    assert second not in after.names
+
+
+async def test_how_far_it_is_behind_the_branch_that_it_follows(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    repo = await store.add(integration_repo.as_uri(), ref_kind="branch")
+    first = _move(integration_repo, "one")
+    await store.refresh(repo.id)
+    # As a bare commit, which is all that is recorded then.
+    await store.install(repo.id, ref=first)
+    there = store.get(repo.id)
+    assert there.follows == "main", "which nobody has named"
+    assert there.names[first] == {"tags": [], "branches": ["main"], "behind": None}
+
+    _move(integration_repo, "two")
+    third = _move(integration_repo, "three")
+    after = await store.refresh(repo.id)
+    behind = {"branch": "main", "by": 2}
+    assert after.names == {
+        first: {"tags": [], "branches": [], "behind": behind},
+        third: {"tags": [], "branches": ["main"], "behind": None},
+    }
+
+    # Somebody has rewritten the branch: it is on none any more.
+    _git(integration_repo, "reset", "-q", "--hard", "v1.0.0")
+    _move(integration_repo, "another one")
+    assert (await store.refresh(repo.id)).names[first]["behind"] is None
+
+
 async def test_check_ref_stores_an_abbreviated_commit_in_full(
     store: RepositoryStore, integration_repo: Path
 ) -> None:

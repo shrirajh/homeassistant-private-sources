@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.10
+
+- Versions are shown by their tag or branch first and then the commit, also if just a commit was
+  installed: "main 0d103bd". If the branch has gone on since, it says by how many commits.
+- Whether an extension follows a branch, follows releases or is pinned is shown separately.
+
 ## 0.6.9
 
 - Tools that one integration offers to assistants can be used by another one if both run in processes of

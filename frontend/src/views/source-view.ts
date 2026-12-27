@@ -2,15 +2,9 @@ import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ApiError, api, type Credential, type Entries, type GitRef, type Repo } from "../api";
 import { Acting, said, when } from "./acting";
+import { renderVersion, tracking } from "./version";
 
 const DEFAULT_MIN_AGE_DAYS = 7;
-
-function describeTracking(repo: Repo): string {
-  if (repo.ref_kind === "branch") {
-    return `rolling, branch ${repo.pinned_ref ?? "default"}`;
-  }
-  return repo.pinned ? `pinned to ${repo.pinned_label ?? repo.pinned_ref}` : "newest tag";
-}
 
 function describeAge(days: number | null | undefined): string {
   if (days === null || days === undefined) return "not seen";
@@ -90,8 +84,9 @@ export class SourceView extends Acting {
       <div class="card">
         <dl>
           <dt>URL</dt><dd class="mono">${repo.url}</dd>
-          <dt>Tracking</dt><dd>${describeTracking(repo)}</dd>
-          <dt>Installed ref</dt><dd class="mono">${repo.installed_ref?.slice(0, 12) ?? "none"}</dd>
+          <dt>Installed</dt>
+          <dd>${repo.installed ? renderVersion(repo, repo.installed_ref, repo.installed_version) : "nothing"}</dd>
+          <dt>Tracking</dt><dd>${tracking(repo)}</dd>
           <dt>Last checked</dt><dd>${repo.last_checked ?? "never"}</dd>
         </dl>
 

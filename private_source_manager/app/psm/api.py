@@ -637,6 +637,7 @@ async def review_repo(request: web.Request) -> web.Response:
         {
             "version": target.version, "sha": target.sha, **review.as_dict(),
             "installed": repo.installed_version if is_update else None,
+            "names": await store.called(repo, repo.installed_ref, target.sha),
             "asks_for_more": asks_for_more(review, access, before)
                              if access is not None and not repo.own else [],
             "decisions": [] if repo.own else [

@@ -10,7 +10,7 @@ import logging
 import re
 import tempfile
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -278,6 +278,10 @@ class Repo:
     machine: str | None = None
     #: Whether it is somebody's own, and trusted like themselves. None if nobody has said so.
     own: bool | None = None
+    #: The branch that it follows, if it does, by name also where that is the default one.
+    follows: str | None = None
+    #: What its commits are called: installed, on offer and held back. See RepositoryStore.called.
+    names: dict[str, Any] = field(default_factory=dict)
     age_exceptions: tuple[AgeException, ...] = ()
 
     @property
@@ -343,6 +347,8 @@ class Repo:
             "access": self.access,
             "machine": self.machine,
             "own": self.own,
+            "follows": self.follows,
+            "names": self.names,
         }
 
 
@@ -351,7 +357,7 @@ SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref
        installed_ref, installed_version, available_version, available_ref, pinned_label,
        auto_update, hot_reload, min_age_days, held_back_version, held_back_ref,
        held_back_until, last_observed, hacs_json, last_checked, last_error, isolated,
-       isolation_active, isolation_note, access, machine, own
+       isolation_active, isolation_note, access, machine, own, follows, names
   FROM repos
 """
 
@@ -388,6 +394,8 @@ def _to_repo(row, exceptions: tuple[AgeException, ...] = ()) -> Repo:
         access=json.loads(row["access"]) if row["access"] else None,
         machine=row["machine"],
         own=None if row["own"] is None else bool(row["own"]),
+        follows=row["follows"],
+        names=json.loads(row["names"]) if row["names"] else {},
         age_exceptions=exceptions,
     )
 
@@ -1623,11 +1631,15 @@ class RepositoryStore:
                 pinned_label = repo.pinned_ref
             else:
                 pinned_label = version_label(repo.pinned_ref, sha, refs)
+        names = await self.called(
+            repo, repo.installed_ref, available_ref, held.sha if held else None, refs=refs
+        )
 
         self._db.execute(
             """UPDATE repos
                   SET available_version = ?, available_ref = ?, pinned_label = ?,
                       held_back_version = ?, held_back_ref = ?, held_back_until = ?,
+                      follows = ?, names = ?,
                       last_checked = datetime('now'), last_error = NULL
                 WHERE id = ?""",
             (
@@ -1637,9 +1649,45 @@ class RepositoryStore:
                 held.version if held else None,
                 held.sha if held else None,
                 stamp(held_until) if held and held_until else None,
+                await self._followed(repo),
+                json.dumps(names),
                 repo_id,
             ),
         )
+
+    async def _followed(self, repo: Repo) -> str | None:
+        if repo.ref_kind != "branch":
+            return None
+        return repo.pinned_ref or await self._git.default_branch(repo.id)
+
+    async def called(
+        self, repo: Repo, *commits: str | None, refs: list[Ref] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """What people call each of these commits: its tags, the newest first, and the branches
+        that end there, the one that is followed or else the default one first. One that the
+        branch that is followed has gone on from has that branch and how many commits it is
+        behind."""
+        refs = await self._git.local_refs(repo.id) if refs is None else refs
+        follows = await self._followed(repo)
+        main = follows or await self._git.default_branch(repo.id)
+        head = next((r.sha for r in refs if r.kind == "branch" and r.name == follows), None)
+        names: dict[str, dict[str, Any]] = {}
+        for sha in filter(None, dict.fromkeys(commits)):
+            at = [r for r in refs if r.sha == sha]
+            behind = None
+            if head not in (None, sha) and await self._git.is_ancestor(repo.id, sha, head):
+                by = await self._git.count_after(repo.id, sha, head)
+                behind = {"branch": follows, "by": by}
+            names[sha] = {
+                "tags": sorted(
+                    (r.name for r in at if r.kind == "tag"), key=version_key, reverse=True
+                ),
+                "branches": sorted(
+                    (r.name for r in at if r.kind == "branch"), key=lambda n: (n != main, n)
+                ),
+                "behind": behind,
+            }
+        return names
 
 
 def _by_name(repo: Repo, ref: str | None, refs: list[Ref]) -> str | None:

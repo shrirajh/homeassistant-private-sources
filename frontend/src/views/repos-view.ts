@@ -5,6 +5,7 @@ import { OWN, summary, undecided } from "../permissions";
 import { base, permission, tokens } from "../styles";
 import { Acting, checked, renderReading, said } from "./acting";
 import "./usage-view";
+import { renderTracking, renderVersion, version } from "./version";
 
 const CATEGORIES = [
   ["", "detect automatically"],
@@ -151,8 +152,10 @@ export class ReposView extends Acting {
     return html`<div class="row ext"><button class="ext" @click=${() => this.go({ page: "extension", id: repo.id })}>
       <span class="grow" style="flex-basis:320px">
         <b>${one?.name ?? repo.name}</b>
-        <span class="hint">
-          ${repo.installed_version ?? ""}${repo.update_available ? html` → <b>${repo.available_version}</b>` : nothing}
+        <span class="hint" style="margin-left:6px">
+          ${renderVersion(repo, repo.installed_ref, repo.installed_version)}${repo.update_available
+            ? html` → ${renderVersion(repo, repo.available_ref, repo.available_version)}`
+            : nothing}
         </span><br />
         <span class="hint">${one ? summary(one) : repo.installed ? repo.slug : `${repo.slug}, not installed`}</span>
         ${repo.last_error ? html`<br /><span style="color:var(--psm-bad); font-size:13px">${repo.last_error}</span>` : nothing}
@@ -168,10 +171,10 @@ export class ReposView extends Acting {
         : nothing}
       ${open ? html`<span class="pill ask">${open} to decide</span>` : nothing}
       ${repo.own ? html`<span class="pill plain">Yours</span>` : nothing}
-      ${repo.update_available && repo.pinned ? html`<span class="pill plain">Pinned</span>` : nothing}
+      ${renderTracking(repo)}
       ${repo.held_back
         ? html`<span class="pill ${repo.held_back.stands_out?.length ? "warn" : "plain"}">
-            ${repo.held_back.version} held back${repo.held_back.stands_out?.length ? ", something stands out" : ""}
+            ${version(repo, repo.held_back.sha, repo.held_back.version)} held back${repo.held_back.stands_out?.length ? ", something stands out" : ""}
           </span>`
         : nothing}
       ${repo.category === "addon" ? html`<span class="pill plain">Add-on</span>` : nothing}

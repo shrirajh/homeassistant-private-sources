@@ -48,6 +48,16 @@ export interface HeldBack {
   stands_out?: string[];
 }
 
+/** What people call a commit. */
+export interface Names {
+  /** The newest first. */
+  tags: string[];
+  /** Those that end there, the one that is followed first. */
+  branches: string[];
+  /** That the branch that is followed has gone on from it, and by how many commits. */
+  behind: { branch: string; by: number } | null;
+}
+
 export interface Repo {
   id: string;
   url: string;
@@ -87,6 +97,10 @@ export interface Repo {
   machine: string | null;
   /** Whether it is somebody's own, and trusted like themselves. Null if nobody has said so. */
   own: boolean | null;
+  /** The branch that it follows, if it does. */
+  follows: string | null;
+  /** Of the commits that are installed, on offer and held back. */
+  names: Record<string, Names>;
 }
 
 /** How far the reading of some code is. */
@@ -461,6 +475,8 @@ export interface Finding {
 export interface Review {
   version: string;
   sha: string;
+  /** Of this commit and the one that is installed. */
+  names: Record<string, Names>;
   /** A declaration that is held to, as add-ons have, and not a reading. */
   exact: boolean;
   /** Read before it is old enough to be installed. */

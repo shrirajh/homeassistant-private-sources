@@ -19,6 +19,7 @@ import { Acting, installed, renderReading, said, when } from "./acting";
 import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
+import { renderVersion } from "./version";
 
 /** Several that belong to one permission are one question. */
 interface Group {
@@ -105,6 +106,7 @@ export class ReviewView extends Acting {
     const open = groups.filter((g) => !this.choice[g.id]).length;
     const denied = groups.filter((g) => this.choice[g.id] === "deny").length;
     const moves = repo.installed_ref === review.sha;
+    const known = { follows: repo.follows, names: review.names };
     const at = repo.held_back?.sha === review.sha ? repo.held_back.eligible_at : null;
     const does = moves ? (this.inside ? "Run it inside" : "Move it") : repo.installed ? "Update" : "Install";
     return html`
@@ -122,7 +124,12 @@ export class ReviewView extends Acting {
               ${repo.name}
             </h2>
             <p class="hint" style="margin:0">
-              ${repo.slug} · ${review.installed ? `${review.installed} → ` : ""}${review.version}
+              ${repo.slug} ·
+              ${review.installed ? html`${renderVersion(known, repo.installed_ref, review.installed)} → ` : nothing}${renderVersion(
+                known,
+                review.sha,
+                review.version,
+              )}
             </p>
           </div>
           <button @click=${() => this.askSomebody()}>Copy the whole report for an AI</button>

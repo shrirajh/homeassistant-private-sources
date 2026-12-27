@@ -38,6 +38,7 @@ import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
 import "./source-view";
 import "./usage-view";
+import { renderTracking, renderVersion, version } from "./version";
 
 const ORDER = { asking: 0, allowed: 1, denied: 2, never: 3 };
 
@@ -162,7 +163,10 @@ export class ExtensionView extends Acting {
           <div class="grow">
             <h2>${one?.name ?? repo.name}</h2>
             <p class="hint" style="margin:0">
-              ${repo.slug} · ${repo.installed_version ?? "not installed"}${where ? ` · ${where}` : ""}
+              ${repo.slug} ·
+              ${repo.installed
+                ? html`${renderVersion(repo, repo.installed_ref, repo.installed_version)} ${renderTracking(repo)}`
+                : "not installed"}${where ? ` · ${where}` : ""}
             </p>
           </div>
           ${repo.installed
@@ -179,7 +183,9 @@ export class ExtensionView extends Acting {
           : repo.installed && repo.update_available
             ? html`<div class="banner ok row" style="margin:12px 0 0">
                 <span class="grow">
-                  <b>Update available: ${repo.available_version}</b>${repo.pinned ? `, and it is pinned to ${repo.pinned_label ?? repo.pinned_ref}` : ""}
+                  <b>Update available: ${renderVersion(repo, repo.available_ref, repo.available_version)}</b>${repo.pinned
+                    ? `, and it is pinned to ${repo.pinned_label ?? repo.pinned_ref}`
+                    : ""}
                   ${this.renderChangesLink(repo)}
                 </span>
                 ${this.renderDo(repo)}
@@ -188,7 +194,7 @@ export class ExtensionView extends Acting {
         ${one ? html`<p style="margin:10px 0 0">${summary(one)}</p>` : nothing}
         ${repo.held_back
           ? html`<p class="hint" style="margin:8px 0 0">
-              ${repo.held_back.version} is held back by the minimum release age until
+              ${renderVersion(repo, repo.held_back.sha, repo.held_back.version)} is held back by the minimum release age until
               ${repo.held_back.eligible_at ? when(repo.held_back.eligible_at) : "it is old enough"}.
               <button
                 class="link"
@@ -243,7 +249,7 @@ export class ExtensionView extends Acting {
 
   private checkAgain() {
     void this.act("check", () => api.repos.refresh(this.rid), (repo) =>
-      repo.update_available ? `There is an update: ${repo.available_version}` : "There is nothing newer",
+      repo.update_available ? `There is an update: ${version(repo, repo.available_ref, repo.available_version)}` : "There is nothing newer",
     );
   }
 

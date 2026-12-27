@@ -198,6 +198,20 @@ class Git:
             return False
         return True
 
+    async def count_after(self, repo_id: str, sha: str, head: str) -> int:
+        """How many commits of head are not in sha."""
+        out = await self._text(
+            [
+                "git",
+                "--git-dir",
+                str(self.mirror_path(repo_id)),
+                "rev-list",
+                "--count",
+                f"{sha}..{head}",
+            ]
+        )
+        return int(out)
+
     async def ls_tree(self, repo_id: str, ref: str) -> list[str]:
         out = await self._text(
             [
