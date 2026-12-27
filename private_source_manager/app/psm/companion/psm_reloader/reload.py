@@ -25,6 +25,14 @@ _LOGGER = logging.getLogger(__name__)
 class ReloadError(Exception):
     """The integration could not be reloaded in place; a restart is needed."""
 
+    code = "restart_required"
+
+
+class SetUpError(ReloadError):
+    """It has been loaded and does not work, and no restart will change that."""
+
+    code = "not_set_up"
+
 
 async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str, Any]:
     """Unload a custom integration's config entries, forget its code, set the entries up again."""
@@ -44,7 +52,8 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
         raise ReloadError(f"{domain} is part of Home Assistant itself")
     await hass.async_add_executor_job(_drop_bytecode, Path(integration.file_path))
     if (renewed := await _renew_isolated(hass, domain)) is not None:
-        _check([e.title for e in renewed.entries if e.state is ConfigEntryState.SETUP_ERROR])
+        broken = [e.title for e in renewed.entries if e.state is ConfigEntryState.SETUP_ERROR]
+        _check([*broken, *renewed.failed])
         new = await loader.async_get_integration(hass, domain)
         return {
             "domain": domain, "version": str(new.version) if new.version else None,
@@ -90,7 +99,7 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
 
 def _check(failed: list[str]) -> None:
     if failed:
-        raise ReloadError(
+        raise SetUpError(
             f"the new code is loaded, but {', '.join(failed)} failed to set up (see the log)"
         )
 

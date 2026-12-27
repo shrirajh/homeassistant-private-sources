@@ -188,10 +188,11 @@ class Manager:
         for entry in entries:
             if entry.state is not ConfigEntryState.LOADED:
                 await hass.config_entries.async_setup(entry.entry_id)
+        failed = []
         if ran and not entries and not await moving.async_set_up_again(hass, domain):
-            raise NeedsRestartError(f"{domain} could not be set up (see the log)")
+            failed = [domain]
         _LOGGER.info("%s runs %s now", domain, "on its own" if apart else "inside Home Assistant")
-        return Renewed(entries, stays)
+        return Renewed(entries, stays, failed)
 
     async def async_drop(self, domain: str) -> None:
         """It has been removed."""
@@ -300,6 +301,8 @@ class Renewed(NamedTuple):
     entries: list[ConfigEntry]
     #: What of the old code is there until the next restart.
     stays: list[str] = []
+    #: Without an entry, and it could not be set up.
+    failed: list[str] = []
 
 
 class NeedsRestartError(Exception):

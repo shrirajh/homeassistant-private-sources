@@ -16,7 +16,7 @@ from aiohttp import web
 
 from psm.access import PERMISSIONS, allows_host, check_access
 from psm.content import Category
-from psm.permissions import asks_for_more
+from psm.permissions import asks_for_more, wants
 from psm.review import Review, Reviewer, suggest
 from psm.scan import BUILDING_BLOCKS, address
 
@@ -498,3 +498,70 @@ def test_what_somebody_allows_is_looked_at() -> None:
     ):
         with pytest.raises(ValueError):
             check_access(bad)
+
+
+async def test_what_nobody_has_reviewed_is_known_beforehand(folder: Path) -> None:
+    """By names, for an attribute does not say whose it is."""
+    write(
+        folder,
+        """
+        from homeassistant.helpers.translation import async_invalidate_translations
+        from homeassistant.helpers import translation as said
+        from homeassistant.components.cloud import async_remote_ui_url
+        from .hub import Hub
+
+        async def async_setup_entry(hass, entry):
+            for script in hass.data["script"].entities:
+                print(script.raw_config)
+            hass.http.register_view(1)
+            open("x").seek(0), set().add(1), entry.runtime_data.async_shutdown()
+            said.async_load_integrations
+        """,
+    )
+    write(folder, "class Hub:\n    def aiter(self): getattr(self.it, 'raw_config', None)", "hub.py")
+    review = await read(folder)
+    raw = [f"homeassistant.components.{one}.entity:Base{one.title()}Entity.raw_config"
+           for one in ("automation", "script")]  # fmt: skip
+    assert {name: places for name, places in review.of("calls").items() if name in raw} == (
+        dict.fromkeys(raw, ["__init__.py:9", "hub.py:2"])
+    )
+    rest = {name for name in review.of("calls") if name not in raw}
+    assert "homeassistant.helpers.translation:async_invalidate_translations" in rest
+    assert all(name.startswith("homeassistant.helpers.translation:") for name in rest)
+    wanted = {w.name: w.as_dict() for w in wants(review)}
+    one = wanted[f"call:{raw[1]}"]
+    assert (one["id"], one["suggested"]) == ("unreviewed", "deny")
+    assert (
+        one["opens"] == "How your scripts are written, with what they use of secrets.yaml filled in"
+    )
+    assert any("How your scripts are written" in ask for ask in asks_for_more(review, {}))
+
+
+async def test_names_of_its_own_say_nothing(folder: Path) -> None:
+    write(
+        folder,
+        "class A:\n    raw_config = None\n    def go(self, b): self.raw_config = b.raw_config",
+    )
+    assert (await read(folder)).of("calls") == {}
+
+
+async def test_files_of_others_are_known_beforehand(folder: Path) -> None:
+    write(
+        folder,
+        """
+        CERTIFICATE = "remote_fullchain.pem"
+
+        def setup(hass, config):
+            open(hass.config.path("known_devices.yaml"))
+            open(hass.config.path("notes", "today.txt"))
+            open(hass.config.path("demo_things"))
+            open(hass.config.path(config["file"]))
+        """,
+    )
+    review = await read(folder)
+    assert set(review.of("files")) == {
+        ".cloud/remote_fullchain.pem", "known_devices.yaml", "notes/today.txt",
+    }  # fmt: skip
+    suggested = {w.name: w.as_dict()["suggested"] for w in wants(review)}
+    assert suggested["file:.cloud/remote_fullchain.pem"] == "deny"
+    assert suggested["file:known_devices.yaml"] == "allow"

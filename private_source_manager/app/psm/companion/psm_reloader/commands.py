@@ -127,7 +127,7 @@ async def ws_reload(
             result = await async_reload_integration(hass, msg["domain"])
         except ReloadError as err:
             _LOGGER.warning("Could not reload %s in place: %s", msg["domain"], err)
-            connection.send_error(msg["id"], "restart_required", str(err))
+            connection.send_error(msg["id"], err.code, str(err))
             return
     _LOGGER.info("Reloaded %s (%s) without a restart", result["domain"], result["version"])
     connection.send_result(msg["id"], result)

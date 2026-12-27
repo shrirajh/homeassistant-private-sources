@@ -83,8 +83,8 @@ import nothing of ours, and are guesses: nothing may depend on them that the san
 - What is fine for some things only gets a rule in `rules.py`, by its name.
 - Members of classes from libraries are at the end, and were looked at by hand.
 - Actions of other extensions are not on it, and are not refused.
-- `tools/refused.json` has what there was and is not on the list, so that what is new can be told
-  apart.
+- `app/psm/refused.json` has what there was and is not on the list, so that what is new can be told
+  apart, and so that a review can say beforehand what an integration will be refused (`scan_names.py`).
 
 **A person approves every entry.** `tools/review.py` finds, compares and flags, and decides nothing:
 

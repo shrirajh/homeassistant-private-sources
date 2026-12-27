@@ -253,6 +253,14 @@ def _is_near(host: str) -> bool:
         return False
 
 
+#: Those that have been looked at, and are for somebody to decide on.
+_KNOWN_CALLS: Final = {
+    f"homeassistant.components.{one}.entity:Base{one.title()}Entity.raw_config":
+        f"How your {one}s are written, with what they use of secrets.yaml filled in"
+    for one in ("script", "automation")
+}  # fmt: skip
+
+
 def opens(by: dict[str, Any]) -> str | None:
     """What allowing it means, for somebody to decide on. None if nothing allows it."""
     if name := by.get("permission"):
@@ -281,9 +289,9 @@ def opens(by: dict[str, Any]) -> str | None:
     if name := by.get("action"):
         return f"The action {name}, which Home Assistant does with its own rights"
     if name := by.get("call"):
-        return (
-            f"{name.partition(':')[2]} of Home Assistant, which nobody has reviewed yet. It runs "
-            "with Home Assistant's own rights, so this is as good as running inside it"
+        return _KNOWN_CALLS.get(name) or (
+            f"{name.partition(':')[2]} of Home Assistant, which nobody has reviewed yet. What it "
+            "gives or does is limited by nothing else here"
         )
     if by.get("native") == IN_MEMORY:
         return "Putting machine code together in memory and running it, which nobody can read"

@@ -48,7 +48,7 @@ from psm.compare import (  # noqa: E402
 )
 
 #: What was there when somebody last looked, and is not on the list.
-REFUSED = ROOT / "tools/refused.json"
+REFUSED = ROOT / "private_source_manager/app/psm/refused.json"
 
 
 #: What this ends with if there is something new or changed. Any other number is a mistake in here.

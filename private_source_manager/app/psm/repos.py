@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -49,6 +49,12 @@ if TYPE_CHECKING:
     from .helper import Helper
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Of an integration in a process of its own that was installed and does not start.
+_WHAT_THEN: Final = (
+    "What it was refused is on its page, under Permissions, and it can be moved back into Home "
+    "Assistant there."
+)
 
 _SCP_LIKE = re.compile(r"^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$")
 _NUMBERS = re.compile(r"\d+")
@@ -1033,6 +1039,8 @@ class RepositoryStore:
             try:
                 await self._hass.reload_integration(domain)
             except HomeAssistantError as err:
+                if err.code == "not_set_up":
+                    return f"it does not work with that: {err}"
                 return f"it applies after a restart of Home Assistant ({err})"
         return None
 
@@ -1429,6 +1437,8 @@ class RepositoryStore:
                 if err.code == "unknown_command":  # the helper isn't installed (or not loaded yet)
                     return False, None
                 _LOGGER.warning("Restart-free update of %s failed: %s", domain, err)
+                if err.code == "not_set_up":
+                    return False, f"It does not work: {err}. {_WHAT_THEN if apart else ''}".strip()
                 return False, f"couldn't load it in place ({err}); restart Home Assistant"
             _LOGGER.info("Loaded %s into Home Assistant without a restart", domain)
         if stays:

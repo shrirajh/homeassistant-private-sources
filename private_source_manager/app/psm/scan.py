@@ -76,6 +76,9 @@ _IMPORTS: Final[dict[str, str]] = {
     "marshal": "unclear:loads code that is no text",
 }  # fmt: skip
 
+#: What there is a permission for that covers all of it.
+_INSTEAD: Final = frozenset(m for m, says in _IMPORTS.items() if says in ("supervisor", "pages"))
+
 _CALLS: Final[dict[str, str]] = {
     **dict.fromkeys(("eval", "exec"), "unclear:runs code that it has put together"),
     **dict.fromkeys(("asyncio.start_server", "asyncio.start_unix_server", "socketserver.TCPServer",
@@ -99,6 +102,8 @@ _PATHS: Final[tuple[tuple[str, str], ...]] = (
     ("secrets.yaml", "file:secrets.yaml"), ("home-assistant_v2.db", "file:home-assistant_v2.db"),
     *((f"{name}.yaml", "configuration") for name in
       ("configuration", "automations", "scripts", "scenes", "customize", "ui-lovelace")),
+    *((name, f"file:.cloud/{name}") for name in  # of Home Assistant Cloud
+      ("remote_fullchain.pem", "remote_private.pem")),
     ("SUPERVISOR_TOKEN", "supervisor"), ("HASSIO_TOKEN", "supervisor"),
     ("http://supervisor", "supervisor"), ("docker.sock", "supervisor"), ("/run/dbus", "dbus"),
     ("/dev/tty", "device:serial"), ("/dev/serial", "device:serial"),
@@ -532,6 +537,11 @@ class _Reader(ast.NodeVisitor):
                 self._findings.note("pages", where, "the folder www")
             elif said.partition("/")[0] in _ORDERS:
                 self._findings.note("configuration", where, said)
+            elif said and all(isinstance(getattr(a, "value", None), str) for a in args):
+                path = "/".join(a.value.strip("/") for a in args)
+                # What is called like it is kept for it in a folder of its own.
+                if not path.startswith((self._own or "\0", ".storage")):
+                    self._findings.add("files", path, where)
 
     @staticmethod
     def _program(first: ast.AST | None) -> str:
@@ -672,7 +682,9 @@ def _read_text(path: Path, name: str, findings: Findings) -> None:
         _part("suspicions").read_text(path.read_text("utf-8", "replace"), name, findings.add)
 
 
-def read_code(text: bytes, name: str, findings: Findings, about: dict[str, Any]) -> None:
+def read_code(
+    text: bytes, name: str, findings: Findings, about: dict[str, Any], names: Any = None
+) -> None:  # fmt: skip
     """One file of Python."""
     try:
         tree = ast.parse(text)
@@ -681,12 +693,15 @@ def read_code(text: bytes, name: str, findings: Findings, about: dict[str, Any])
         more = _part("suspicions").Python(name, reader.own, reader.dotted, findings.add)
         more.visit(tree)
         more.finish()
+        if names is not None:
+            names.read(tree, reader.dotted, name)
     except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
         findings.add("unclear", f"could not be read ({type(err).__name__})", name)
 
 
 def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> None:
     about, pages = _about(folder), []
+    names = _part("scan_names").Names() if about.get("domain") else None
     if _look_at_compiled(folder, findings):
         findings.add("unclear", "comes with compiled code", sorted(findings.facts or [""])[0])
     for path in _files(folder, builds=builds):
@@ -699,7 +714,9 @@ def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> No
             if path.stat().st_size > _BIGGEST:
                 findings.add("unclear", "is too large to be read", name)
             else:
-                read_code(path.read_bytes(), name, findings, about)
+                read_code(path.read_bytes(), name, findings, about, names)
+    if names is not None:
+        names.finish(functools.partial(_not_of_another, findings))
     if pages:
         for where in findings.shows:
             findings.note("pages", where, "gives out pages or scripts")
@@ -708,6 +725,15 @@ def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> No
             path.read_text("utf-8", "replace"), path.relative_to(folder).as_posix(), findings.add,
             is_page=path.suffix.startswith(".htm"),
         )  # fmt: skip
+
+
+def _not_of_another(findings: Findings, kind: str, what: str, where: str) -> None:
+    """The functions of an integration that others are not built upon come with its permission."""
+    parts = what.partition(":")[0].split(".")
+    if parts[:2] != ["homeassistant", "components"] or (
+        parts[2] in (*BUILDING_BLOCKS, "mqtt") and ".".join(parts[:3]) not in _INSTEAD
+    ):
+        findings.add(kind, what, where)
 
 
 @functools.cache

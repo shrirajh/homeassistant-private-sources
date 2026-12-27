@@ -223,8 +223,9 @@ class Want:
     def as_dict(self) -> dict[str, Any]:
         ident = self.ident
         choose = BY_ID[ident].kind == "entities"
+        file = str(self.by.get("file") or "")
         rather_not = ident in _RATHER_NOT or (
-            "file" in self.by and self.by.get("write") and takes_orders(str(self.by["file"]))
+            file.startswith(".") or (self.by.get("write") and takes_orders(file))
         )
         return {
             "id": ident, "name": self.name, "allowed_by": self.by, "opens": opens(self.by),
@@ -243,7 +244,8 @@ def wants(review: Review) -> list[Want]:
     for does in ("see", "control"):
         found += [Want({does: n}, "", p) for n, p in review.of(does).items()]
     for kind, one in (("integrations", "integration"), ("actions", "action"),
-                      ("starts", "start"), ("topics", "topic"), ("native", "native")):  # fmt: skip
+                      ("calls", "call"), ("starts", "start"), ("topics", "topic"),
+                      ("native", "native")):  # fmt: skip
         found += [Want({one: n}, "", p) for n, p in review.of(kind).items()]
     found += _network(review)
     order = {p.ident: at for at, p in enumerate(ALL)}

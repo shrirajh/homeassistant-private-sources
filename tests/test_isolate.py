@@ -44,6 +44,7 @@ class FakeHass(HomeAssistant):
         self.running, self.reloads, self.stopped = running, [], []
         self.refuses: str | None = None
         self.stays: list[str] = []
+        self.code = "restart_required"
 
     async def helper_info(self) -> dict | None:
         return {"version": self.running, "active": True} if self.running else None
@@ -51,7 +52,7 @@ class FakeHass(HomeAssistant):
     async def reload_integration(self, domain: str) -> dict[str, Any]:
         self.reloads.append(domain)
         if self.refuses:
-            raise HomeAssistantError(self.refuses, code="restart_required")
+            raise HomeAssistantError(self.refuses, code=self.code)
         return {"domain": domain, "stays": self.stays}
 
     async def stop_integration(self, domain: str) -> None:
@@ -234,7 +235,14 @@ async def test_what_it_may_do_is_written_down_and_applies_at_once(
     assert json.loads(path.read_text())["access"] == check_access({"devices": []})
     assert hass.reloads == ["demo", "demo"]
     hass.refuses = "busy"
-    assert "busy" in await store.set_access(repo.id, {})
+    assert "after a restart of Home Assistant (busy)" in await store.set_access(repo.id, {})
+    hass.refuses, hass.code = "Demo failed to set up", "not_set_up"
+    assert await store.set_access(repo.id, {}) == (
+        "it does not work with that: Demo failed to set up"
+    )
+    result = await store.install(repo.id, ref="v1.0.0")
+    assert not result.reloaded and "restart" not in result.reload_note
+    assert "refused is on its page" in result.reload_note
 
 
 async def test_removing_it_leaves_nothing_but_what_it_has_written(
