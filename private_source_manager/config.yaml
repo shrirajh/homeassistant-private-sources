@@ -20,6 +20,11 @@ tmpfs: true
 backup: hot
 backup_exclude:
   - keystore/*
+  # What an AI is reading, and versions of Home Assistant that are being compared. They come and go,
+  # mostly at night, as backups do.
+  - cache/ai/*
+  - cache/ahead/*
+  - cache/ahead-*
 map:
   - type: homeassistant_config
     read_only: false
