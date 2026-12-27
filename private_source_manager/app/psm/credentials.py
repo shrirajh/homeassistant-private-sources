@@ -7,6 +7,7 @@ deploy key can still be copied out of the UI while the vault is locked.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from uuid import uuid4
@@ -45,6 +46,8 @@ class Credential:
     repo_count: int
     #: Nobody can decrypt it any more, so there has to be another one.
     lost: bool = False
+    #: The repositories that use it, and how the last fetch went.
+    repos: tuple[dict[str, object], ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -58,6 +61,7 @@ class Credential:
             "created_at": self.created_at,
             "repo_count": self.repo_count,
             "lost": self.lost,
+            "repos": list(self.repos),
         }
 
 
@@ -82,6 +86,17 @@ def _row_to_credential(row) -> Credential:
     )
 
 
+def keys_url(host: str, owner: str, name: str) -> str | None:
+    """Where a repository has its deploy keys, for hosts whose pages are known."""
+    if host == "github.com":
+        return f"https://github.com/{owner}/{name}/settings/keys"
+    if host == "gitlab.com":
+        return f"https://gitlab.com/{owner}/{name}/-/settings/repository#js-deploy-keys-settings"
+    if host == "codeberg.org":
+        return f"https://codeberg.org/{owner}/{name}/settings/keys"
+    return None
+
+
 class CredentialStore:
     def __init__(self, db: Database, vault: Vault) -> None:
         self._db = db
@@ -99,13 +114,26 @@ class CredentialStore:
         return self._looked_at(row)
 
     def _looked_at(self, row) -> Credential:
-        found = _row_to_credential(row)
+        found = replace(_row_to_credential(row), repos=tuple(self._used_by(row["id"])))
         if self._vault.available(found.tier):
             try:
                 self.secret(found.id)
             except SecretLost:
                 return replace(found, lost=True)
         return found
+
+    def _used_by(self, credential_id: str) -> Iterator[dict[str, object]]:
+        for row in self._db.all(
+            "SELECT id, host, owner, name, last_checked, last_error FROM repos "
+            "WHERE credential_id = ? ORDER BY name COLLATE NOCASE",
+            (credential_id,),
+        ):
+            yield {**dict(row), "keys_url": keys_url(row["host"], row["owner"], row["name"])}
+
+    def rename(self, credential_id: str, label: str) -> Credential:
+        self.get(credential_id)
+        self._db.execute("UPDATE credentials SET label = ? WHERE id = ?", (label, credential_id))
+        return self.get(credential_id)
 
     def create_ssh(self, label: str, tier: Tier, material: bytes | None = None) -> Credential:
         pair = (

@@ -304,6 +304,14 @@ async def rotate_credential(request: web.Request) -> web.Response:
     return web.json_response(credential.as_dict())
 
 
+async def rename_credential(request: web.Request) -> web.Response:
+    label = field(await body(request), "label").strip()
+    if not label:
+        raise ApiError(400, "missing field: label")
+    credential = request.app[CREDENTIALS].rename(request.match_info["cid"], label[:120])
+    return web.json_response(credential.as_dict())
+
+
 async def set_credential_tier(request: web.Request) -> web.Response:
     payload = await body(request)
     credential = request.app[CREDENTIALS].set_tier(
@@ -1012,6 +1020,7 @@ def register(app: web.Application) -> None:
     app.router.add_delete("/api/credentials/{cid}", delete_credential)
     app.router.add_post("/api/credentials/{cid}/rotate", rotate_credential)
     app.router.add_put("/api/credentials/{cid}/tier", set_credential_tier)
+    app.router.add_put("/api/credentials/{cid}/label", rename_credential)
     app.router.add_post("/api/credentials/{cid}/test", test_credential)
 
     app.router.add_post("/api/hosts/scan", scan_host)

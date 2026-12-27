@@ -138,3 +138,11 @@ async def test_change_tier(client: TestClient) -> None:
 async def test_invalid_tier(client: TestClient) -> None:
     res, _ = await _create_ssh(client, tier="nonsense")
     assert res.status == 400
+
+
+async def test_a_credential_can_be_renamed(client: TestClient) -> None:
+    made = await (await client.post("/api/credentials", json={"kind": "ssh", "label": "x"})).json()
+    where = f"/api/credentials/{made['id']}/label"
+    assert (await (await client.put(where, json={"label": " y "})).json())["label"] == "y"
+    assert (await client.put(where, json={"label": "  "})).status == 400
+    assert (await client.put("/api/credentials/nobody/label", json={"label": "y"})).status == 404

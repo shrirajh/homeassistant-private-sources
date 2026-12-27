@@ -201,3 +201,28 @@ def test_list_orders_and_counts(store: CredentialStore) -> None:
     labels = {c.label for c in store.list()}
     assert labels == {"first", "second"}
     assert all(c.repo_count == 0 for c in store.list())
+
+
+def test_it_says_what_uses_it_and_how_that_went(store: CredentialStore) -> None:
+    key = store.create_ssh("a key", Tier.UNATTENDED)
+    assert store.get(key.id).as_dict()["repos"] == []
+    for name, host, error in (
+        ("fancy-clock", "github.com", None), ("Beeper", "git.example.com", "gone"),
+    ):  # fmt: skip
+        store._db.execute(
+            "INSERT INTO repos (id, url, host, owner, name, category, credential_id, last_error) "
+            "VALUES (?, ?, ?, 'someone', ?, 'integration', ?, ?)",
+            (name, f"git@{host}:someone/{name}.git", host, name, key.id, error),
+        )
+    beeper, clock = store.get(key.id).as_dict()["repos"]
+    assert (beeper["name"], beeper["last_error"], beeper["keys_url"]) == ("Beeper", "gone", None)
+    assert clock["last_error"] is None
+    assert clock["keys_url"] == "https://github.com/someone/fancy-clock/settings/keys"
+
+
+def test_it_can_have_another_name(store: CredentialStore) -> None:
+    key = store.create_ssh("a key", Tier.UNATTENDED)
+    named = store.rename(key.id, "the clock's")
+    assert (named.label, named.public_key) == ("the clock's", key.public_key)
+    with pytest.raises(UnknownCredential):
+        store.rename("nobody", "x")

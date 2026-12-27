@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.4
+
+- The Credentials tab is a list that can be searched, by repository, key or fingerprint. What does not
+  work comes first. Each credential shows what uses it, links to the deploy keys of its repository,
+  and can be checked and renamed.
+
 ## 0.6.3
 
 - **Recovery code**, on the Credentials tab: with it, credentials can be read again after a backup is

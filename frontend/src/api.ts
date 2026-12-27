@@ -22,6 +22,16 @@ export interface Credential {
   created_at: string;
   repo_count: number;
   lost: boolean;
+  repos: {
+    id: string;
+    host: string;
+    owner: string;
+    name: string;
+    last_checked: string | null;
+    last_error: string | null;
+    /** Where its deploy keys are, if the host is a known one. */
+    keys_url: string | null;
+  }[];
 }
 
 export interface AgeException {
@@ -701,6 +711,8 @@ export const api = {
       request<Credential>("api/credentials", "POST", payload),
     remove: (id: string) => request<{ deleted: boolean }>(`api/credentials/${id}`, "DELETE"),
     rotate: (id: string) => request<Credential>(`api/credentials/${id}/rotate`, "POST"),
+    rename: (id: string, label: string) =>
+      request<Credential>(`api/credentials/${id}/label`, "PUT", { label }),
     setTier: (id: string, tier: Tier) =>
       request<Credential>(`api/credentials/${id}/tier`, "PUT", { tier }),
     test: (id: string, url: string) =>
