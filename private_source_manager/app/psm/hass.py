@@ -254,11 +254,12 @@ class HomeAssistant:
                     if outcome.get("type") != "auth_ok":
                         raise HomeAssistantError("websocket authentication was rejected")
 
-                self._command_id += 1
-                await socket.send_json({"id": self._command_id, **message})
+                # Kept here, for others may be asking something at the same time.
+                self._command_id = ident = self._command_id + 1
+                await socket.send_json({"id": ident, **message})
                 while True:
                     reply = await socket.receive_json()
-                    if reply.get("id") != self._command_id:
+                    if reply.get("id") != ident:
                         continue
                     if not reply.get("success", False):
                         detail = reply.get("error", {})

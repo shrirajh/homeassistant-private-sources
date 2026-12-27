@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.7
+
+- Fixes pages that never finished loading, and with them the tabs, when several things were asked of
+  Home Assistant at the same time.
+
 ## 0.6.6
 
 - **Moving an integration takes no restart** any more, neither into a process of its own nor back into
