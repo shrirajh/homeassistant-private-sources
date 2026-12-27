@@ -41,7 +41,7 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 6  # of what is found; reviews by an older one are made again
+_VERSION: Final = 7  # of what is found; reviews by an older one are made again
 
 #: All that can stand out, with the worst first.
 FLAGS: Final = {
@@ -67,6 +67,22 @@ class Review:
     iot_class: str | None = None
     #: Whether this is a declaration that is held to, and not a reading.
     exact: bool = False
+    #: Read before it was old enough to be installed. It is read once more by then, for a package
+    #: that comes along may have been withdrawn in the meantime.
+    early: bool = False
+    #: Of a release archive, which can be replaced under the same name: what was in it.
+    content: str | None = None
+    at: float = 0.0
+
+    @property
+    def digest(self) -> str:
+        """The same for as long as there is nothing else to be read."""
+        whole = [self.found, [p.as_dict() for p in self.packages], self.content]
+        return hashlib.sha256(json.dumps(whole, sort_keys=True).encode()).hexdigest()
+
+    @property
+    def whole(self) -> bool:
+        return not any(p.problem for p in self.packages)
 
     def of(self, kind: str) -> dict[str, list[str]]:
         return self.found.get(kind, {})
@@ -82,6 +98,7 @@ class Review:
 
         return {
             "exact": self.exact,
+            "early": self.early,
             "iot_class": self.iot_class,
             "permissions": [
                 {"name": n, "opens": PERMISSIONS[n], "places": self.of("permissions")[n]}
@@ -106,7 +123,8 @@ class Review:
     def dump(self) -> str:
         return json.dumps(
             {"v": _VERSION, "found": self.found, "iot_class": self.iot_class, "exact": self.exact,
-             "packages": [p.as_dict() for p in self.packages]}
+             "packages": [p.as_dict() for p in self.packages], "early": self.early,
+             "content": self.content, "at": self.at}
         )  # fmt: skip
 
     @classmethod
@@ -115,7 +133,8 @@ class Review:
         if kept.get("v") != _VERSION:
             return None
         packages = [Package.load(p) for p in kept["packages"]]
-        return cls(kept["found"], packages, kept["iot_class"], kept["exact"])
+        return cls(kept["found"], packages, kept["iot_class"], kept["exact"], kept["early"],
+                   kept["content"], kept["at"])  # fmt: skip
 
 
 def suggest(review: Review) -> dict[str, Any]:

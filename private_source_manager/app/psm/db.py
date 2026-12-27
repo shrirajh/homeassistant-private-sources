@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS ai_reviews (
     repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
     sha     TEXT NOT NULL,
     state   TEXT NOT NULL,
-    PRIMARY KEY (repo_id)
+    PRIMARY KEY (repo_id, sha)
 );
 
 -- And what it has said, by what it was shown: the same again need not be asked.

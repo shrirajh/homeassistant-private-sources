@@ -131,7 +131,11 @@ export class ReposView extends Acting {
       ${repo.update_available
         ? html`<span class="pill ok">${repo.pinned ? "Pinned, " : ""}Update ${repo.available_version}</span>`
         : nothing}
-      ${repo.held_back ? html`<span class="pill plain">${repo.held_back.version} held back</span>` : nothing}
+      ${repo.held_back
+        ? html`<span class="pill ${repo.held_back.stands_out?.length ? "warn" : "plain"}">
+            ${repo.held_back.version} held back${repo.held_back.stands_out?.length ? ", something stands out" : ""}
+          </span>`
+        : nothing}
       ${repo.category === "addon" ? html`<span class="pill plain">Add-on</span>` : nothing}
       ${repo.installed ? nothing : html`<span class="pill plain">Not installed</span>`}
     </button>`;

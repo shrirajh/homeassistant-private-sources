@@ -2,13 +2,15 @@
 
 A finding names a file and a line. What it was found in is a commit, an archive of a release or a
 Python package, and all of these are gone again once they have been read. So their text stays here,
-for the version that is installed and the one that was looked at last."""
+for the version that is installed, the one that could be, and the one that was looked at last."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import time
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -62,12 +64,13 @@ class Sources:
     def _of_package(self, label: str) -> Path:
         return self._folder / "packages" / _name(label)
 
-    def keep(self, repo_id: str, sha: str, folders: list[Path], also: str | None) -> None:
-        """``also`` is the version whose code is to stay as well. Runs in a thread."""
+    def keep(self, repo_id: str, sha: str, folders: list[Path], also: Collection[str]) -> None:
+        """``also`` are the versions whose code is to stay as well. Runs in a thread."""
         target = self._at(repo_id, sha)
+        stay = {_name(one) for one in (sha, *also)}
         if target.parent.is_dir():
             for old in target.parent.iterdir():
-                if old.name not in {_name(sha), _name(also or "")}:
+                if old.name not in stay:
                     shutil.rmtree(old, ignore_errors=True)
         shutil.rmtree(target, ignore_errors=True)
         for folder in folders:
@@ -125,6 +128,21 @@ class Sources:
                     line = f"{line[:120]}…"
             shown.append(f"{'>' if number == place.line else ' '} {number:>5} | {line}")
         return "\n".join(shown)
+
+
+def content_of(folders: list[Path]) -> str:
+    """The same for the same files, whatever kind they are of. Runs in a thread."""
+    whole = hashlib.sha256()
+    for folder in folders:
+        for path in sorted(folder.rglob("*")):
+            name = path.relative_to(folder).as_posix().encode()
+            if path.is_symlink():
+                whole.update(b"%d link %b" % (len(name), name))
+            elif path.is_file():
+                with path.open("rb") as file:
+                    of_it = hashlib.file_digest(file, "sha256").digest()
+                whole.update(b"%d file %b%b" % (len(name), name, of_it))
+    return whole.hexdigest()
 
 
 def _copy(folder: Path, target: Path, only: set[str] | None) -> None:

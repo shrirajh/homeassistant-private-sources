@@ -14,6 +14,13 @@ export function installed(repo: Repo, result: InstallResult): string {
   return `Installed ${repo.slug}. ${result.reload_note ?? "Restart Home Assistant to load it."}`;
 }
 
+export function when(iso: string | null | undefined): string {
+  if (!iso) return "unknown";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 /** Where to go: one of the pages, and what it is about. */
 export type Going =
   | { page: "list" | "permissions"; permission?: string }

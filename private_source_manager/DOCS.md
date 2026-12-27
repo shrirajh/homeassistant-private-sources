@@ -628,6 +628,13 @@ While it is on:
   choice, the newest version is taken that is old enough. If an integration names one version that is
   too new, it waits.
 
+**It is read while it waits.** What is held back is searched at the next check already, and read by
+the AI if there is one, after everything that could be installed. If something stands out, you are
+told days before it matters, and **Look at it already** on the page of the extension shows all of it.
+None of that lets it in any sooner. When it is old enough it is searched once more, because a package
+that comes along may have been withdrawn by then, which is what the waiting is for. The AI only has to
+read what is different, so an automatic update is mostly installed at once.
+
 **How age is measured.** Never from the dates inside git: commit, author and tag dates are
 written by whoever makes the commit and can say anything. A commit's clock starts at the
 earliest of:

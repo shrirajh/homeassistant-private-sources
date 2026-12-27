@@ -42,7 +42,7 @@ from .installer import Installer, InstallResult, RemovalResult, sha256_file
 from .permissions import alarms, asks_for_more, decided, open_ones
 from .permissions import refuse as refuse_in
 from .review import Review, Reviewer, suggest
-from .sources import Sources
+from .sources import Sources, content_of
 from .vault import VaultError
 
 if TYPE_CHECKING:
@@ -58,6 +58,8 @@ _PRERELEASE = re.compile(r"[-+._](alpha|beta|rc|dev|pre|snapshot)", re.IGNORECAS
 _VERSION_TAG = re.compile(r"^[vV]?\d")
 _HEX = re.compile(r"[0-9a-fA-F]{4,40}")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_TRY_AGAIN = 600  # seconds, for a package that could not be read
+_REPLACED = "Its release archive has been replaced since somebody has looked at it"
 
 
 #: Distinguishes "this field was not supplied" from "set this field to nothing".
@@ -591,52 +593,92 @@ class RepositoryStore:
         repo = self.get(repo_id)
         refs = await self._git.local_refs(repo_id)
         book = self._book(repo, refs)
-        target = await self._install_target(repo, ref, refs, book)
+        target = await self._install_target(repo, _by_name(repo, ref, refs), refs, book)
+        young = await self._too_young(repo, target, book)
         there = self._reviewer is None or self._reviewer.sources.has(repo_id, target.sha)
-        if there and (known := self._reviewed(repo_id, target.sha)) is not None:
+        if there and (known := self._reviewed(repo_id, target.sha, early=young is not None)):
             return target, known
         manifest = await self._manifest(repo_id, target.sha)
         with tempfile.TemporaryDirectory(prefix="psm-review-") as tmp:
             staging = Path(tmp) / "tree"
             if manifest.zip_release:
+                if young is not None:  # to be read, which is no danger at any age
+                    book = dataclasses.replace(book, min_age_days=None)
                 await self._fetch_zip_release(repo, target, manifest, staging, Path(tmp), book)
             else:
                 await self._git.export(repo_id, target.sha, staging)
             layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
-            return target, await self._review(repo, target.sha, layout, staging)
+            content = await self._content(manifest, layout, staging)
+            return target, await self._review(repo, target.sha, layout, staging, content, young)
 
-    def _reviewed(self, repo_id: str, sha: str) -> Review | None:
+    def _reviewed(self, repo_id: str, sha: str, *, early: bool = False) -> Review | None:
+        """What was found in it, if that still counts. One that was read ``early`` is good for
+        nothing but to be looked at."""
+        review = self._last_review(repo_id, sha)
+        if review is None or (review.early and not early):
+            return None
+        # Where something could not be read it is worth another try, but not at every look at it.
+        again = not review.whole and self._clock().timestamp() - review.at > _TRY_AGAIN
+        return None if again else review
+
+    def _last_review(self, repo_id: str, sha: str) -> Review | None:
         row = self._db.one(
             "SELECT found FROM reviews WHERE repo_id = ? AND sha = ?", (repo_id, sha)
         )
         return Review.load(row["found"]) if row else None
 
-    async def _review(self, repo: Repo, sha: str, layout: Plan, staging: Path) -> Review:
+    async def _content(self, manifest: HacsManifest, layout: Plan, staging: Path) -> str | None:
+        """A commit says itself what is in it. A release archive can be replaced at any time."""
+        if not manifest.zip_release:
+            return None
+        return await asyncio.to_thread(content_of, _folders(layout, staging))
+
+    async def _review(
+        self, repo: Repo, sha: str, layout: Plan, staging: Path, content: str | None,
+        young: Verdict | None = None,
+    ) -> Review:  # fmt: skip
+        """``young``: it is not to be installed yet."""
         if self._reviewer is None:
             return self._reviewed(repo.id, sha) or Review()
-        if (known := self._reviewed(repo.id, sha)) and self._reviewer.sources.has(repo.id, sha):
+        known = self._reviewed(repo.id, sha, early=young is not None)
+        if known and known.content == content and self._reviewer.sources.has(repo.id, sha):
             return known
-        folders = {
-            source.parent for source, dest in layout.files if dest.parent in layout.swap_roots
-        }
-        folders = sorted(folders) or [staging]
         # What is read is what gets installed. So where a package can be had in several versions,
-        # this is where one is taken that has been public for long enough.
-        days = repo.min_age_days
-        before = self._clock() - timedelta(days=days) if days else None
+        # this is where one is taken that has been public for long enough. Of one that is too young
+        # itself, it is those that will have been by the time that it is old enough.
+        days, before = repo.min_age_days, None
+        if days:
+            before = self._clock() - timedelta(days=days)
+            if young is not None and young.since is not None:
+                before = young.since
+        folders = _folders(layout, staging)
         review = await self._reviewer.review(Category(repo.category), folders, before)
+        review.early, review.content = young is not None, content
+        review.at = self._clock().timestamp()
         await asyncio.to_thread(
-            self._reviewer.sources.keep, repo.id, sha, folders, repo.installed_ref
+            self._reviewer.sources.keep, repo.id, sha, folders, self._wanted(repo.id)
         )
-        if not any(p.problem for p in review.packages):  # or it is worth another try
-            self._keep_review(repo, sha, review)
+        self._keep_review(repo, sha, review)
         return review
 
+    def _wanted(self, repo_id: str) -> set[str]:
+        """The versions to be kept, of what was read: what is installed, for the next one to be
+        compared with, what could be or will be, and what a model has not finished."""
+        repo = self.get(repo_id)
+        reading = self._db.all(
+            "SELECT sha FROM ai_reviews WHERE repo_id = ? AND state = 'open'", (repo_id,)
+        )
+        some = (repo.installed_ref, repo.available_ref, repo.held_back_ref)
+        return {sha for sha in (*some, *(row["sha"] for row in reading)) if sha}
+
     def _keep_review(self, repo: Repo, sha: str, review: Review) -> None:
+        wanted = self._wanted(repo.id)
         with self._db.transaction() as conn:
-            # What is installed stays, for the next version to be compared with.
-            conn.execute("DELETE FROM reviews WHERE repo_id = ? AND sha IS NOT ?",
-                         (repo.id, repo.installed_ref))  # fmt: skip
+            kept = conn.execute("SELECT sha FROM reviews WHERE repo_id = ?", (repo.id,)).fetchall()
+            conn.executemany(
+                "DELETE FROM reviews WHERE repo_id = ? AND sha = ?",
+                [(repo.id, row["sha"]) for row in kept if row["sha"] not in wanted],
+            )
             conn.execute(
                 "INSERT OR REPLACE INTO reviews (repo_id, sha, found) VALUES (?, ?, ?)",
                 (repo.id, sha, review.dump()),
@@ -667,7 +709,14 @@ class RepositoryStore:
     def known_review(self, repo_id: str) -> Review | None:
         """The same, if it has been read already."""
         repo = self.get(repo_id)
-        return self._reviewed(repo_id, repo.installed_ref) if repo.installed_ref else None
+        return self._last_review(repo_id, repo.installed_ref) if repo.installed_ref else None
+
+    def stands_out(self, repo: Repo) -> list[str]:
+        """What is odd in the version that is too young to be installed, as far as it was read."""
+        if repo.held_back_ref is None:
+            return []
+        review = self._last_review(repo.id, repo.held_back_ref)
+        return alarms(self.known_review(repo.id), review) if review is not None else []
 
     @property
     def sources(self) -> Sources | None:
@@ -716,9 +765,16 @@ class RepositoryStore:
             else:
                 await self._git.export(repo_id, sha, staging)
             layout = plan(category, staging, repo.name, manifest, self._targets)
+            content = await self._content(manifest, layout, staging)
+            seen = self._last_review(repo_id, sha)
             apart, why_not, review = False, None, None
             if category is Category.INTEGRATION or unattended:
-                review = await self._review(repo, sha, layout, staging)
+                review = await self._review(repo, sha, layout, staging, content)
+            if not unattended and seen is not None and seen.content != content:
+                # Whoever said yes to it has seen something else.
+                if review is None:
+                    await self._review(repo, sha, layout, staging, content)
+                raise AsksForMore(repo.slug, target.version, [_REPLACED])
             if unattended:
                 odd = alarms(await self.reviewed_now(repo_id), review)
                 if odd or (ask is not None and (odd := await ask(repo_id, sha, review))):
@@ -1229,11 +1285,14 @@ class RepositoryStore:
 
     async def _admit(self, repo: Repo, target: Target, book: AgeBook) -> None:
         """Refuse a commit younger than the repository's minimum release age."""
-        if not book.enforced or target.sha == repo.installed_ref:
-            return
-        verdict = await self._commit_verdict(repo, book, target.sha)
-        if not verdict.eligible:
+        if (verdict := await self._too_young(repo, target, book)) is not None:
             raise TooYoung(repo.slug, target.version, verdict)
+
+    async def _too_young(self, repo: Repo, target: Target, book: AgeBook) -> Verdict | None:
+        if not book.enforced or target.sha == repo.installed_ref:
+            return None
+        verdict = await self._commit_verdict(repo, book, target.sha)
+        return None if verdict.eligible else verdict
 
     async def _observe(self, repo_id: str) -> None:
         """Record when each ref was first seen at its commit, which starts the clock for the
@@ -1446,6 +1505,25 @@ class RepositoryStore:
                 repo_id,
             ),
         )
+
+
+def _by_name(repo: Repo, ref: str | None, refs: list[Ref]) -> str | None:
+    """One that is there or could be, by its tag: of a commit alone it is not known that there is an
+    archive of it, which is what gets installed."""
+    tags = {(r.sha, r.name) for r in refs if r.kind == "tag"}
+    for one in (
+        (repo.held_back_ref, repo.held_back_version), (repo.available_ref, repo.available_version),
+        (repo.installed_ref, repo.installed_version),
+    ):  # fmt: skip
+        if ref == one[0] and one in tags:
+            return one[1]
+    return ref
+
+
+def _folders(layout: Plan, staging: Path) -> list[Path]:
+    """Where the code is that would be installed."""
+    found = {source.parent for source, dest in layout.files if dest.parent in layout.swap_roots}
+    return sorted(found) or [staging]
 
 
 def _installed_is_newer(

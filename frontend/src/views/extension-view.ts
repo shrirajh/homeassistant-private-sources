@@ -31,7 +31,7 @@ import {
 } from "../permissions";
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
-import { Acting, installed } from "./acting";
+import { Acting, installed, when } from "./acting";
 import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
@@ -164,7 +164,15 @@ export class ExtensionView extends Acting {
         ${one ? html`<p style="margin:10px 0 0">${summary(one)}</p>` : nothing}
         ${repo.held_back
           ? html`<p class="hint" style="margin:8px 0 0">
-              ${repo.held_back.version} is held back by the minimum release age.
+              ${repo.held_back.version} is held back by the minimum release age until
+              ${repo.held_back.eligible_at ? when(repo.held_back.eligible_at) : "it is old enough"}.
+              <button
+                class="link"
+                @click=${() => this.go({ page: "review", id: repo.id, ref: repo.held_back!.sha ?? undefined })}
+              >
+                Look at it already
+              </button>
+              ${repo.held_back.stands_out?.map((one) => html`<br /><span class="pill warn">!</span> ${one}`)}
             </p>`
           : nothing}
         ${repo.last_error ? html`<div class="banner bad" style="margin:10px 0 0">${repo.last_error}</div>` : nothing}

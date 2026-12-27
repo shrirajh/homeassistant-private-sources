@@ -360,7 +360,8 @@ def _optional_bool(payload: dict[str, Any], key: str) -> bool | None:
 
 
 async def list_repos(request: web.Request) -> web.Response:
-    return web.json_response([r.as_dict() for r in request.app[REPOS].list()])
+    store = request.app[REPOS]
+    return web.json_response([_as_dict(store, repo) for repo in store.list()])
 
 
 async def add_repo(request: web.Request) -> web.Response:
@@ -381,7 +382,15 @@ async def add_repo(request: web.Request) -> web.Response:
 
 
 async def get_repo(request: web.Request) -> web.Response:
-    return web.json_response(request.app[REPOS].get(request.match_info["rid"]).as_dict())
+    store = request.app[REPOS]
+    return web.json_response(_as_dict(store, store.get(request.match_info["rid"])))
+
+
+def _as_dict(store: RepositoryStore, repo: Repo) -> dict[str, Any]:
+    found = repo.as_dict()
+    if found["held_back"]:
+        found["held_back"]["stands_out"] = store.stands_out(repo)
+    return found
 
 
 async def patch_repo(request: web.Request) -> web.Response:
@@ -662,7 +671,9 @@ async def begin_ai_review(request: web.Request) -> web.Response:
 
 
 async def pause_ai_review(request: web.Request) -> web.Response:
-    return web.json_response(await request.app[AI].pause(request.match_info["rid"]))
+    rid = request.match_info["rid"]
+    target, _review = await request.app[REPOS].review(rid, request.query.get("ref") or None)
+    return web.json_response(await request.app[AI].pause(rid, target.sha))
 
 
 async def repo_diagnostics(request: web.Request) -> web.Response:

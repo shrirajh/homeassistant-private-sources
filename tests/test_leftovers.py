@@ -32,13 +32,16 @@ def test_code_of_nobody_goes_and_what_goes_on_stays(tmp_path: Path) -> None:
     db.execute("INSERT INTO ahead (what, before, after, state) VALUES ('core', '1', '2', 'open')")
     for name in ("read", "open", "later", "gone", "ahead-core", "ahead-os"):
         put(cache / f"{name}.git/HEAD")
-        put(cache / f"ai/{name}/code/__init__.py", "PRIVATE = 1")
+        put(cache / f"ai/{name}/x/code/__init__.py", "PRIVATE = 1")
         put(cache / f"sources/repos/{name}/sha/__init__.py", "PRIVATE = 1")
+    put(cache / "ai/open/older/code/__init__.py", "PRIVATE = 1")
     put(cache / "ahead/core/now/homeassistant/core.py")
     put(cache / "packages/somebody.json")
     sweep(db, cache, Targets(tmp_path / "ha", tmp_path / "addons"))
     assert {p.name for p in cache.glob("*.git")} == {"read.git", "open.git", "later.git"}
     assert {p.name for p in (cache / "ai").iterdir()} == {"open", "later", "ahead-core"}
+    assert [p.name for p in (cache / "ai/open").iterdir()] == ["x"], "of another version"
+    assert all((cache / f"ai/{n}/x/code/__init__.py").exists() for n in ("later", "ahead-core"))
     assert {p.name for p in (cache / "sources/repos").iterdir()} == {"read", "open", "later"}
     assert not (cache / "ahead").exists() and (cache / "packages/somebody.json").exists()
 

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import io
+import json
 import os
 import sqlite3
 import subprocess
 import zipfile
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from aiohttp import web
 
 from psm.age import stamp
 from psm.content import Targets
@@ -20,7 +26,15 @@ from psm.hass import HomeAssistant
 from psm.hosts import Asset, Hosts, Release
 from psm.installer import Installer
 from psm.keystore import LocalKeystore
-from psm.repos import RepositoryError, RepositoryStore, TooYoung, UnknownRepository
+from psm.repos import (
+    AsksForMore,
+    RepositoryError,
+    RepositoryStore,
+    TooYoung,
+    UnknownRepository,
+)
+from psm.review import Reviewer
+from psm.sources import Place
 from psm.updater import Updater
 from psm.vault import Vault
 
@@ -78,12 +92,14 @@ class FakeHass(HomeAssistant):
     def __init__(self) -> None:
         super().__init__("fake-token")
         self.notifications: list[str] = []
+        self.said: dict[str, str] = {}
 
     async def notify(self, title: str, message: str, notification_id: str) -> None:
         self.notifications.append(notification_id)
+        self.said[notification_id] = message
 
     async def dismiss(self, notification_id: str) -> None:
-        return None
+        self.said.pop(notification_id, None)
 
     async def core_version(self) -> str | None:
         return None
@@ -612,3 +628,229 @@ def test_a_0_3_1_database_is_migrated_with_its_data(tmp_path: Path, vault: Vault
     # Without a recorded commit for the available version, updates compare versions as before.
     assert repo.update_available is True
     assert db.one("SELECT COUNT(*) AS n FROM installed_files")["n"] == 1
+
+
+# --- reading what is still too young ----------------------------------------------------------
+
+
+class Index:
+    """A package index with one library. Its versions come and go."""
+
+    def __init__(self) -> None:
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as wheel:
+            wheel.writestr("shaker/__init__.py", "X = 1")
+        self.wheel = data.getvalue()
+        self.versions: dict[str, datetime] = {}
+        self.withdrawn: set[str] = set()
+        self.asked = 0
+        self.url = ""
+
+    def _files(self, version: str) -> list[dict]:
+        return [{
+            "filename": f"shaker-{version}-py3-none-any.whl", "url": f"{self.url}/file",
+            "digests": {"sha256": hashlib.sha256(self.wheel).hexdigest()}, "size": len(self.wheel),
+            "upload_time_iso_8601": self.versions[version].isoformat(),
+            "yanked": version in self.withdrawn,
+        }]  # fmt: skip
+
+    async def about(self, request: web.Request) -> web.Response:
+        self.asked += 1
+        version = request.match_info.get("version") or max(self.versions)
+        return web.json_response({
+            "info": {"version": version, "requires_dist": []}, "urls": self._files(version),
+            "releases": {v: self._files(v) for v in self.versions},
+        })  # fmt: skip
+
+    async def file(self, _request: web.Request) -> web.Response:
+        return web.Response(body=self.wheel)
+
+
+@pytest.fixture
+async def index(tmp_path: Path, store: RepositoryStore) -> AsyncIterator[Index]:
+    """With it, the code of what is to be installed is read."""
+    index, app = Index(), web.Application()
+    app.router.add_get("/shaker/json", index.about)
+    app.router.add_get("/shaker/{version}/json", index.about)
+    app.router.add_get("/file", index.file)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    index.url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+    store._reviewer = Reviewer(tmp_path / "read", index.url)
+    yield index
+    await store._reviewer.close()
+    await runner.cleanup()
+
+
+@pytest.fixture
+def updater(store: RepositoryStore, vault: Vault, tmp_path: Path) -> Updater:
+    credentials = CredentialStore(store._db, vault)
+    return Updater(store, credentials, vault, FakeHass(), make_settings(tmp_path))
+
+
+async def _check(updater: Updater):
+    """Goes on when all that comes of it by itself has come."""
+    summary = await updater.run_once()
+    await asyncio.gather(*updater._following.values())
+    return summary
+
+
+def _write(repo: Path, name: str, text: str) -> None:
+    (repo / "custom_components/demo" / name).write_text(text, encoding="utf-8")
+
+
+async def test_what_is_held_back_is_read_already(
+    store: RepositoryStore, source: Path, targets: Targets, clock: Clock, index: Index,
+    updater: Updater,
+) -> None:  # fmt: skip
+    repo = await store.add(source.as_uri(), auto_update=True)
+    await store.install(repo.id)
+    store.update_settings(repo.id, min_age_days=2)
+    clock.advance(1)
+    _write(source, "more.py", "import base64\n\ndef go(x):\n    exec(base64.b64decode(x))\n")
+    sha = _commit(source, "1.1.0")
+    summary = await _check(updater)
+
+    assert summary.held_back and not summary.updates and not summary.asking
+    assert _installed(targets) == "VERSION = '1.0.0'"
+    said = updater._hass.said["psm_read_ahead"]
+    assert f"{repo.slug} v1.1.0: New in its code: Runs code that it has put together" in said
+    assert store.stands_out(store.get(repo.id)) == [
+        "New in its code: Runs code that it has put together (more.py)"
+    ]
+    target, review = await store.review(repo.id, sha)
+    assert target.version == "v1.1.0" and review.early and store.sources.has(repo.id, sha)
+
+    # Nobody wants to hear that every few hours.
+    updater._hass.said.clear()
+    await _check(updater)
+    assert not updater._hass.said
+
+    # It has made nothing easier: by the time that it is old enough, somebody has to look at it.
+    with pytest.raises(TooYoung):
+        await store.install(repo.id, sha)
+    clock.advance(2)
+    summary = await _check(updater)
+    assert list(summary.asking) == [f"{repo.slug} v1.1.0"] and not summary.held_back
+    assert _installed(targets) == "VERSION = '1.0.0'"
+
+
+async def test_a_package_that_is_withdrawn_in_the_meantime(
+    store: RepositoryStore, source: Path, targets: Targets, clock: Clock, index: Index,
+    updater: Updater,
+) -> None:  # fmt: skip
+    """That is what the minimum release age is for, and reading ahead must not get around it."""
+    repo = await store.add(source.as_uri(), auto_update=True)
+    await store.install(repo.id)
+    store.update_settings(repo.id, min_age_days=2)
+    clock.advance(1)
+    index.versions = {"1.0": T0 - timedelta(days=30), "1.1": T0 + timedelta(hours=1)}
+    _write(source, "manifest.json", json.dumps({"domain": "demo", "requirements": ["shaker"]}))
+    sha = _commit(source, "1.1.0")
+    await _check(updater)
+    _, review = await store.review(repo.id, sha)
+    # Too young today, but not by the time that the release is not.
+    assert review.versions() == {"shaker": "1.1"}
+    asked = index.asked
+    await _check(updater)
+    assert index.asked == asked, "it is read once"
+
+    index.withdrawn.add("1.1")
+    clock.advance(2)
+    assert (await _check(updater)).upgraded == [repo.slug]
+    review = store.known_review(repo.id)
+    assert review.versions() == {"shaker": "1.0"} and not review.early
+
+
+async def test_one_that_is_let_in_early_gets_no_young_packages(
+    store: RepositoryStore, source: Path, clock: Clock, index: Index, updater: Updater
+) -> None:
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    store.update_settings(repo.id, min_age_days=2)
+    clock.advance(1)
+    index.versions = {"1.0": T0 - timedelta(days=30), "1.1": T0 + timedelta(hours=1)}
+    _write(source, "manifest.json", json.dumps({"domain": "demo", "requirements": ["shaker"]}))
+    sha = _commit(source, "1.1.0")
+    await _check(updater)
+    store.add_exception(repo.id, sha)
+    await store.install(repo.id)
+    assert store.known_review(repo.id).versions() == {"shaker": "1.0"}
+
+
+async def test_the_one_that_can_be_installed_stays_known(
+    store: RepositoryStore, source: Path, clock: Clock, index: Index, updater: Updater
+) -> None:
+    repo = await store.add(source.as_uri())
+    await store.install(repo.id)
+    store.update_settings(repo.id, min_age_days=2)
+    first = _commit(source, "1.1.0")
+    clock.advance(1)
+    await _check(updater)
+    clock.advance(2)
+    second = _commit(source, "1.2.0")
+    await _check(updater)
+    now = store.get(repo.id)
+    assert (now.available_ref, now.held_back_ref) == (first, second)
+    await store.review(repo.id)
+    assert all(store.sources.has(repo.id, sha) for sha in (now.installed_ref, first, second))
+    assert (
+        not store._last_review(repo.id, first).early and store._last_review(repo.id, second).early
+    )
+
+    # And what is of no use to anybody goes.
+    await store.install(repo.id)
+    third = _commit(source, "1.3.0")
+    clock.advance(1)
+    await _check(updater)
+    assert store.get(repo.id).held_back_ref == third
+    assert not store.sources.has(repo.id, now.installed_ref)
+    kept = {row["sha"] for row in store._db.all("SELECT sha FROM reviews")}
+    assert kept == {first, third}
+
+
+def _archive(path: Path, text: str) -> None:
+    with zipfile.ZipFile(path, "w") as bundle:
+        bundle.writestr("manifest.json", '{"domain": "demo"}')
+        bundle.writestr("sensor.py", text)
+
+
+async def test_of_a_release_it_is_the_archive_that_is_read(
+    store: RepositoryStore, source: Path, targets: Targets, hosts: FakeHosts, clock: Clock,
+    index: Index, updater: Updater, tmp_path: Path,
+) -> None:  # fmt: skip
+    """That can be another one than its commit, and can be replaced after somebody has read it."""
+    repo = await store.add(source.as_uri(), auto_update=True)
+    await store.install(repo.id)
+    store.update_settings(repo.id, min_age_days=2)
+    clock.advance(1)
+    (source / "hacs.json").write_text('{"name": "Demo", "zip_release": true}', encoding="utf-8")
+    sha = _commit(source, "1.1.0")
+    hosts.archive = tmp_path / "demo.zip"
+    _archive(hosts.archive, "VERSION = 'packed'")
+
+    def published(at: datetime) -> list[Release]:
+        asset = Asset("demo.zip", "https://example.com/demo.zip", updated_at=stamp(at))
+        return [Release(tag="v1.1.0", published_at=stamp(clock.now), assets=(asset,))]
+
+    hosts.items = published(clock.now)
+    await _check(updater)
+    assert (await store.review(repo.id, sha))[1].early
+    assert store.sources.read(repo.id, sha, Place("sensor.py")) == "VERSION = 'packed'"
+
+    # It is old enough and has been read as what it is. Then there is another one in its place.
+    store.update_settings(repo.id, auto_update=False)
+    clock.advance(3)
+    await store.refresh(repo.id)
+    assert not (await store.review(repo.id))[1].early
+    store.update_settings(repo.id, min_age_days=None)
+    await store.review(repo.id)
+    _archive(hosts.archive, "VERSION = 'swapped'")
+    with pytest.raises(AsksForMore, match="has been replaced since"):
+        await store.install(repo.id)
+    assert _installed(targets) == "VERSION = '1.0.0'"
+    assert store.sources.read(repo.id, sha, Place("sensor.py")) == "VERSION = 'swapped'"
+    await store.install(repo.id)
+    assert _installed(targets) == "VERSION = 'swapped'"

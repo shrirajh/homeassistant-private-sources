@@ -217,10 +217,10 @@ def test_the_code_is_there_to_be_looked_at(tmp_path: Path) -> None:
     (code / "www/card.js").write_text("a" * 5000 + "eval(x)" + "b" * 5000)
     (code / "picture.png").write_bytes(b"x")
     (tmp_path / "secret").write_text("hunter2")
-    sources.keep("r1", "one", [code], None)
-    sources.keep("r1", "two", [code], "one")
+    sources.keep("r1", "one", [code], ())
+    sources.keep("r1", "two", [code], {"one"})
     assert sources.files("r1", "two") == ["act.py", "www/card.js"] and sources.has("r1", "one")
-    sources.keep("r1", "three", [code], "two")
+    sources.keep("r1", "three", [code], {"two"})
     assert not sources.has("r1", "one") and sources.has("r1", "two")
     for name in ("../../../../secret", "/etc/hostname", "nothing.py"):
         assert sources.read("r1", "two", Place(name)) is None

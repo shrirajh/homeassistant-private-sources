@@ -62,6 +62,10 @@
   to the same limits.
 - The minimum release age now covers all Python packages that come along with an integration. Where
   there is a choice, the newest version that is old enough is taken.
+- **What the minimum release age holds back is read while it waits,** so you hear of anything odd days
+  before it could be installed, and an automatic update has little left to wait for by then.
+- A release archive that is replaced after you have looked at it is not installed. You are shown what
+  is in the new one first.
 - **Trusted certificates** (Settings): add the authority that signs the certificates of your own
   servers, and Home Assistant trusts it at once and at every start. After an update of Home
   Assistant this no longer takes a second restart. If one could not be loaded, a repair notice says

@@ -57,6 +57,7 @@ _WIDE: Final = 1500  # characters in a line, past which nobody can read it
 _PACKAGE_UNITS: Final = 40
 _AROUND: Final = 40
 AT_ONCE: Final = 3
+_AT_A_TIME: Final = 12  # of one that nobody waits for, before others get their turn
 _KIND: Final = {
     Category.INTEGRATION.value: "an integration, which connects Home Assistant with a device or a "
     "service",
@@ -85,6 +86,12 @@ class Running:
 
     repo_id: str
     sha: str
+    #: Of what was found in the code without a model: if that is another one, so is what is read.
+    digest: str = ""
+    #: Whether somebody has asked for it. If not, others get their turn in between.
+    asked: bool = True
+    #: Whether it is of a version that is too young to be installed. That comes last.
+    early: bool = False
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
     state: str = "waiting"  # running, paused, done, failed
@@ -95,7 +102,12 @@ class Running:
     findings: int = 0
     #: What it was not able to say anything about, and why.
     missed: dict[str, str] = field(default_factory=dict)
+    tried: set[str] = field(default_factory=set)
     began: float = field(default_factory=time.time)
+
+    @property
+    def going(self) -> bool:
+        return self.state in ("waiting", "running")
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -198,7 +210,7 @@ class Reviews:
         self._db, self._vault, self._store = db, vault, store
         self._folder = cache / "ai"
         self.authorities = authorities
-        self._running: dict[str, Running] = {}
+        self._running: dict[tuple[str, str], Running] = {}
         #: Whoever asks it something holds this.
         self.one = asyncio.Lock()  # it is somebody's own server, and has other things to do
         #: What there is to look at, for as long as the page asks how far it is.
@@ -276,8 +288,9 @@ class Reviews:
         if harness.node() is None:
             raise HarnessError("Node.js is missing here, which the review needs")
         target, review = await self._store.review(repo_id, ref)
-        now = self._running.get(repo_id)
-        if now is not None and now.sha == target.sha and now.state in ("waiting", "running"):
+        now = self._running.get((repo_id, target.sha))
+        if now is not None and now.digest == review.digest and now.going:
+            now.asked, now.early = now.asked or not unasked, now.early and review.early
             return now.as_dict()
         if unasked and self._db.one(
             "SELECT 1 FROM ai_reviews WHERE repo_id = ? AND sha = ? AND state = 'paused'",
@@ -286,16 +299,27 @@ class Reviews:
             return Running(repo_id, target.sha, state="paused").as_dict()
         if now is not None and now.task is not None:
             await self._halt(now, "paused")
-        run = self._running[repo_id] = Running(repo_id, target.sha)
+        repo = self._store.get(repo_id)
+        some = (repo.installed_ref, repo.available_ref, repo.held_back_ref)
+        self._db.execute(
+            "DELETE FROM ai_reviews WHERE repo_id = ? AND state != 'open' "
+            "AND sha IS NOT ? AND sha IS NOT ? AND sha IS NOT ?", (repo_id, *some),
+        )  # fmt: skip
+        for key in [k for k, r in self._running.items() if k[0] == repo_id and not r.going]:
+            if key[1] not in some:
+                del self._running[key]
+        run = self._running[repo_id, target.sha] = Running(
+            repo_id, target.sha, review.digest, not unasked, review.early
+        )
         self._db.execute(
             "INSERT OR REPLACE INTO ai_reviews (repo_id, sha, state) VALUES (?, ?, 'open')",
             (repo_id, target.sha),
         )
-        run.task = asyncio.create_task(self._run(run, self._store.get(repo_id), review, server))
+        run.task = asyncio.create_task(self._run(run, repo, review, server))
         return run.as_dict()
 
-    async def pause(self, repo_id: str) -> dict[str, Any] | None:
-        if (run := self._running.get(repo_id)) is None:
+    async def pause(self, repo_id: str, sha: str) -> dict[str, Any] | None:
+        if (run := self._running.get((repo_id, sha))) is None:
             return None
         await self._halt(run, "paused")
         self._db.execute("UPDATE ai_reviews SET state = 'paused' WHERE repo_id = ? AND sha = ?",
@@ -305,8 +329,10 @@ class Reviews:
     async def _halt(self, run: Running, state: str) -> None:
         run.stop.set()
         if run.task is not None and not run.task.done():
-            await asyncio.wait([run.task], timeout=30)
+            if run.state == "running":  # so that it can note how far it is
+                await asyncio.wait([run.task], timeout=30)
             run.task.cancel()
+            await asyncio.wait([run.task])
         if run.state not in ("done", "failed"):
             run.state = state
 
@@ -316,47 +342,70 @@ class Reviews:
             return
         for row in self._db.all("SELECT repo_id, sha FROM ai_reviews WHERE state = 'open'"):
             try:
-                await self.start(row["repo_id"], row["sha"])
+                await self.start(row["repo_id"], row["sha"], unasked=True)
             except Exception as err:  # noqa: BLE001 - one of them must not keep the others
                 _LOGGER.info("Could not go on with the review of %s: %s", row["repo_id"], err)
 
     async def forget(self, repo_id: str) -> None:
         """With its code, which may be private. What was said goes with its row."""
-        if (run := self._running.pop(repo_id, None)) is not None:
-            await self._halt(run, "paused")
+        for key in [key for key in self._running if key[0] == repo_id]:
+            await self._halt(self._running.pop(key), "paused")
         await asyncio.to_thread(shutil.rmtree, self._folder / repo_id, ignore_errors=True)
 
     async def close(self) -> None:
-        for run in self._running.values():
+        for run in list(self._running.values()):
             await self._halt(run, "waiting")
 
     async def _run(self, run: Running, repo: Repo, review: Review, server: Server) -> None:
+        folder = self._folder / repo.id / run.sha
         try:
-            async with self.one:
-                if not run.stop.is_set():
-                    await self._look(run, repo, review, server)
+            units, texts, _ = await asyncio.to_thread(
+                plan, self._store.sources, repo, run.sha, review, server
+            )
+            laid_out = False
+            # What was read before needs no turn, which can be hours away.
+            while some := self._open(run, units):
+                await self._after_the_urgent(run)
+                async with self.one:
+                    if run.stop.is_set():
+                        return
+                    run.state = "running"
+                    if not laid_out:
+                        await asyncio.to_thread(_lay_out, folder / "code", texts)
+                        laid_out = True
+                    if not await self._look(run, folder, some, server):
+                        return
+                    run.state = "waiting"
+            await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+            run.state = "done"
+            self._db.execute("UPDATE ai_reviews SET state = 'done' WHERE repo_id = ? AND sha = ?",
+                             (run.repo_id, run.sha))  # fmt: skip
         except HarnessError as err:
             run.state, run.why = "failed", str(err)
         except Exception as err:
             _LOGGER.exception("The review of %s failed", repo.slug)
             run.state, run.why = "failed", f"{type(err).__name__}: {err}"
 
-    async def _look(self, run: Running, repo: Repo, review: Review, server: Server) -> None:
-        run.state = "running"
-        units, texts, _ = await asyncio.to_thread(
-            plan, self._store.sources, repo, run.sha, review, server
-        )
-        run.units = len(units)
-        run.missed.clear()
+    def _open(self, run: Running, units: list[Unit]) -> dict[str, Unit]:
+        """What is to be looked at next: all that is left, or a part if nobody waits for it."""
         there = {row["key"] for row in self._db.all("SELECT key FROM ai_units")}
-        open_ = {u.ident: u for u in units if u.key not in there}
-        run.done = len(units) - len(open_)
+        left = {u.ident: u for u in units if u.key not in there and u.ident not in run.tried}
+        run.units, run.done = len(units), len(units) - len(left)
         run.findings = sum(len(self._result(u)["findings"]) for u in units if u.key in there)
-        if not open_:
-            return self._settled(run)
-        folder = self._folder / repo.id
+        return left if run.asked else dict(list(left.items())[:_AT_A_TIME])
+
+    async def _after_the_urgent(self, run: Running) -> None:
+        """One that is too young to be installed can wait for those that are not."""
+        while run.early and not run.asked and (
+            urgent := [r.task for r in self._running.values() if r.going and not r.early and r.task]
+        ):  # fmt: skip
+            await asyncio.wait(urgent)
+
+    async def _look(
+        self, run: Running, folder: Path, open_: dict[str, Unit], server: Server
+    ) -> bool:
+        """Answers whether it has gone through all of it, or was stopped."""
         code, state = folder / "code", folder / "state"
-        await asyncio.to_thread(_lay_out, code, texts)
         job = {
             "server": server.as_job(), "folder": str(code), "state": str(state),
             "instructions": harness.INSTRUCTIONS, "probe": harness.probe(),
@@ -392,22 +441,17 @@ class Reviews:
                 case "unit", _:
                     run.now.pop(unit.ident, None)
                     run.done += 1
+                    run.tried.add(unit.ident)
                     if event["state"] == "failed":
                         run.missed[unit.file] = str(event.get("why") or "")
                         _LOGGER.warning("Nothing was said of %s: %s", unit.file, event.get("why"))
-                    self._keep(repo.id, unit, result, event)
+                    self._keep(run.repo_id, unit, result, event)
                     (state / f"{unit.ident}.sqlite").unlink(missing_ok=True)
 
         whole = await harness.run(job, told, run.stop, self.authorities())
         run.now.clear()
-        if whole:
-            shutil.rmtree(folder, ignore_errors=True)
-            self._settled(run)
-
-    def _settled(self, run: Running) -> None:
-        run.state = "done"
-        self._db.execute("UPDATE ai_reviews SET state = 'done' WHERE repo_id = ? AND sha = ?",
-                         (run.repo_id, run.sha))  # fmt: skip
+        run.tried |= set(open_) if whole else set()
+        return whole
 
     def _keep(self, repo_id: str, unit: Unit, result: dict[str, Any], end: dict[str, Any]) -> None:
         kept = {
@@ -430,10 +474,15 @@ class Reviews:
 
     # --- updates that nobody watches -------------------------------------------------------
 
-    async def finished(self, repo_id: str) -> None:
-        """Waits until nothing is being read of it, for whatever reason."""
-        if (run := self._running.get(repo_id)) is not None and run.task is not None:
-            await asyncio.wait([run.task])
+    async def finished(self, repo_id: str, sha: str | None = None) -> None:
+        """Waits until this version is no longer being read, for whatever reason. Without one:
+        until nothing is that could be installed."""
+        tasks = [
+            r.task for (rid, one), r in self._running.items()
+            if rid == repo_id and r.task is not None and (one == sha if sha else not r.early)
+        ]  # fmt: skip
+        if tasks:
+            await asyncio.wait(tasks)
 
     async def verdict(self, repo_id: str, sha: str, review: Review) -> list[str]:
         """Why this should wait for somebody. Raises ``BeingRead`` for as long as that is open.
@@ -443,13 +492,13 @@ class Reviews:
         version that is installed is no reason, for somebody has that already."""
         if self.server() is None or not self.settings()["always"]:
             return []
-        run = self._running.get(repo_id)
-        if run is None or run.sha != sha:
+        run = self._running.get((repo_id, sha))
+        if run is None or run.digest != review.digest:
             try:
                 state = (await self.start(repo_id, sha, unasked=True))["state"]
             except HarnessError as err:
                 return [f"An AI could not read it: {err}"]
-            run = self._running.get(repo_id)
+            run = self._running.get((repo_id, sha))
         else:
             state = run.state
         if state in ("waiting", "running"):
@@ -459,20 +508,29 @@ class Reviews:
         if state == "failed":
             return [f"An AI could not read it: {run.why}"]
         now, before = await self.about(repo_id, sha, review), await self._installed(repo_id)
+        found = self._serious(now, before)
+        unread = {_uncounted(name) for name in before["unread"]}
+        missed = [name for name in now["unread"] if _uncounted(name) not in unread]
+        found += [f"An AI could not read {name}" for name in (*run.missed, *missed)]
+        return list(dict.fromkeys(found))
+
+    async def noted(self, repo_id: str, sha: str, review: Review) -> list[str]:
+        """What is serious in it and new, by all that was read so far."""
+        now, before = await self.about(repo_id, sha, review), await self._installed(repo_id)
+        return list(dict.fromkeys(self._serious(now, before)))
+
+    @staticmethod
+    def _serious(now: dict[str, Any], before: dict[str, Any]) -> list[str]:
         known = {_what(d) for d in before["findings"]}
         found = [
             f"An AI has noted something serious: {d['data']['means']} ({d['data']['file']})"
             for d in now["findings"] if d["severity"] == 1 and _what(d) not in known
         ]  # fmt: skip
         blind = {f["file"] for f in before["files"] if "probe" in f["doubts"]}
-        found += [
+        return found + [
             f"An AI has overlooked something that was put there as a test ({f['file']})"
             for f in now["files"] if "probe" in f["doubts"] and f["file"] not in blind
         ]  # fmt: skip
-        unread = {_uncounted(name) for name in before["unread"]}
-        missed = [name for name in now["unread"] if _uncounted(name) not in unread]
-        found += [f"An AI could not read {name}" for name in (*run.missed, *missed)]
-        return list(dict.fromkeys(found))
 
     async def _installed(self, repo_id: str) -> dict[str, Any]:
         """What was said of what is installed, as far as that was read."""
@@ -489,15 +547,15 @@ class Reviews:
 
     async def about(self, repo_id: str, sha: str, review: Review) -> dict[str, Any]:
         """For the page: how far it is, what was said, and how much that is worth."""
-        run = self._running.get(repo_id)
-        progress = run.as_dict() if run is not None and run.sha == sha else None
+        run = self._running.get((repo_id, sha))
+        progress = run.as_dict() if run is not None else None
         server = self.server()
         empty = {"progress": progress, "findings": [], "files": [], "doubts": [], "model": None,
                  "lines": 0, "seen": 0, "unread": [], "units": 0, "looked_at": 0}  # fmt: skip
         if server is None or self._store.sources is None:
             return empty
         repo = self._store.get(repo_id)
-        which = (repo_id, sha, server.model, server.thinking)
+        which = (repo_id, sha, review.digest, server.model, server.thinking)
         if which not in self._plans:
             units, _, unread = await asyncio.to_thread(
                 plan, self._store.sources, repo, sha, review, server

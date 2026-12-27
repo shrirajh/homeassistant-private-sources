@@ -109,7 +109,10 @@ export class AiSection extends LitElement {
       if (!this.settings.url) return;
       this.about = await api.repos.ai(this.rid, this.ref);
       this.tell("ai-said", this.about.findings);
-      const fresh = !this.about.progress && this.about.looked_at < this.about.units;
+      // One that nobody had asked for lets others go first. Now there is somebody who waits for it.
+      const fresh = this.about.progress
+        ? this.state_ === "waiting"
+        : this.about.looked_at < this.about.units;
       if (first && this.settings.always && fresh && this.settings.can) return void this.begin();
       this.error = "";
     } catch (err) {
@@ -131,7 +134,7 @@ export class AiSection extends LitElement {
   }
 
   private async pause() {
-    await api.repos.pauseAi(this.rid).catch(() => undefined);
+    await api.repos.pauseAi(this.rid, this.ref).catch(() => undefined);
     await this.load();
   }
 

@@ -31,6 +31,8 @@ export interface HeldBack {
   version: string;
   sha: string | null;
   eligible_at: string | null;
+  /** What is odd in its code and new, as far as that was read. */
+  stands_out?: string[];
 }
 
 export interface Repo {
@@ -429,6 +431,8 @@ export interface Review {
   sha: string;
   /** A declaration that is held to, as add-ons have, and not a reading. */
   exact: boolean;
+  /** Read before it is old enough to be installed. */
+  early: boolean;
   permissions: Finding[];
   devices: Finding[];
   /** Libraries that Home Assistant may use as well, and that it changes while it runs. */
@@ -726,7 +730,7 @@ export const api = {
       ),
     ai: (id: string, ref?: string) => request<AiReview>(`api/repos/${id}/ai?${query({ ref })}`),
     beginAi: (id: string, ref?: string) => request<unknown>(`api/repos/${id}/ai?${query({ ref })}`, "POST"),
-    pauseAi: (id: string) => request<unknown>(`api/repos/${id}/ai/pause`, "POST"),
+    pauseAi: (id: string, ref?: string) => request<unknown>(`api/repos/${id}/ai/pause?${query({ ref })}`, "POST"),
     diagnostics: (id: string, ref?: string) =>
       request<{ sha: string; diagnostics: Diagnostic[] }>(`api/repos/${id}/diagnostics?${query({ ref })}`),
     entries: (id: string) => request<Entries>(`api/repos/${id}/entries`),

@@ -47,6 +47,10 @@ An automatic update waits until it has been read. It is installed right after th
 note that the installed version did not have, something new that could not be read, or a test that was not
 passed. Then it waits for a person. If the server does not answer, it waits as well.
 
+What the minimum release age still holds back is read as well, after everything that could be installed. If
+there is something serious in it, somebody is told days before it matters. By the time that it is old enough,
+only what has changed since is left to read, such as a package that had to be replaced by an older one.
+
 ### New versions of Home Assistant
 
 When a new version of Home Assistant or its operating system is offered, both versions are compared first,

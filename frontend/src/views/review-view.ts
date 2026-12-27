@@ -15,7 +15,7 @@ import {
 import { type Draft, ONE, draftOf, infoOf, itemText, mark, withThese } from "../permissions";
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
-import { Acting, installed, said } from "./acting";
+import { Acting, installed, said, when } from "./acting";
 import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
@@ -98,6 +98,7 @@ export class ReviewView extends Acting {
     const open = groups.filter((g) => !this.choice[g.id]).length;
     const denied = groups.filter((g) => this.choice[g.id] === "deny").length;
     const moves = repo.installed_ref === review.sha;
+    const at = repo.held_back?.sha === review.sha ? repo.held_back.eligible_at : null;
     const does = moves ? (this.inside ? "Run it inside" : "Move it") : repo.installed ? "Update" : "Install";
     return html`
       ${back} ${this.renderSaid()}
@@ -105,7 +106,12 @@ export class ReviewView extends Acting {
         <div class="row">
           <div class="grow">
             <h2>
-              ${moves ? (this.inside ? "Run inside Home Assistant:" : "A process of its own:") : does} ${repo.name}
+              ${review.early
+                ? "Held back:"
+                : moves
+                  ? this.inside ? "Run inside Home Assistant:" : "A process of its own:"
+                  : does}
+              ${repo.name}
             </h2>
             <p class="hint" style="margin:0">
               ${repo.slug} · ${review.installed ? `${review.installed} → ` : ""}${review.version}
@@ -113,7 +119,13 @@ export class ReviewView extends Acting {
           </div>
           <button @click=${() => this.askSomebody()}>Copy the whole report for an AI</button>
         </div>
-        ${this.held
+        ${review.early
+          ? html`<p style="margin:10px 0 0">
+              The minimum release age holds it back until ${at ? when(at) : "it is old enough"}. This is what
+              was found in it so far. It is read once more before it is installed, for a package that it brings
+              along may have been withdrawn by then.
+            </p>`
+          : this.held
           ? html`<p style="margin:10px 0 0">
               ${groups.length
                 ? repo.access
@@ -125,7 +137,7 @@ export class ReviewView extends Acting {
             </p>`
           : nothing}
       </div>
-      ${this.held ? nothing : this.renderNoLimits(repo, review)}
+      ${this.held || review.early ? nothing : this.renderNoLimits(repo, review)}
       ${this.held && review.changes.length ? this.renderChanges(review) : nothing}
       ${this.held && review.inside.length
         ? html`<div class="banner warn">
@@ -135,7 +147,7 @@ export class ReviewView extends Acting {
         : nothing}
       ${groups.length
         ? html`<section class="card group">
-            <header><h2>To decide</h2></header>
+            <header><h2>${review.early ? "What there will be to decide" : "To decide"}</h2></header>
             ${groups.map((g) => this.renderGroup(g))}
           </section>`
         : nothing}
@@ -146,7 +158,7 @@ export class ReviewView extends Acting {
             @ai-said=${(e: CustomEvent<Diagnostic[]>) => (this.ai = e.detail)}
           ></psm-ai>` : nothing}
       ${this.renderWhatElse(review)} ${this.renderRights(review)}
-      <div class="card">
+      ${review.early ? nothing : html`<div class="card">
         <div class="row">
           <p class="grow hint" style="margin:0">
             ${open
@@ -166,7 +178,7 @@ export class ReviewView extends Acting {
             ${this.busy ? "Working…" : does}
           </button>
         </div>
-      </div>
+      </div>`}
       <psm-access-dialog></psm-access-dialog><psm-code></psm-code>
     `;
   }
@@ -207,9 +219,11 @@ export class ReviewView extends Acting {
       It changes ${review.changes.map((c) => c.name).join(", ")} while it runs, which Home Assistant may use as
       well. In a process of its own it changes only its own copy. If it is there to guard or to alter Home
       Assistant, <b>it does nothing there</b>, even if it says that it is running.
-      <div class="actions">
-        <button @click=${() => (this.inside = true)}>Run it inside Home Assistant, without any limits…</button>
-      </div>
+      ${review.early
+        ? nothing
+        : html`<div class="actions">
+            <button @click=${() => (this.inside = true)}>Run it inside Home Assistant, without any limits…</button>
+          </div>`}
     </div>`;
   }
 
@@ -238,7 +252,7 @@ export class ReviewView extends Acting {
       <div class="act">
         ${mark("guessed")}
         <button class="small" @click=${() => this.askSomebody(`want:${group.asks[0].name}`)}>Copy for an AI</button>
-        <span class="seg" role="group" aria-label=${info.name}>
+        ${this.review!.early ? nothing : html`<span class="seg" role="group" aria-label=${info.name}>
           <button aria-pressed=${chosen === "deny" ? "true" : "false"} @click=${() => this.deny(group)}>Deny</button>
           ${isChoice || group.asks.some((a) => a.allowed_by.secret === "*")
             ? nothing
@@ -253,7 +267,7 @@ export class ReviewView extends Acting {
                 Choose…
               </button>`
             : nothing}
-        </span>
+        </span>`}
       </div>
     </div>`;
   }

@@ -5,13 +5,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
+from typing import Any
 
 from .ai import Reviews
 from .config import Settings
 from .credentials import CredentialStore, UnknownCredential
 from .hass import HomeAssistant
+from .permissions import alarms
 from .repos import AsksForMore, BeingRead, Repo, RepositoryStore
+from .review import Review
 from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -19,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 STARTUP_DELAY_SECONDS = 45
 UPDATES_NOTIFICATION = "psm_updates_available"
 LOCKED_NOTIFICATION = "psm_vault_locked"
+EARLY_NOTIFICATION = "psm_read_ahead"
 
 
 @dataclass
@@ -71,14 +76,25 @@ class Updater:
         #: What was told since the last time that all were checked, for a notification replaces the
         #: one before it, and these come one by one.
         self._told = UpdateSummary()
+        #: What stands out in versions that are too young to be installed, by repository and commit.
+        self._noticed: dict[tuple[str, str], tuple[str, list[str]]] = {}
 
     async def close(self) -> None:
-        for task in self._following.values():
+        tasks = list(self._following.values())
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self._following.values(), return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _follow(self, what: str, work: Coroutine[Any, Any, None]) -> None:
+        """Next to everything else, and only once at a time."""
+        if what in self._following:
+            return work.close()
+        task = self._following[what] = asyncio.create_task(work)
+        task.add_done_callback(lambda _done: self._following.pop(what, None))
 
     async def run_once(self) -> UpdateSummary:
         summary = self._told = UpdateSummary()
+        young: list[Repo] = []
 
         for repo in self._repos.list():
             if not self._reachable(repo):
@@ -98,6 +114,8 @@ class Updater:
                 summary.held_back.append(
                     f"{refreshed.slug} {refreshed.held_back_version} (until {until})"
                 )
+                if not refreshed.pinned:
+                    young.append(refreshed)
             if not refreshed.update_available:
                 continue
 
@@ -118,7 +136,51 @@ class Updater:
                 await self._auto_update(refreshed, summary)
 
         await self._announce(summary)
+        held = {(repo.id, repo.held_back_ref) for repo in young}
+        if self._noticed and not held & self._noticed.keys():
+            await self._hass.dismiss(EARLY_NOTIFICATION)
+        self._noticed = {k: v for k, v in self._noticed.items() if k in held}
+        if young:
+            self._follow("early", self._read_early(young))
         return summary
+
+    async def _read_early(self, repos: list[Repo]) -> None:
+        """What the minimum release age holds back is read already. So somebody hears of it days
+        before it could be installed, and by then there is little left to do. It is let in no
+        sooner for that, and is read once more by then."""
+        for repo in repos:
+            try:
+                target, review = await self._repos.review(repo.id, repo.held_back_ref)
+                odd = alarms(await self._repos.reviewed_now(repo.id), review)
+            except Exception as err:  # noqa: BLE001 - it will be read when it is old enough
+                _LOGGER.info("Could not read %s %s yet: %s", repo.slug, repo.held_back_version, err)
+                continue
+            await self._notice(repo, odd)
+            if self._ai is None or not self._ai.settings()["always"]:
+                continue
+            with contextlib.suppress(Exception):
+                await self._ai.start(repo.id, target.sha, unasked=True)
+                self._follow(f"{repo.id} {target.sha}", self._when_read_early(repo, review))
+
+    async def _when_read_early(self, repo: Repo, review: Review) -> None:
+        await self._ai.finished(repo.id, repo.held_back_ref)
+        await self._notice(repo, await self._ai.noted(repo.id, repo.held_back_ref, review))
+
+    async def _notice(self, repo: Repo, odd: list[str]) -> None:
+        """Tells somebody, but not of the same thing twice."""
+        name = (repo.id, repo.held_back_ref or "")
+        _what, known = self._noticed.get(name, ("", []))
+        if not (new := [line for line in odd if line not in known]):
+            return
+        self._noticed[name] = (f"{repo.slug} {repo.held_back_version}", [*known, *new])
+        lines = "\n".join(f"- {what}: {'; '.join(some)}" for what, some in self._noticed.values())
+        await self._hass.notify(
+            "Something stands out in releases that are still held back",
+            "These are too young to be installed, by the minimum release age that you have set. "
+            f"They have been read already:\n{lines}"
+            "\n\nThere is time to look at them in the Private Sources panel.",
+            EARLY_NOTIFICATION,
+        )
 
     async def loop(self) -> None:
         interval = self._settings.update_interval_hours
@@ -155,8 +217,7 @@ class Updater:
         except BeingRead:
             summary.updates.remove(what)
             summary.reading.append(what)
-            if (task := self._following.get(repo.id)) is None or task.done():
-                self._following[repo.id] = asyncio.create_task(self._when_read(repo.id))
+            self._follow(repo.id, self._when_read(repo.id))
             return
         except AsksForMore as err:
             summary.asking[f"{repo.slug} {err.version}"] = err.more

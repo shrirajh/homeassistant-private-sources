@@ -35,12 +35,16 @@ def sweep(db: Database, cache: Path, targets: Targets) -> None:
         if path.name not in repos:
             _remove(path)
     _remove(cache / "ahead")
-    goes_on = {r["repo_id"] for r in db.all("SELECT repo_id FROM ai_reviews WHERE state != 'done'")}
-    goes_on |= {
-        f"ahead-{r['what']}" for r in db.all("SELECT what FROM ahead WHERE state != 'done'")
-    }
+    reviews = db.all("SELECT repo_id, sha FROM ai_reviews WHERE state != 'done'")
+    goes_on = {(r["repo_id"], r["sha"]) for r in reviews}
+    systems = {f"ahead-{r['what']}" for r in db.all("SELECT what FROM ahead WHERE state != 'done'")}
     for path in (cache / "ai").glob("*"):
-        if path.name not in goes_on:
+        if path.name in systems:
+            continue
+        for inside in path.glob("*"):
+            if (path.name, inside.name) not in goes_on:
+                _remove(inside)
+        if path.name not in {repo_id for repo_id, _sha in goes_on}:
             _remove(path)
     for folder in _places(db, targets):
         _put_right(folder)

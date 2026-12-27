@@ -1,7 +1,7 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ApiError, api, type Credential, type Entries, type GitRef, type Repo } from "../api";
-import { Acting, said } from "./acting";
+import { Acting, said, when } from "./acting";
 
 const DEFAULT_MIN_AGE_DAYS = 7;
 
@@ -10,13 +10,6 @@ function describeTracking(repo: Repo): string {
     return `rolling, branch ${repo.pinned_ref ?? "default"}`;
   }
   return repo.pinned ? `pinned to ${repo.pinned_label ?? repo.pinned_ref}` : "newest tag";
-}
-
-function when(iso: string | null | undefined): string {
-  if (!iso) return "unknown";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function describeAge(days: number | null | undefined): string {

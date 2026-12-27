@@ -6,7 +6,9 @@ import ast
 import asyncio
 import json
 import re
+import zipfile
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +18,11 @@ from aiohttp.test_utils import TestClient
 from test_api_permissions import code, house, release  # noqa: F401
 
 from psm import harness
+from psm.age import utcnow
 from psm.ai import CATEGORIES, Reviews
-from psm.context import AI, DB, HASS, UPDATER
+from psm.context import AI, DB, HASS, REPOS, UPDATER
 from psm.harness import HarnessError, clean_url
+from psm.hosts import Asset, Release
 
 from conftest import make_settings
 
@@ -427,8 +431,18 @@ class Watched:
         said = await (await self.client.post("/api/updates/check")).json()
         self.before = await self.version()
         async with asyncio.timeout(60):
-            await asyncio.gather(*self.client.app[UPDATER]._following.values())
+            while going := list(self.client.app[UPDATER]._following.values()):
+                await asyncio.gather(*going)
         return said
+
+    async def waits(self, days: int) -> None:
+        """For so long, from now on."""
+        await self.client.patch(f"/api/repos/{self.rid}", json={"min_age_days": days})
+        self.later(0)
+
+    def later(self, days: float) -> None:
+        now = utcnow() + timedelta(days=days)
+        self.client.app[REPOS]._clock = lambda: now
 
     async def version(self) -> str:
         return (await (await self.client.get(f"/api/repos/{self.rid}")).json())["installed_version"]
@@ -540,6 +554,135 @@ async def test_one_that_was_not_read_waits(watched: Watched, model: Model) -> No
     await reviewed(watched.client, watched.rid)
     await watched.check()
     assert await watched.version() == "v1.2.0"
+
+
+async def test_what_is_too_young_is_read_already(watched: Watched, model: Model) -> None:
+    await watched.begin(GO.format(1))
+    await watched.client.put("/api/ai", json={"url": model.url})
+    await watched.waits(3)
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish("It goes.")]
+    release(watched.folder, "v1.1.0", code(GO.format(2)))
+    said = await watched.check()
+    assert said["held_back"] and not said["updates"] and not said["reading"]
+    assert await watched.version() == "v1.0.0" and not watched.told
+    assert {file for file, _ in model.asked} == {"__init__.py"}
+    [held] = [r["held_back"] for r in await (await watched.client.get("/api/repos")).json()]
+    assert held["version"] == "v1.1.0" and held["stands_out"] == []
+    at = f"/api/repos/{watched.rid}"
+    assert (await (await watched.client.get(f"{at}/review?ref={held['sha']}")).json())["early"]
+    read = await (await watched.client.get(f"{at}/ai?ref={held['sha']}")).json()
+    assert read["progress"]["state"] == "done" and read["files"][0]["summary"] == "It goes."
+
+    # By the time that it is old enough, there is nothing left to ask.
+    model.asked.clear()
+    watched.later(4)
+    await watched.check()
+    assert await watched.version() == "v1.1.0" and not model.asked
+
+
+async def test_somebody_hears_early_of_what_is_serious(watched: Watched, model: Model) -> None:
+    await watched.begin(GO.format(1))
+    await watched.client.put("/api/ai", json={"url": model.url})
+    await watched.waits(3)
+    model.says = lambda _m, file, _s: (
+        PROBED if file == "the probe" else [finding(file, 1, "def go():"), finish()]
+    )
+    release(watched.folder, "v1.1.0", code(GO.format(2)))
+    await watched.check()
+    said = watched.told.pop("psm_read_ahead")
+    assert "/demo v1.1.0: An AI has noted something serious: Sends something" in said
+    await watched.check()
+    assert not watched.told, "once is enough"
+    watched.later(4)
+    await watched.check()
+    assert await watched.version() == "v1.0.0" and "something serious" in watched.told["psm_asking"]
+
+
+async def test_what_can_be_installed_is_read_first(watched: Watched, model: Model) -> None:
+    """And that one is not given up for the other, or read in its place."""
+    await watched.begin(GO.format(1), **{f"part_{n}": GO.format(n) for n in range(3)})
+    await watched.waits(3)
+    parts = {f"custom_components/demo/part_{n}.py": GO.format(n + 10) for n in range(3)}
+    release(watched.folder, "v1.1.0", parts)
+    await watched.check()
+    watched.later(4)
+    release(watched.folder, "v1.2.0", code(GO.format(2)))
+    await watched.client.put("/api/ai", json={"url": model.url})
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
+    said = await watched.check()
+    assert said["reading"] and said["held_back"] and await watched.version() == "v1.1.0"
+    young = ["return 2" in json.dumps(said["messages"]) for _, said in model.asked]
+    assert {file for file, _ in model.asked[: young.index(True)]} > {
+        f"part_{n}.py" for n in range(3)
+    }
+    assert all(young[young.index(True) :])
+    read = await (await watched.client.get("/api/repos")).json()
+    whole = f"/api/repos/{watched.rid}/ai?ref={read[0]['held_back']['sha']}"
+    read = await (await watched.client.get(whole)).json()
+    assert read["looked_at"] == read["units"] == 4
+
+
+async def test_others_get_their_turn(watched: Watched, model: Model, monkeypatch) -> None:
+    """What nobody has asked for is read in parts, and what is too young comes after the rest."""
+    monkeypatch.setattr("psm.ai._AT_A_TIME", 2)
+    await watched.begin(GO.format(1))
+    await watched.waits(3)
+    parts = {f"custom_components/demo/part_{n}.py": GO.format(n) for n in range(6)}
+    release(watched.folder, "v1.1.0", parts)
+    await watched.client.put("/api/ai", json={"url": model.url})
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
+    model.wait = asyncio.Event()
+    checking = asyncio.create_task(watched.check())
+    async with asyncio.timeout(30):
+        while not model.asked:
+            await asyncio.sleep(0.02)
+    mine = {f"mine_{n}": GO.format(n + 20) for n in range(4)}
+    other = await added(watched.client, watched.folder.parent / "other", GO.format(7), **mine)
+    await watched.client.app[AI].start(other, unasked=True)
+    model.wait.set()
+    await checking
+    order = list(dict.fromkeys(file for file, _ in model.asked))
+    last = max(i for i, file in enumerate(order) if "mine_" in file)
+    before = {file for file in order[:last] if "part_" in file}
+    assert len(before) < 2, "it had begun with two, and the rest of it can wait"
+    assert set(order) == {"__init__.py", *(f"{n}.py" for n in mine), *map(_name, parts)}
+
+
+def _name(path: str) -> str:
+    return path.rpartition("/")[2]
+
+
+async def test_an_archive_that_is_swapped_is_read_as_well(
+    watched: Watched, model: Model, tmp_path: Path, monkeypatch
+) -> None:
+    """Between the moment that it was read and the one that it is installed, by the same name."""
+    await watched.begin(GO.format(1))
+    await watched.client.put("/api/ai", json={"url": model.url})
+    model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
+    fetched = []
+
+    async def releases(*_: Any) -> list[Release]:
+        asset = Asset("demo.zip", "https://example.com/demo.zip", updated_at="2026-01-02T03:04:05Z")
+        return [Release(tag="v1.1.0", published_at="2026-01-02T03:04:05Z", assets=(asset,))]
+
+    async def download(_host: str, _url: str, to: Path, _auth: Any = None) -> Path:
+        fetched.append(to)
+        with zipfile.ZipFile(to, "w") as bundle:
+            bundle.writestr("manifest.json", '{"domain": "demo"}')
+            bundle.writestr("__init__.py", GO.format(101 if len(fetched) == 1 else 202))
+        return to
+
+    hosts = watched.client.app[REPOS]._hosts
+    monkeypatch.setattr(hosts, "releases", releases)
+    monkeypatch.setattr(hosts, "download", download)
+    about = {"hacs.json": '{"name": "Demo", "zip_release": true}'}
+    release(watched.folder, "v1.1.0", code(GO.format(2)) | about)
+    await watched.check()
+    assert await watched.version() == "v1.1.0"
+    ours = tmp_path / "homeassistant/psm_isolated"
+    [there] = ours.rglob("custom_components/demo/__init__.py")
+    assert "return 202" in there.read_text("utf-8")
+    assert any("return 202" in json.dumps(said["messages"]) for _, said in model.asked)
 
 
 async def test_a_key_is_for_the_server_that_it_was_given_for(
