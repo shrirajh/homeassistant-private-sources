@@ -42,6 +42,7 @@ PERMISSIONS: Final = {
     "dbus": "D-Bus, and with it services of the system underneath",
     "bluetooth_adapter": "The Bluetooth adapter directly, past Home Assistant",
     "raw_network": "Raw network packets, its own and those of others",
+    "unheld": "Running although the system cannot hold it to its permissions",
 }  # fmt: skip
 DEVICES: Final = {
     "serial": "Serial ports", "cameras": "Cameras on this machine", "gpu": "The graphics chip",

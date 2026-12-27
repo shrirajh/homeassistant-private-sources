@@ -16,6 +16,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from . import isolate
 from .content import Targets
@@ -88,8 +89,7 @@ class Helper:
         staging = Path(tempfile.mkdtemp(prefix=".psm-helper-", dir=self._target.parent))
         try:
             shutil.copytree(BUNDLED, staging / DOMAIN, ignore=shutil.ignore_patterns("__pycache__"))
-            old = self._target.with_name(f".{DOMAIN}.old")
-            shutil.rmtree(old, ignore_errors=True)
+            old = self._target.with_name(f".psm-old-{DOMAIN}-{uuid4().hex}")
             if self._target.exists():
                 self._target.rename(old)
             (staging / DOMAIN).rename(self._target)

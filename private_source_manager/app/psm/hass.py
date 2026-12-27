@@ -142,6 +142,14 @@ class HomeAssistant:
         """The entities there are, and by what some of them can be chosen."""
         return await self._command({"type": "psm_reloader/choices"})
 
+    async def usage(self, *, disk: bool) -> dict[str, Any] | None:
+        """What each extension takes of the machine. None without a helper that measures it."""
+        try:
+            return await self._command({"type": "psm_reloader/usage", "disk": disk})
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not read what extensions use: %s", err)
+            return None
+
     async def access_history(self) -> list[dict[str, Any]]:
         """When what an extension may do has changed, and by whom."""
         return await self._command({"type": "psm_reloader/history"})

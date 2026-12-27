@@ -18,6 +18,7 @@ from .hosts import Hosts
 from .installer import Installer
 from .repos import RepositoryStore
 from .updater import Updater
+from .usage import Usage
 from .vault import Vault
 
 SETTINGS: web.AppKey[Settings] = web.AppKey("settings", Settings)
@@ -35,3 +36,4 @@ CERTIFICATES: web.AppKey[Certificates] = web.AppKey("certificates", Certificates
 HACS: web.AppKey[Hacs] = web.AppKey("hacs", Hacs)
 AI: web.AppKey[Reviews] = web.AppKey("ai", Reviews)
 AHEAD: web.AppKey[Ahead] = web.AppKey("ahead", Ahead)
+USAGE: web.AppKey[Usage] = web.AppKey("usage", Usage)

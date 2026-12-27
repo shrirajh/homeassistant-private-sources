@@ -62,10 +62,15 @@ integration. The add-on puts an integration's code into `psm_isolated/<domain>/`
   copies share that memory until they change it, so another one costs 20 to 100 MB and not 150.
 - `confine.py` runs between the copying and the integration's first line. The process gets namespaces of
   its own for mounts, processes and shared memory. Files are read-only except for its own places,
-  credentials are covered by something empty, and only a few harmless devices are there. It keeps four
+  credentials are covered by something empty, and only a few harmless devices are there. `/tmp`,
+  `/var/tmp` and `/dev/shm` are its own. It keeps four
   capabilities, for files of other owners and for low port numbers, and gives up all others for good. A filter refuses
   system calls that nothing ordinary makes, such as `ptrace`, `mount`, `bpf`, `io_uring_setup` and new
   namespaces.
+- `rooms.py` makes a folder for each process, which has its `/tmp`, its home, its web socket, and what
+  covers the things that it does not see. The process can write to the first three and not to the last,
+  and the folder goes with it. If Home Assistant is ended all of a sudden, the next start cleans up.
+- If any of this fails, the integration is not started.
 - `network.py` puts it into a control group. Small BPF programs in the kernel look up the address of
   each connection and packet in a table. `names.py` answers all lookups of names, and only then opens
   the addresses of a name that is allowed.
@@ -122,8 +127,9 @@ What it does not do, and what is done about it. Where the right side says "nothi
 | All processes share one Linux kernel. A mistake in the kernel can be a way out. | Fewer ways to get at the kernel: hardly any capabilities, no way to get more, no new namespaces, and a filter on system calls. It is no virtual machine. |
 | The gate is Python code that people have written. A function on the list may do more than somebody saw, or a rule may have a gap. | Refused unless listed. Rules go by plain values, look at every argument, and hand on what was looked at. Calls that could not be followed are shown to whoever reviews them, and do not count as harmless. |
 | Code behind an entry of the list can change with a new Home Assistant. It goes on working then, or every update would stop integrations. | The Settings tab says how many have changed. The list is compared each week with the coming versions, and [new versions are looked through](porthole.md#new-versions-of-home-assistant) before you install them. What is new is refused. |
-| It needs what Home Assistant OS allows its container. On other systems some of it may not be there. | Each part is tried when the process starts, and the page says what does not hold. If the network cannot be limited although it is meant to be, the integration does not start. |
-| There is no limit on processor time, memory or disk space. | One that does not answer is ended. If memory runs out, these processes are the first to go, before Home Assistant. Nothing keeps one from filling the disk. |
+| It needs what Home Assistant OS allows its container. On other systems some of it may not be there. | Then the integration does not start. You can allow it to run without protection, one by one, and its page says what does not hold it. |
+| There is no limit on processor time, memory or disk space, but for 64 MB in `/dev/shm`. | All three are measured, and you are told if one takes more than it usually does. One that does not answer is ended. If memory runs out, these processes are the first to go, before Home Assistant. Nothing keeps one from filling the disk. |
+| What it has in `/tmp` is on the disk, and not encrypted. | Nobody else sees it, and it is deleted with the process. |
 
 ### What has been allowed
 

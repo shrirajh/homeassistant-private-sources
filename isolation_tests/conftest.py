@@ -29,6 +29,9 @@ OPEN = {
     "network": {"internet": "all", "lan": "all"},
     "permissions": ["scripts", "assistant", "notify", "mqtt"], "see": _ALL, "control": _ALL,
 }  # fmt: skip
+if os.geteuid() != 0:
+    # Without the rights there is nothing to hold it with, and most tests are not about that.
+    OPEN["permissions"].append("unheld")
 
 
 def opened(access: dict | None = None) -> dict:
@@ -113,7 +116,9 @@ async def main():""",
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=room / "guest.crt")
     context.verify_mode = ssl.CERT_REQUIRED
     context.load_cert_chain(room / "host.crt", room / "host.key")
-    return context.wrap_socket(plain, server_side=True), process
+    sealed = context.wrap_socket(plain, server_side=True)
+    shutil.rmtree(room)
+    return sealed, process
 
 
 async def until(true, within: float = 30.0) -> None:

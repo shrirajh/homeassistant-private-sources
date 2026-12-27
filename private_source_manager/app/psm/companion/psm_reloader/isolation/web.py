@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import secrets
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +19,7 @@ from aiohttp import web
 
 from .addresses import asked_with, content_type, headers, is_taken
 from .parts import part
+from .rooms import the_socket
 
 #: Between the two servers only. Taken out of whatever comes from outside.
 _SECRET: Final = "X-PSM-Secret"  # noqa: S105 - the name of the header
@@ -46,6 +48,7 @@ class Front:
         self.secret = secrets.token_hex(32)
         self._routes: set[tuple[str, str]] = set()
         self._session: aiohttp.ClientSession | None = None
+        self._socket: int | None = None
 
     @property
     def paths(self) -> set[str]:
@@ -61,11 +64,19 @@ class Front:
         session, self._session = self._session, None
         if session is not None:
             self._hass.async_create_task(session.close())
+        socket, self._socket = self._socket, None
+        if socket is not None:
+            os.close(socket)
 
     def _through(self) -> aiohttp.ClientSession:
         if self._session is None:
+            try:
+                self._socket = the_socket(self._path)
+            except OSError as err:
+                raise aiohttp.ClientConnectionError(str(err)) from err
             self._session = aiohttp.ClientSession(
-                connector=aiohttp.UnixConnector(self._path), auto_decompress=False,
+                connector=aiohttp.UnixConnector(f"/proc/self/fd/{self._socket}"),
+                auto_decompress=False,
                 timeout=aiohttp.ClientTimeout(total=None, connect=5),
             )  # fmt: skip
         return self._session

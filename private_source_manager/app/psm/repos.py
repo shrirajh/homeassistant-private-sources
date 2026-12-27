@@ -1024,6 +1024,10 @@ class RepositoryStore:
                     return name.strip()[:80]
         return repo.name
 
+    def names(self) -> dict[str, str]:
+        """Of all integrations that are here, by what Home Assistant calls each."""
+        return {d: self.title(repo) for repo in self.list() for d in self.domains(repo.id)}
+
     def domains(self, repo_id: str) -> list[str]:
         """The integrations of an installed repository."""
         there = self._targets.ha_config_dir / "custom_components"

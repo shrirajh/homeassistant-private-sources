@@ -34,6 +34,7 @@ _WORDS: Final = {
     "dbus": "use services of the system underneath",
     "bluetooth_adapter": "use the Bluetooth adapter directly",
     "raw_network": "send and read raw network packets",
+    "unheld": "run although the system cannot hold it to its permissions",
     "scripts": "start all scripts and automations",
     "assistant": "use the assistant, voice and AI",
     "notify": "send notifications",

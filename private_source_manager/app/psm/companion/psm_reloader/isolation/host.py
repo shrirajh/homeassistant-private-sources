@@ -24,18 +24,20 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from . import access as allowed
-from . import compared, doings, media, network, parts, rules
+from . import compared, doings, media, network, parts, rules, usage
+from .confine import NotHeld
 from .files import Files
 from .handed import Handed
 from .link import GuestLost, Link, _find
 from .machines import Machine, MachineError, Machines, RemoteWorker
 from .machines import async_worker as async_remote_worker
 from .names import Names, servers
-from .nursery import Nursery, NurseryError, Worker, memory
+from .nursery import Nursery, NurseryError, Worker
 from .objects import Reach, Refusals, integration_in, kinds
 from .packages import PATIENCE, Packages, constraints
 from .packages import limits as limits_to_install
 from .radio import Radio
+from .rooms import Room
 from .shared import STORED, importable, kept_by, read_again, teach, together
 from .stand_in import code_of, requirements
 from .web import Front
@@ -127,7 +129,8 @@ class Extension:
         self.hass, self.domain, self.code = hass, domain, code
         self._front: Front | None = None
         self._signals = _Signals(hass, self)
-        self._room: tempfile.TemporaryDirectory | None = None
+        #: Of the process that there is now. See ``rooms``.
+        self._room: Room | None = None
         #: Answers its name lookups, if it may not reach everything.
         self.names: Names | None = None
         self._names_for: dict[str, Any] = {}
@@ -231,7 +234,7 @@ class Extension:
             self.hass, lambda: self._front.paths if self._front is not None else set(),
             self._made, self.uses,
             None if self.machine or process.missing else Handed(
-                self.hass, self.domain, self.access, self._make_room()),
+                self.hass, self.domain, self.access, self._room.path),
         )  # fmt: skip
         link = Link(
             ours, host=True, policy=reach, deadline=self._deadline,
@@ -362,7 +365,7 @@ class Extension:
             return {**process.state(), "refused": refused, "packages": process.installed}
         table = process.table if process is not None else None
         return {
-            "memory": memory(process.pid) if process is not None else None,
+            "memory": (usage.of(process.pid) or {}).get("memory") if process is not None else None,
             "refused": refused,
             "packages": self.installed,
             "turned_away": {
@@ -370,6 +373,23 @@ class Extension:
                 "addresses": sorted(set(table.turned_away())) if table is not None else [],
             },
         }
+
+    def usage(self, disk: bool) -> dict[str, Any]:
+        """What it takes of the machine that it runs on. Not on the loop either."""
+        process = self.process
+        if isinstance(process, RemoteWorker):
+            return process.usage(disk)
+        found = usage.of(process.pid) if process is not None else None
+        if not disk:
+            return found or {}
+        kept = Path(self.hass.config.path(".storage"))
+        folders = [self.code, Packages(self.domain, []).folder,
+                   *([Path(self._room.path)] if self._room is not None else [])]  # fmt: skip
+        its = usage.size(folders)
+        for path in (kept / self.domain, *kept.glob(f"{self.domain}.*")):
+            with contextlib.suppress(OSError):
+                its["disk"] += path.stat().st_size
+        return {**(found or {}), **its}
 
     async def _async_packages(self) -> str:
         """The folder with those that it asks for. They are put there first, if need be."""
@@ -385,7 +405,7 @@ class Extension:
             return str(packages.folder)
         _LOGGER.info("Installing for %s: %s", self.domain, ", ".join(packages.missing))
         await run(packages.begin)
-        room, names, reach = await run(self._make_room), None, None
+        room, names, reach = await run(Room), None, None  # and not the one it will run in
         if network.rules(self.access.get("network") or {}) is not None:
             # It has to come from somewhere, and need not know anything of the house.
             names = Names(_FROM_OUTSIDE, lambda _address, _to: None)
@@ -394,8 +414,9 @@ class Extension:
         try:
             with tempfile.TemporaryFile() as says, open(os.devnull) as nothing:
                 worker = await _nursery_of(self.hass).async_worker(
-                    nothing.fileno(), says.fileno(), domain=self.domain, code=self.code, room=room,
-                    limits=limits_to_install(packages.folder), reach=reach, environment={},
+                    nothing.fileno(), says.fileno(), domain=self.domain, code=self.code,
+                    room=room.path, reach=reach, environment={},
+                    limits=limits_to_install(packages.folder, "unheld" in self._permissions),
                     wanted=[], packages=str(packages.folder),
                     install={"requirements": packages.missing, "folder": str(packages.folder),
                              "constraints": str(constraints()), "read": packages.read},
@@ -409,9 +430,12 @@ class Extension:
                     raise GuestLost(f"The packages of {self.domain} could not be installed: {why}")
         except NurseryError as err:
             raise GuestLost(f"The packages of {self.domain} could not be installed: {err}") from err
+        except NotHeld as err:
+            raise self._not_held(err) from err
         finally:
             if names is not None:
                 names.close()
+            await run(room.close)
         await run(packages.done)
         self.installed = await run(packages.installed)
         return str(packages.folder)
@@ -421,11 +445,12 @@ class Extension:
         ours, theirs = socket.socketpair()
 
         def prepare() -> tuple[dict, dict[str, str]]:
-            room = self._make_room()
+            room = self._new_room()
             own = str(self.code / "custom_components" / self.domain)
             config = self.hass.config.config_dir
             allowed.settle_folder(self.access, config, self.domain)
             limits = allowed.limits(self.access, self.hass.config.config_dir, self.domain, own)
+            limits |= {"reads": [packages], "siblings": [[str(Path(packages).parent), packages]]}
             self._says = tempfile.TemporaryFile()  # noqa: SIM115 - as long as the process
             return limits, allowed.environment(self.access) | self._environment(Path(room))
 
@@ -435,10 +460,14 @@ class Extension:
             with theirs:
                 return ours, await _nursery_of(self.hass).async_worker(
                     theirs.fileno(), self._says.fileno(), domain=self.domain, code=self.code,
-                    room=self._room.name, limits=limits, reach=reach, environment=environment,
+                    room=self._room.path, limits=limits, reach=reach, environment=environment,
                     packages=packages,
                     wanted=[*self._remote, *allowed.remote(self.access)],
                 )  # fmt: skip
+        except NotHeld as err:
+            ours.close()
+            self._says.close()
+            raise self._not_held(err) from err
         except NurseryError as err:
             ours.close()
             self._says.close()
@@ -451,7 +480,7 @@ class Extension:
         def find() -> tuple[Machine, str, list[str], dict[str, Any]]:
             config = Path(self.hass.config.config_dir)
             known = allowed.secrets(self.access, config)
-            return Machines(config).get(machine), self._make_room(), self._authorities(), known
+            return Machines(config).get(machine), self._new_room(), self._authorities(), known
 
         self._says = None
         self._answer_no_more()
@@ -470,14 +499,27 @@ class Extension:
             raise GuestLost(f"{self.domain} could not be started: {err}") from err
         return connection, worker, web_at
 
-    def _make_room(self) -> str:
-        if self._room is None:
-            self._room = tempfile.TemporaryDirectory(prefix="psm-")
-        return self._room.name
+    @property
+    def _permissions(self) -> tuple[str, ...]:
+        return tuple(self.access.get("permissions") or ())
+
+    def _new_room(self) -> str:
+        """For the process that is to be started. In a thread."""
+        if self._room is not None:  # of one that never came to be
+            self._room.close()
+        self._room = Room()
+        return self._room.path
+
+    def _not_held(self, err: NotHeld) -> GuestLost:
+        """It does not start, and somebody can allow that it does all the same."""
+        self.refusals.clear()
+        self.refusals.add(f"running although {'; '.join(err.missing)}", {"permission": "unheld"})
+        self.ended = {"why": str(err), "at": time.time()}
+        return GuestLost(f"{self.domain} was not started. {err}")
 
     def _web(self, there: str | None) -> tuple[Front, str]:
         """Where this process is to listen. In a directory that nobody else may look into."""
-        path = f"{self._room.name}/{self.process.pid}"
+        path = f"{self._room.path}/run/{self.process.pid}"
         if there is not None:
             path = str(self.process.tunnel.path)
         if self._front is None:
@@ -604,8 +646,9 @@ class Extension:
                 # something else, they are called for nothing, and find that out (objects.py).
                 undone[:] = [f for f in undone if getattr(f, "_psm_link", None) is not link]
         if process is not None:
+            room, self._room = self._room, None
             ending = self.hass.async_create_background_task(
-                self._end(process, says, why, self.stopping), f"psm-end-{self.domain}"
+                self._end(process, says, why, self.stopping, room), f"psm-end-{self.domain}"
             )
             self._ending.add(ending)
             ending.add_done_callback(self._ending.discard)
@@ -639,8 +682,17 @@ class Extension:
             if entry is not None and entry.state is ConfigEntryState.LOADED and not self.stopping:
                 self.hass.config_entries.async_schedule_reload(ident)
 
-    async def _end(self, worker: Worker, says: Any, why: str, wanted: bool) -> None:
-        """Kill it, having asked what it was doing."""
+    async def _end(
+        self, worker: Worker, says: Any, why: str, wanted: bool, room: Room | None
+    ) -> None:
+        """Kill it, having asked what it was doing. What it had in passing goes with it."""
+        try:
+            await self._kill(worker, says, why, wanted)
+        finally:
+            if room is not None:
+                await self.hass.async_add_executor_job(room.close)
+
+    async def _kill(self, worker: Worker, says: Any, why: str, wanted: bool) -> None:
 
         def kill() -> None:
             if not wanted and not worker.ended():
@@ -705,7 +757,8 @@ class Extension:
         if self._ending:
             await asyncio.wait(self._ending)
         if self._room is not None:
-            await self.hass.async_add_executor_job(self._room.cleanup)
+            room, self._room = self._room, None
+            await self.hass.async_add_executor_job(room.close)
         _extensions.pop(self.domain, None)
         global _nursery
         if not _extensions and _nursery is not None:

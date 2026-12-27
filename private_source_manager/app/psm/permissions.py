@@ -80,6 +80,12 @@ ALL: Final = (
         "for.", "names", "calls",
     ),
     Permission(
+        "unheld", "all", "Run without protection",
+        "Only counts where the system cannot hold it to its permissions. It does not start there "
+        "otherwise",
+        "Its files, devices and connections are not limited then, whatever it says here.",
+    ),
+    Permission(
         "control", "home", "Control entities", "Switch, set, open, lock, rename",
         kind="entities",
     ),

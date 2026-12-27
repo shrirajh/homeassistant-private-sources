@@ -159,8 +159,9 @@ class Installer:
         try:
             for root in plan.swap_roots:
                 root.parent.mkdir(parents=True, exist_ok=True)
-                staging = root.parent / f".psm-new-{uuid4().hex}"
-                trees.append((root, staging, root.parent / f".psm-old-{uuid4().hex}"))
+                # By these names it is known what they are, if this is interrupted (leftovers.py).
+                staging = root.parent / f".psm-new-{root.name}-{uuid4().hex}"
+                trees.append((root, staging, root.parent / f".psm-old-{root.name}-{uuid4().hex}"))
                 for source, dest in plan.files:
                     if dest.is_relative_to(root):
                         target = staging / dest.relative_to(root)

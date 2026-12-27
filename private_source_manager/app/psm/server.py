@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import __version__, api, certificates
+from . import __version__, api, certificates, leftovers
 from .ahead import Ahead
 from .ai import Reviews
 from .certificates import Certificates
@@ -31,6 +31,7 @@ from .context import (
     REPOS,
     SETTINGS,
     UPDATER,
+    USAGE,
     VAULT,
 )
 from .credentials import CredentialStore
@@ -46,6 +47,7 @@ from .keystore import LocalKeystore
 from .repos import RepositoryStore
 from .review import Reviewer
 from .updater import Updater
+from .usage import Usage
 from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,6 +107,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     vault.start()
 
     targets = Targets(ha_config_dir=settings.ha_config_dir, addons_dir=settings.addons_dir)
+    await asyncio.to_thread(leftovers.sweep, db, settings.cache_dir, targets)
     credentials = CredentialStore(db, vault)
     git = Git(settings.cache_dir, settings.known_hosts_path)
     hass = HomeAssistant(settings.supervisor_token)
@@ -134,6 +137,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[HACS] = Hacs(settings.ha_config_dir, repos, hass)
     app[AI] = ai
     app[AHEAD] = ahead = Ahead(db, git, hass, ai, settings.cache_dir)
+    app[USAGE] = usage = Usage(db, hass, repos.names)
 
     background: list[asyncio.Task[None]] = [asyncio.create_task(ai.go_on())]
     if settings.auto_lock_minutes > 0:
@@ -143,6 +147,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     if hass.available:
         background.append(asyncio.create_task(helper.watch()))
         background.append(asyncio.create_task(ahead.watch()))
+        background.append(asyncio.create_task(usage.watch()))
 
     yield
 

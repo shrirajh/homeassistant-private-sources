@@ -192,11 +192,11 @@ class AddOn:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(path, target)
         if isolated:
-            write_settings(
-                self.targets, "tryout",
-                # Whoever is not root cannot close the network, and then nothing starts.
-                opened(access) if open_ else {"network": OPEN["network"], **(access or {})}, machine,
-            )  # fmt: skip
+            # Whoever is not root cannot close the network, and then nothing starts.
+            may = opened(access) if open_ else {"network": OPEN["network"], **(access or {})}
+            if os.geteuid() != 0:  # nor can anything else be held, and nothing starts then either
+                may["permissions"] = [*may.get("permissions", ()), "unheld"]
+            write_settings(self.targets, "tryout", may, machine)
         else:
             shutil.rmtree(self.config / "psm_isolated" / "tryout", ignore_errors=True)
 

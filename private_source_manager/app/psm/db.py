@@ -131,6 +131,19 @@ CREATE TABLE IF NOT EXISTS ai_units (
     at      TEXT NOT NULL
 );
 
+-- What each extension took of the machine, by its domain: processor time as a share of one
+-- processor in percent, and bytes. ``span`` is how many seconds one of these is about.
+CREATE TABLE IF NOT EXISTS usage (
+    domain   TEXT NOT NULL,
+    span     INTEGER NOT NULL,
+    at       INTEGER NOT NULL,
+    times    INTEGER NOT NULL,
+    cpu      REAL,
+    memory   INTEGER,
+    disk     INTEGER,
+    PRIMARY KEY (domain, span, at)
+) WITHOUT ROWID;
+
 -- What is different in the version that Home Assistant or its operating system is offered, and how
 -- far a model is with it. The last one of each is kept.
 CREATE TABLE IF NOT EXISTS ahead (

@@ -15,6 +15,8 @@ import homeassistant
 
 from .objects import Refusals
 
+#: How files begin that are being written. What is left of them after a crash is taken away.
+UNFINISHED: Final = ".psm-writing-"
 #: Of Home Assistant itself, and not named after one of its integrations.
 _CORES: Final = frozenset({"auth", "auth_module", "auth_provider", "core", "homeassistant"})
 
@@ -67,7 +69,7 @@ class Files:
             path = self._path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             # Always as a whole, or it would be neither the old nor the new after a power cut.
-            fresh, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+            fresh, name = tempfile.mkstemp(dir=path.parent, prefix=UNFINISHED)
             try:
                 with open(fresh, mode, encoding=None if "b" in mode else "utf-8") as file:
                     file.write(data)

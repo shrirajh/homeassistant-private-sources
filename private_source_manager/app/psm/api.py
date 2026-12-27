@@ -27,6 +27,7 @@ from .context import (
     REPOS,
     SETTINGS,
     UPDATER,
+    USAGE,
     VAULT,
 )
 from .credentials import CredentialInUse, CredentialKind, UnknownCredential
@@ -50,6 +51,7 @@ from .repos import AsksForMore, Repo, RepositoryError, RepositoryStore, TooYoung
 from .review import FLAGS, Review
 from .sources import Place
 from .sshkeys import InvalidKeyMaterial
+from .usage import RANGES
 from .vault import (
     InvalidPassphrase,
     PassphraseAlreadySet,
@@ -597,6 +599,21 @@ async def ai_models(request: web.Request) -> web.Response:
     return web.json_response({"url": url, "models": sorted(await request.app[AI].models(url, key))})
 
 
+async def usage_about(request: web.Request) -> web.Response:
+    """What each extension takes of the machine now, and whether that is as usual."""
+    said, names = request.app[USAGE].about(), request.app[REPOS].names()
+    for domain, one in said["extensions"].items():
+        one["name"] = names.get(domain, domain)
+    return web.json_response(said)
+
+
+async def usage_over(request: web.Request) -> web.Response:
+    range_ = request.query.get("range", "week")
+    if range_ not in RANGES:
+        raise ApiError(400, f"range must be one of {', '.join(RANGES)}")
+    return web.json_response(request.app[USAGE].over(request.match_info["domain"], range_))
+
+
 async def ahead_about(request: web.Request) -> web.Response:
     """New versions of Home Assistant and its operating system, and how far it is with each."""
     ahead = request.app[AHEAD]
@@ -779,11 +796,14 @@ async def uninstall_repo(request: web.Request) -> web.Response:
 
 async def delete_repo(request: web.Request) -> web.Response:
     force, entries = (request.query.get(k) in ("1", "true", "yes") for k in ("force", "entries"))
+    domains = request.app[REPOS].domains(request.match_info["rid"])
     result = await request.app[REPOS].delete(
         request.match_info["rid"], force=force, entries=entries
     )
     if result.clean:
         await request.app[AI].forget(request.match_info["rid"])
+        for domain in domains:
+            request.app[USAGE].forget(domain)
     return web.json_response(
         {"deleted": result.clean, "modified": result.modified},
         status=200 if result.clean else 409,
@@ -997,6 +1017,8 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/repos/{rid}/ai", ai_review)
     app.router.add_post("/api/repos/{rid}/ai", begin_ai_review)
     app.router.add_post("/api/repos/{rid}/ai/pause", pause_ai_review)
+    app.router.add_get("/api/usage", usage_about)
+    app.router.add_get("/api/usage/{domain}", usage_over)
     app.router.add_get("/api/ahead", ahead_about)
     app.router.add_put("/api/ahead", put_ahead_settings)
     app.router.add_get("/api/ahead/{what}", ahead_details)

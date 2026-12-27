@@ -29,14 +29,16 @@ import ssl
 import struct
 import sys
 import tarfile
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 from . import access as allowed
-from . import confine, gate, network, nursery
+from . import confine, gate, network, nursery, usage
 from .packages import Packages, install_apart
+from .rooms import furnish, the_socket
 
 PORT: Final = 8127
 #: Of what is said here before the link takes over. Goes up when that changes.
@@ -145,6 +147,8 @@ class _Kept:
 class Agent:
     def __init__(self, data: Path, port: int, ready: Any = None) -> None:
         self._data, self._port, self._ready = data, port, ready
+        which = hashlib.sha256(str(data).encode()).hexdigest()[:12]
+        self._rooms = Path(tempfile.gettempdir(), f"psm-rooms-{which}")
         make_identity(data, "agent")
         #: Visitors that have not said yet what they are: where they say it, their connection,
         #: and their process.
@@ -187,6 +191,8 @@ class Agent:
 
     def run(self) -> None:
         signal.signal(signal.SIGTERM, self._stop)
+        self._clean_up()  # after an earlier one of us that had no time to
+        self._rooms.mkdir(mode=0o700)  # and if there is something else by that name, not at all
         listening = socket.create_server(("", self._port), backlog=32)
         self._port = listening.getsockname()[1]
         self._introduce()
@@ -243,13 +249,19 @@ class Agent:
                                   lambda: None)  # fmt: skip
 
     def _stop(self, *_: Any) -> None:
-        """None of them is to go on with nobody looking after it."""
+        """None of them is to go on with nobody looking after it, or to begin now."""
+        for _told, _connection, visitor in self._arriving.values():
+            with contextlib.suppress(OSError):
+                os.kill(visitor, signal.SIGKILL)
+                os.waitpid(visitor, 0)
         for worker in self._workers:
             with contextlib.suppress(OSError):
                 confine.send_signal(worker.held, signal.SIGKILL)
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(worker.pid, 0)
             if worker.gate is not None:
-                os.waitpid(worker.pid, 0)  # or their group is not empty
-                gate.end(*worker.gate)
+                gate.end(*worker.gate)  # whose group is empty now
+        self._clean_up()
         os._exit(0)
 
     def _see_off(self, worker: _Kept) -> None:
@@ -259,6 +271,11 @@ class Agent:
         if worker.gate is not None:
             gate.end(*worker.gate)
         shutil.rmtree(self._kept(worker.name), ignore_errors=True)
+        # Its last words stay until somebody asks for them. Nothing else does.
+        for name in ("run", "tmp", "home", "packages"):
+            shutil.rmtree(self._room(worker.name) / name, ignore_errors=True)
+        if not any(_domain(w.name) == _domain(worker.name) for w in self._workers):
+            self._take_secrets(_domain(worker.name))
         # We have the connection open as well, and it is over when both of us are done with it.
         with contextlib.suppress(OSError):
             worker.connection.shutdown(socket.SHUT_RDWR)
@@ -266,6 +283,17 @@ class Agent:
         (self._data / "ended").mkdir(exist_ok=True)
         code = os.waitstatus_to_exitcode(status)
         (self._data / "ended" / str(worker.pid)).write_text(str(code))
+
+    def _clean_up(self) -> None:
+        """While nobody runs."""
+        for left in (self._rooms, *(self._data / n for n in ("kept", "ended"))):
+            shutil.rmtree(left, ignore_errors=True)
+        for own in (self._data / "extensions").glob("*"):
+            self._take_secrets(own.name)
+
+    def _take_secrets(self, domain: str) -> None:
+        """What it may know of those of the house is sent along with each start."""
+        (self._data / "extensions" / domain / "config" / "secrets.yaml").unlink(missing_ok=True)
 
     def _welcome(self, listening: socket.socket) -> None:
         connection, address = listening.accept()
@@ -322,7 +350,8 @@ class Agent:
                 raise
         else:
             {"about": self._about, "web": self._web, "ended": self._ended, "state": self._state,
-             "update": self._update}[do](visitor, more, **what)  # fmt: skip
+             "usage": self._usage, "update": self._update,
+             "forget": self._forget}[do](visitor, more, **what)  # fmt: skip
         with contextlib.suppress(OSError, ValueError):  # it may be closed already
             visitor.unwrap()
         os._exit(0)
@@ -357,14 +386,34 @@ class Agent:
     def _web(self, visitor: ssl.SSLSocket, _more: bytes, *, name: str) -> None:
         """From Home Assistant's page to the web server of an extension, and back."""
         inside = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        inside.connect(str(self._room(name) / "web"))
+        inside.connect(f"/proc/self/fd/{the_socket(str(self._room(name) / 'run/web'))}")
         send(visitor, {})
         asyncio.run(splice(visitor, inside))
 
     def _state(self, visitor: ssl.SSLSocket, _more: bytes, *, name: str, pid: int) -> None:
         """How one is doing."""
         turned_away = gate.ask(self._kept(name, "gate"))
-        send(visitor, {"memory": nursery.memory(pid), "turned_away": turned_away})
+        memory = (usage.of(pid) or {}).get("memory")
+        send(visitor, {"memory": memory, "turned_away": turned_away})
+
+    def _usage(
+        self, visitor: ssl.SSLSocket, _more: bytes, *, name: str, pid: int, disk: bool
+    ) -> None:
+        """What one takes of this machine."""
+        found = usage.of(pid) or {}
+        if disk:
+            room, domain = self._room(name), _domain(name)
+            found |= usage.size([self._data / "extensions" / domain,
+                                 self._data / "packages" / domain, room])  # fmt: skip
+        send(visitor, found)
+
+    def _forget(self, visitor: ssl.SSLSocket, _more: bytes, *, domain: str) -> None:
+        """It has been removed at home, and its files go here as well."""
+        if not domain.isidentifier():
+            raise ValueError("not a domain")
+        shutil.rmtree(self._data / "extensions" / domain, ignore_errors=True)
+        Packages(domain, [], self._data / "packages").forget()
+        send(visitor, {})
 
     def _ended(self, visitor: ssl.SSLSocket, _more: bytes, *, name: str, pid: int) -> None:
         """What became of one."""
@@ -383,8 +432,9 @@ class Agent:
         send(visitor, {"code": code, "words": words.decode("utf-8", "replace")})
 
     def _room(self, name: str) -> Path:
-        """Where it may write."""
-        return self._data / "rooms" / _checked(name)
+        """What passes through (see ``rooms``). Among what everybody has there, of which each of
+        them has its own, so that nobody sees that of others."""
+        return self._rooms / _checked(name)
 
     def _kept(self, name: str, *what: str) -> Path:
         """What is about it, and none of its business."""
@@ -409,7 +459,8 @@ class Agent:
             return
         name = f"{domain.replace('_', '-')}-{secrets.token_hex(4)}"
         room = self._room(name)
-        room.mkdir(parents=True)
+        room.mkdir()  # and not the folder above it, which goes when the agent does
+        furnish(str(room))
         said = os.open(room / "said", os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
         own = self._data / "extensions" / domain
         inside = Path("psm_isolated") / domain
@@ -458,13 +509,15 @@ class Agent:
         if limits.pop("folder", None):  # it has one of its own as it is
             limits["alone_in"] = config
         limits["hidden"] += [str(self._data / n) for n in _OURS]
-        limits["hidden"] += [str(p) for p in own.parent.iterdir() if p != own]
+        limits["siblings"] = [[str(p.parent), str(p)] for p in (own, packages.folder)]
+        limits["reads"] = [str(packages.folder)]
         self._kept(name, "limits").write_text(json.dumps({"room": str(room), "limits": limits}))
         environment = _trusting(room, authorities or [])
         missing = confine.confine(str(room), limits, apart=True)
         os.environ.update(environment, TZ=time_zone)
         time.tzset()
-        send(visitor, {"name": name, "pid": pid, "missing": missing, "web": str(room / "web"),
+        send(visitor, {"name": name, "pid": pid, "missing": missing,
+                       "web": str(room / "run/web"),
                        "installed": packages.installed()})  # fmt: skip
         visitor.settimeout(None)
         sys.path.insert(0, str(packages.folder))
@@ -498,6 +551,11 @@ class Agent:
 
 #: In the folder with the data, what is no extension's business.
 _OURS: Final = ("agent.key", "pairing", "ended", "kept")
+
+
+def _domain(name: str) -> str:
+    """Whose process it is."""
+    return name.rpartition("-")[0].replace("-", "_")
 
 
 def _checked(name: str) -> str:

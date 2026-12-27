@@ -7,6 +7,8 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Final
@@ -14,9 +16,10 @@ from typing import Any, Final
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from . import agent, host
+from . import agent, files, host, rooms
 from .history import History
 from .machines import Machine, MachineError, Machines
+from .packages import Packages
 from .parts import part
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +61,7 @@ class Manager:
         def there() -> list[str]:
             return [p.parent.name for p in self._folder.glob(f"*/{SETTINGS}")]
 
+        await self._hass.async_add_executor_job(self._sweep)
         with part("history"):
             history = History(self._hass)
             await history.async_load()
@@ -149,8 +153,26 @@ class Manager:
         """It has been removed."""
         if (extension := self.extensions.pop(domain, None)) is not None:
             await extension.async_stop()
+            await self._hass.async_add_executor_job(self._clean_up_after, domain, extension.machine)
             with part("history"):
                 await self._async_left(domain)
+
+    def _clean_up_after(self, domain: str, machine: str | None) -> None:
+        Packages(domain, []).forget()
+        if machine is not None:
+            try:
+                self.machines.left_by(domain, machine)
+            except MachineError as err:
+                _LOGGER.warning("The files of %s are still on %s: %s", domain, machine, err)
+
+    def _sweep(self) -> None:
+        """What an earlier Home Assistant did not get to, if it was ended all of a sudden."""
+        rooms.sweep()
+        for left in self._folder.glob("*/handed/*"):
+            shutil.rmtree(left, ignore_errors=True)
+        for left in Path(self._hass.config.path(".storage")).glob(f"{files.UNFINISHED}*"):
+            with contextlib.suppress(OSError):
+                left.unlink()
 
     async def _async_stop(self, _event: Any) -> None:
         # They have been told of this as well, and may still be closing what they have open.
@@ -190,6 +212,23 @@ class Manager:
             with contextlib.suppress(network.NoURLAvailableError):
                 return network.get_url(self._hass, allow_cloud=False, prefer_external=False)
         return None
+
+    async def async_usage(self, disk: bool) -> dict[str, Any]:
+        """What each takes of its machine, and what this one has. ``disk`` takes longer."""
+
+        def look() -> dict[str, Any]:
+            room = shutil.disk_usage(self._hass.config.config_dir)
+            return {
+                "processors": os.cpu_count() or 1, "free": room.free, "disk": room.total,
+                "memory": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+                "extensions": {
+                    domain: {"machine": one.machine, "running": one.runtime is not None,
+                             **one.usage(disk)}
+                    for domain, one in list(self.extensions.items())
+                },
+            }  # fmt: skip
+
+        return await self._hass.async_add_executor_job(look)
 
     async def async_about(self) -> dict[str, dict[str, Any]]:
         """For the add-on's page."""

@@ -85,6 +85,7 @@ def limits(access: dict[str, Any], config: str, domain: str, own: str) -> dict[s
         shown += [[path, write] for path, write in _by_hand(Path(config), domain)
                   if path not in {p for p, _ in shown}]  # fmt: skip
     found["shown"] = shown
+    found["unheld"] = _has(access, "unheld")
     if _has(access, "dbus") or _has(access, "bluetooth_adapter"):
         found["hidden"].remove("/run/dbus")
     if _has(access, "raw_network") or _has(access, "bluetooth_adapter"):

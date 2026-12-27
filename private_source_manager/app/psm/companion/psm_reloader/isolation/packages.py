@@ -67,9 +67,17 @@ class Packages:
     def installed(self) -> dict[str, str]:
         """What came of it, by name and version: with all that came along."""
         try:
-            return json.loads((self.folder / INSTALLED).read_text("utf-8"))
-        except (OSError, ValueError):
+            # Code of others has been at work in there, and may have left a link to something.
+            with open(os.open(self.folder / INSTALLED, os.O_RDONLY | os.O_NOFOLLOW)) as file:
+                found = json.load(file)
+            return {str(k): str(v) for k, v in found.items()}
+        except (OSError, ValueError, AttributeError):
             return {}
+
+    def forget(self) -> None:
+        """The extension has been removed."""
+        shutil.rmtree(self.folder, ignore_errors=True)
+        self._listed.unlink(missing_ok=True)
 
     def begin(self) -> None:
         shutil.rmtree(self.folder, ignore_errors=True)
@@ -94,12 +102,13 @@ def _is_there(requirement: str) -> bool:
     return is_installed(requirement)
 
 
-def limits(folder: Path) -> dict[str, Any]:
+def limits(folder: Path, unheld: bool = False) -> dict[str, Any]:
     """What the process that does it may touch: that folder, and nothing that is anybody's."""
     found = confine.usual("/nonexistent", "nobody", "/nonexistent")
     return {
         **{name: [] for name in ("orders", "own", "readonly", "secrets")},
         "config": None, "place": "/nonexistent", "writable": [str(folder)], "devices": [],
+        "unheld": unheld, "siblings": [[str(folder.parent), str(folder)]],
         "keep": ["chown", "dac_override", "fowner"],
         "hidden": [*found["hidden"], "/backup", "/config", "/data", "/homeassistant", "/media",
                    "/share", "/ssl", "/addon_configs"],

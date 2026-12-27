@@ -13,7 +13,8 @@ browser of whoever looks at it, with their rights.
 
 Runs in the new process, between the fork and the extension's first line, with nothing imported that
 would not be there anyway. It needs to be root with ``CAP_SYS_ADMIN``, as Home Assistant is in its
-container on Home Assistant OS. Where it is not, it does what it can and says what is missing."""
+container on Home Assistant OS. Where it is not, the extension does not start, unless somebody has
+allowed that."""
 
 from __future__ import annotations
 
@@ -30,6 +31,15 @@ from pathlib import Path
 from typing import Any, Final
 
 _libc = ctypes.CDLL(None, use_errno=True)
+
+
+class NotHeld(RuntimeError):
+    """The system does not keep it from everything that it should. ``missing`` is from what."""
+
+    def __init__(self, missing: list[str]) -> None:
+        super().__init__(f"This system cannot hold it: {'; '.join(missing)}")
+        self.missing = missing
+
 
 _MS_NOSUID, _MS_NODEV, _MS_NOEXEC = 2, 4, 8
 _MS_BIND, _MS_REC, _MS_PRIVATE = 4096, 16384, 1 << 18
@@ -147,7 +157,9 @@ def usual(config: str, domain: str, own: str) -> dict[str, Any]:
         "hidden": [
                    # Ways to the Supervisor, and to the machine underneath.
                    f"{config}/psm_remote",
-                   "/run/s6", "/run/os", "/run/dbus", "/run/supervisor", "/run/docker.sock"],
+                   "/run/s6", "/run/os", "/run/dbus", "/run/supervisor", "/run/docker.sock",
+                   # Where everybody leaves files as well, by other names than those of _PASSING.
+                   "/run/shm", "/run/lock", "/run/user"],
         # Files on a network drive may be anybody's. What is out of bounds is so by the mounts.
         "keep": ["chown", "dac_override", "fowner", "net_bind_service"],
     }  # fmt: skip
@@ -164,6 +176,16 @@ def _private_keys() -> list[str]:
 
 def each(patterns: list[str]) -> list[str]:
     return sorted({f for p in patterns for f in glob.glob(p, include_hidden=True)})
+
+
+def hidden(limits: dict[str, Any]) -> list[str]:
+    """All that it is not to see, of what there is now. ``siblings`` are folders in which each
+    extension has something, with what is its own there: those of others that come later as well."""
+    others = [
+        path for folder, own in limits.get("siblings", ()) for path in each([f"{folder}/*"])
+        if path != own
+    ]  # fmt: skip
+    return sorted({*each(limits["hidden"]), *others})
 
 
 def _allow_writing(path: str, allowed: bool, *, below: bool = False) -> None:
@@ -201,7 +223,8 @@ def _pick(path: str, names: list[str], room: str) -> str:
     cover = f"{room}/picked.yaml"
     with contextlib.suppress(FileNotFoundError):
         os.unlink(cover)  # and not changed, for that is what is shown now
-    Path(cover).write_text(yaml.safe_dump({n: kept[n] for n in names if n in kept}), "utf-8")
+    with open(os.open(cover, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
+        yaml.safe_dump({n: kept[n] for n in names if n in kept}, file)
     return cover
 
 
@@ -260,7 +283,7 @@ def _show(held: list[tuple[int, str, bool]]) -> None:
 def _cover_inside(room: str, limits: dict[str, Any], picked: dict[str, str]) -> None:
     """What stays hidden in a folder that it sees, unless it is this very thing that it may see."""
     shown = [path for path, _ in limits.get("shown") or ()]
-    for path in each([*limits["hidden"], *limits.get("within", ())]):
+    for path in [*hidden(limits), *each(limits.get("within", []))]:
         if path not in shown and any(path.startswith(f"{p}/") for p in shown):
             _cover(path, room, limits, picked)
 
@@ -309,7 +332,8 @@ def _arrange_devices(patterns: list[str]) -> None:
     for name in ("pts", "shm"):
         os.mkdir(f"/dev/{name}")
     _mount("devpts", "/dev/pts", "devpts", _MS_NOSUID | _MS_NOEXEC, "newinstance,ptmxmode=0666")
-    _mount("tmpfs", "/dev/shm", "tmpfs", _MS_NOSUID | _MS_NODEV, "mode=1777")  # noqa: S108
+    # This is memory, and as much as a container has. Without a limit it would be half of all.
+    _mount("tmpfs", "/dev/shm", "tmpfs", _MS_NOSUID | _MS_NODEV, "mode=1777,size=64m")  # noqa: S108
     for name, target in (("ptmx", "pts/ptmx"), ("fd", "/proc/self/fd"), ("stdin", "fd/0"),
                          ("stdout", "fd/1"), ("stderr", "fd/2")):  # fmt: skip
         os.symlink(target, f"/dev/{name}")
@@ -330,7 +354,9 @@ def _give_folders(room: str, limits: dict[str, Any]) -> None:
     in place of the one with everybody's configuration as well. Of what is in those it keeps its
     code, and what it has been allowed."""
     config, own = limits["config"], None
-    stays = [(room, room), *((p, p) for p in limits["writable"] if p.startswith(_PASSING))]
+    reads = filter(os.path.isdir, limits.get("reads", ()))  # none if it needs no packages
+    stays = [(room, room), *((p, p) for p in (*limits["writable"], *reads)
+                             if p.startswith(_PASSING))]  # fmt: skip
     if (folder := limits.get("folder")) is not None:
         config, own = folder
         code = each(limits["own"])
@@ -356,10 +382,16 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
 
     held, picked = _hold_all(limits), _picked(limits, room)
     _give_folders(room, limits)
-    writable = [p for p in each([*limits["writable"], *_PASSING, room]) if os.access(p, os.W_OK)]
+    writable = [p for p in each([*limits["writable"], *_PASSING]) if os.access(p, os.W_OK)]
     _allow_writing("/", False, below=True)
     for path in writable:
         _keep(path, writable=True)
+    # These may be below one of those. Of our folder it gets one part, for what covers things is in
+    # there as well.
+    for path in (room, *limits.get("reads", ())):
+        if os.path.isdir(path):
+            _keep(path, writable=False)
+    _keep(f"{room}/run", writable=True)
     # A home that outlives nothing, for there is where Python looks for code of the user's.
     home = os.path.expanduser("~")
     if not any(p.startswith(home + "/") for p in (sys.prefix, *writable)):
@@ -379,7 +411,7 @@ def arrange(room: str, limits: dict[str, Any]) -> None:
     _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
     for path in filter(os.path.exists, _KERNEL):
         _keep(path, writable=False)
-    for path in each([*limits["hidden"], *_KERNELS_OWN]):
+    for path in [*hidden(limits), *each(list(_KERNELS_OWN))]:
         _cover(path, room, limits, picked)
     _show(held)
     _cover_inside(room, limits, picked)
@@ -391,7 +423,7 @@ def watched(limits: dict[str, Any]) -> tuple:
     files = []
     picked = limits.get("picked") or {}
     shown = [path for path, _ in limits.get("shown") or ()]
-    for path in each([*limits["hidden"], *limits["readonly"], *shown]):
+    for path in [*hidden(limits), *each([*limits["readonly"], *shown])]:
         with contextlib.suppress(OSError):
             about = os.stat(path)
             files.append((path, about.st_ino, about.st_mtime_ns if path in picked else 0))
@@ -415,7 +447,7 @@ def put_right(pid: int, room: str, limits: dict[str, Any]) -> None:
     _make_devices({n: d for n, d in devices.items() if there.get(n) != d}, "/dev")
     for name in there.keys() - devices.keys():
         os.unlink(f"/dev/{name}")
-    for path in each(limits["hidden"]):
+    for path in hidden(limits):
         if path in fresh:
             _mount(fresh[path], path, None, _MS_BIND)
             _allow_writing(path, False)
@@ -470,7 +502,9 @@ def _filter_calls() -> bool:
 
 
 def confine(room: str, limits: dict[str, Any], *, apart: bool, files: int = 4096) -> list[str]:
-    """All of it, for this process and whatever it starts. Answers with what could not be done.
+    """All of it, for this process and whatever it starts. If some of it cannot be had, nothing may
+    run in here, and that is said with ``NotHeld``. Unless somebody has allowed it, which is
+    ``unheld``. Then this answers with what it is not kept from.
 
     ``apart`` says whether it has namespaces of its own."""
     missing = []
@@ -497,4 +531,6 @@ def confine(room: str, limits: dict[str, Any], *, apart: bool, files: int = 4096
         missing.append("may gain privileges")
     if not _filter_calls():
         missing.append("system calls are not filtered")
+    if missing and not limits.get("unheld"):
+        raise NotHeld(missing)
     return missing

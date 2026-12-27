@@ -168,8 +168,9 @@ def _make(
             _grow_up(*descriptors, tell, **what)
         except BaseException as err:
             why = f"{type(err).__name__}: {err}"
+            said = {"unheld": err.missing} if isinstance(err, confine.NotHeld) else {"error": why}
             try:
-                os.write(tell, json.dumps({"error": why}).encode())
+                os.write(tell, json.dumps(said).encode())
             except OSError:  # it had got further than that
                 sys.stderr.write(f"{why}\n")
         finally:
@@ -186,6 +187,8 @@ def _make(
     os.waitpid(pid, 0)
     if group is not None:
         group.close()
+    if "unheld" in answer:
+        return {"unheld": answer["unheld"]}
     return {"error": answer.get("error", "It ended at once")}
 
 
@@ -208,14 +211,6 @@ def put_right(pid: int, room: str, limits: dict, leave: Callable[[], None]) -> N
         finally:
             os._exit(0)
     os.waitpid(child, 0)
-
-
-def memory(pid: int) -> int | None:
-    """Bytes, with its share of what it has in common with others."""
-    with contextlib.suppress(OSError, ValueError, StopIteration):
-        lines = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
-        return int(next(x for x in lines if x.startswith("Pss:")).split()[1]) * 1024
-    return None
 
 
 def _ended(_control: socket.socket, children: dict[int, network.Group | None],
@@ -403,6 +398,8 @@ class Nursery:
         if not answer:
             raise NurseryError("The process that loads Home Assistant's code has ended")
         found = json.loads(answer)
+        if "unheld" in found:
+            raise confine.NotHeld(found["unheld"])
         if "error" in found:
             raise NurseryError(found["error"])
         return {**found, "given": given}

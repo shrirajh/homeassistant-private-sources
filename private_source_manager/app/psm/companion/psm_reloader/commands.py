@@ -28,7 +28,8 @@ _LOGGER = logging.getLogger(__name__)
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_info, ws_choices, ws_history, ws_reload, ws_stop, ws_certificates,
-                    ws_release_from_hacs, ws_machines, ws_pair, ws_forget_machine):  # fmt: skip
+                    ws_release_from_hacs, ws_machines, ws_pair, ws_forget_machine,
+                    ws_usage):  # fmt: skip
         websocket_api.async_register_command(hass, command)
 
 
@@ -53,6 +54,19 @@ async def ws_info(
             "review": _review(),
         },
     )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "psm_reloader/usage", vol.Optional("disk", default=False): bool}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_usage(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """What each extension takes of the machine. The add-on asks this every few minutes."""
+    manager: Manager | None = hass.data.get(DOMAIN, {}).get("manager")
+    connection.send_result(msg["id"], await manager.async_usage(msg["disk"]) if manager else None)
 
 
 def _review() -> dict[str, Any] | None:

@@ -105,6 +105,16 @@ class RemoteWorker:
         connection.close()
         return answer
 
+    def usage(self, disk: bool) -> dict[str, Any]:
+        """See ``host.Extension.usage``. In a thread."""
+        what = {"do": "usage", "name": self._name, "pid": self._pid, "disk": disk}
+        try:
+            connection, answer = self.machine.ask(what)
+        except MachineError:
+            return {}
+        connection.close()
+        return answer
+
     async def async_forget(self) -> int | None:
         self.tunnel.close()
         ask = functools.partial(self.machine.ask, {
@@ -217,6 +227,11 @@ class Machines:
             kept = {"name": name.strip(), "address": address, "port": port, "certificate": pem}
             self._path(name).write_text(json.dumps(kept, indent=2), encoding="utf-8")
             return answer
+
+    def left_by(self, domain: str, name: str) -> None:
+        """An extension that has been removed ran there, and its files are to go as well."""
+        connection, _answer = self.get(name).ask({"do": "forget", "domain": domain})
+        connection.close()
 
     def forget(self, name: str) -> None:
         self._path(self.get(name).name).unlink(missing_ok=True)
