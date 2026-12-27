@@ -87,6 +87,6 @@ def test_keys_and_unpacked_code_are_in_memory_only() -> None:
     }
     elsewhere = {n: [a for a in some if "dir=" in a] for n, some in made.items()}
     assert {n: a for n, a in elsewhere.items() if a} == {
-        "helper.py": ['prefix=".psm-helper-", dir=self._target.parent']
+        "helper.py": ['prefix=".psm-helper-", dir=target.parent']
     }, "and that one has our own helper in it"
     assert os.sep
