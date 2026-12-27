@@ -29,6 +29,8 @@
   (Settings), which can be one of your own. It can only read and report. Its notes are shown next to
   the permission and the line that they are about. It decides nothing and takes nothing back.
   Automatic updates wait until it has read them, and for you if it notes something serious.
+- **What each integration uses** of the processor, memory and disk is measured and kept over time, with
+  graphs on its page. If one takes more than it usually does, you are told.
 - **New versions of Home Assistant and its OS are looked through** when they are offered: what is
   different in the code, which new risks that brings, and what the AI notices, such as something that
   you have to do. It works at night, and the new **Home Assistant** tab shows it.

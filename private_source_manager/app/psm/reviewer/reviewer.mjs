@@ -10496,13 +10496,14 @@ lines(name).map(squeeze),parts=Math.max(1,quote.trim().split(`
 5;off++)for(let at of off?[line-1-off,line-1+off]:[line-1])if(at>=0&&at<lines2.length&&isAt(at))return at+1;let others=lines2.
 flatMap((_,at)=>isAt(at)?[at+1]:[]);return others.length===1?others[0]:void 0}};function cut(line,from=0,size=WIDEST){let piece=line.
 slice(from,from+size),left=line.length-from-piece.length;return`${from?"\u2026":""}${piece}${left>0?`\u2026 (${left} mor\
-e characters)`:""}`}function squeeze(text2){return text2.replace(/\s+/g,"").replace(/…$/,"")}var MOST_LINES=400,MOST_HITS=40,clean=text2=>{let end=/\s*<\/([a-z_]+)>?\s*$/i.exec(text2);return end&&!text2.includes(`\
-<${end[1]}`)?clean(text2.slice(0,end.index)):text2.trim()};function tools(job,unit,shelf,notes){let said=text2=>({output:[
-{type:"text",text:text2}],...notes.over?{control:{terminate:!0}}:{}}),file={type:"string",description:"Exactly as list_f\
-iles has it"},known=name=>{if(!shelf.has(name))throw new Error(`There is no file ${JSON.stringify(name)}. Use list_files\
-.`)},look=answer2=>{let left=job.limits.looks-++notes.looks;if(left<0)return said("There is no time for more. Report wha\
-t you have found, and call finish.");let words=left?`${left} more ${left===1?"look":"looks"}`:"no more looks";return said(
-left>3?answer2():`${answer2()}
+e characters)`:""}`}function squeeze(text2){return text2.replace(/\s+/g,"").replace(/…$/,"")}var MOST_LINES=400,MOST_HITS=40,clean=whole=>{let next=whole.search(/\s*<\/?(?:tool_call|function|parameter|invoke)[=>\s]/i),
+text2=next>0?whole.slice(0,next):whole,end=/\s*<\/([a-z_]+)>?\s*$/i.exec(text2);return end&&!text2.includes(`<${end[1]}`)?
+clean(text2.slice(0,end.index)):text2.trim()};function tools(job,unit,shelf,notes){let said=text2=>({output:[{type:"text",
+text:text2}],...notes.over?{control:{terminate:!0}}:{}}),file={type:"string",description:"Exactly as list_files has it"},
+known=name=>{if(!shelf.has(name))throw new Error(`There is no file ${JSON.stringify(name)}. Use list_files.`)},look=answer2=>{
+let left=job.limits.looks-++notes.looks;if(left<0)return said("There is no time for more. Report what you have found, an\
+d call finish.");let words=left?`${left} more ${left===1?"look":"looks"}`:"no more looks";return said(left>3?answer2():`${answer2()}\
+
 
 (You have ${words}. Then report what you have, and call finish.)`)},list={name:"list_files",description:"The files that \
 there are, with the number of their lines.",parameters:{type:"object",properties:{},additionalProperties:!1},replay:"saf\

@@ -90,6 +90,7 @@ As powerful as Home Assistant or you:
 | Pages and cards | They run in your browser with your rights: see below |
 | Change how Home Assistant works | Replacing parts of it while it runs |
 | What nobody has reviewed | Single functions and actions, one by one: see below |
+| Run without protection | Only counts on a system that cannot hold it to its permissions, where it would not start otherwise |
 
 Your home, and what it can reach:
 
@@ -262,7 +263,8 @@ permission away and look at which pages and cards you have installed.
 
 Files, devices, processes and connections are kept from it by the operating system. The process sees
 no other processes, its files are mounted read-only except for its own places, and credentials are
-not there at all. If some of that cannot be had on your system, its page says what does not hold it.
+not there at all. If some of that cannot be had on your system, the integration does not start. You can
+allow it to **run without protection**, and its page then says what does not hold it.
 Python packages that it needs are installed by a process that is held to the same limits, into a
 folder that only this integration uses.
 
@@ -357,6 +359,24 @@ what protects you: the limits above are, and they hold whether or not something 
 
 An add-on is the exception. It has to declare its rights and the Supervisor holds it to them, so
 that list is exact.
+
+### What it uses
+
+For each integration in a process of its own, the processor time, memory and disk space are measured every
+five minutes, with all programs that it starts. **What they use** on the list of extensions shows them next to
+each other, and **What it uses** on the page of one shows how that has been: two days in detail, two months by
+the hour, and two years by the day.
+
+You get a notification if one takes a lot more than it usually did in the two weeks before, if its memory
+grows day after day, or if its files would fill the disk within a month. One that always works hard is not
+reported. Nothing is stopped because of it, for only you can tell whether there is a reason.
+
+- The disk is its own folder, its Python packages, what it keeps in Home Assistant's storage and its
+  temporary files. What it writes into folders that you share with it does not count, and neither does what
+  its entities take in Home Assistant's database.
+- Its temporary files are on the disk, seen by nobody else, and deleted when its process ends. In
+  `/dev/shm`, which is memory, there is room for 64 MB.
+- What runs inside Home Assistant cannot be told apart from it, and is not measured.
 
 ### Updates that want more
 

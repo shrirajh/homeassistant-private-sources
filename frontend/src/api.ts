@@ -219,6 +219,40 @@ export interface AiReview {
   looked_at: number;
 }
 
+/** What an extension takes of the machine: a share of one processor in percent, and bytes. */
+export interface Use {
+  name: string;
+  running: boolean;
+  machine: string | null;
+  processes: number | null;
+  cpu: number | null;
+  memory: number | null;
+  disk: number | null;
+  /** Whether all of its files were counted. */
+  whole: boolean;
+  unusual: { kind: "cpu" | "memory" | "disk"; text: string }[];
+  /** What it hardly ever was above, once it has been there for some days. */
+  usual: { cpu: number | null; memory: number | null; disk: number | null };
+  /** By the hour: when, processor, memory. */
+  week: [number, number | null, number | null][];
+}
+
+export interface Uses {
+  machine: { processors?: number; free?: number; disk?: number; memory?: number };
+  extensions: Record<string, Use>;
+}
+
+export type Range = "day" | "week" | "months" | "years";
+
+export interface UseOver {
+  from: number;
+  to: number;
+  /** Seconds that one point is about. */
+  span: number;
+  /** When, processor, memory, disk. */
+  points: [number, number | null, number | null, number | null][];
+}
+
 /** A version of Home Assistant or its system, and how far it is with looking through the next one. */
 export interface Ahead {
   what: "core" | "os";
@@ -722,6 +756,12 @@ export const api = {
     save: (payload: Record<string, unknown>) => request<AiSettings>("api/ai", "PUT", payload),
     models: (url: string, key: string) =>
       request<{ url: string; models: string[] }>("api/ai/models", "POST", { url, key }),
+  },
+
+  usage: {
+    about: () => request<Uses>("api/usage"),
+    over: (domain: string, range: Range) =>
+      request<UseOver>(`api/usage/${encodeURIComponent(domain)}?${query({ range })}`),
   },
 
   ahead: {

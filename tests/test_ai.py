@@ -49,7 +49,8 @@ def finding(file: str, line: int, quote: str, **more: Any) -> tuple[str, dict[st
     return "report_finding", {
         "file": file, "line": line, "quote": quote, "category": "sends-out", "severity": "high",
         "sure": "yes", "title": "Sends where the house is",
-        "message": "It sends the latitude of the house to a server.", **more,
+        "message": "It sends the latitude of the house to a server.\n</function>\n</tool_call>\n"
+        "<tool_call>\n<function=search_text>\n<parameter=text>\nlatitude", **more,
     }  # fmt: skip
 
 
@@ -194,6 +195,7 @@ async def test_what_it_says_is_put_next_to_what_was_found(
     assert one["range"]["start"]["line"] == 6 and one["severity"] == 1 and one["source"] == "ai"
     assert one["data"]["file"] == "__init__.py" and one["data"]["about"] == "tells-others"
     assert one["data"]["about_means"].startswith("Reads something about your home")
+    assert one["data"]["details"] == "It sends the latitude of the house to a server."
     assert found["lines"] == found["seen"] > 5 and found["doubts"] == []
     assert found["files"][0]["summary"] == "It keeps the shaker up to date."
 

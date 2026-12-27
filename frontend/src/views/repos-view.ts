@@ -1,9 +1,10 @@
 import { css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { api, type Credential, type HacsRepository, type HelperStatus, type Overview, type Repo } from "../api";
+import { api, type Credential, type HacsRepository, type HelperStatus, type Overview, type Repo, type Uses } from "../api";
 import { summary, undecided } from "../permissions";
 import { base, permission, tokens } from "../styles";
 import { Acting, said } from "./acting";
+import "./usage-view";
 
 const CATEGORIES = [
   ["", "detect automatically"],
@@ -46,12 +47,14 @@ export class ReposView extends Acting {
   @state() private adding = false;
   @state() private hacs: HacsRepository[] = [];
   @state() private helper?: HelperStatus;
+  @state() private uses?: Uses;
   @state() private loaded = false;
 
   protected async load() {
     this.items = await api.repos.list();
     this.loaded = true;
     this.helper = await api.helper.status();
+    this.uses = await api.usage.about().catch(() => undefined);
     this.all = await api.permissions();
     this.hacs = (await api.hacs.list()).repositories.filter((r) => r.supported && !r.ours);
   }
@@ -85,8 +88,14 @@ export class ReposView extends Acting {
       ${this.items.length === 0 && !this.adding && this.loaded
         ? html`<div class="card"><div class="empty">Nothing here yet.</div></div>`
         : [...this.items].sort((a, b) => this.weight(b) - this.weight(a)).map((repo) => this.renderRow(repo))}
+      <psm-usage-table .uses=${this.uses} @open-usage=${(e: CustomEvent<string>) => this.openUsage(e.detail)}></psm-usage-table>
       ${this.hacs.length ? this.renderHacs() : nothing}
     `;
+  }
+
+  private openUsage(domain: string) {
+    const id = this.all.find((o) => o.domains.includes(domain))?.id;
+    if (id) this.go({ page: "extension", id, tab: "usage" });
   }
 
   private isFree(one?: Overview) {
@@ -115,6 +124,9 @@ export class ReposView extends Acting {
           </span>`
         : nothing}
       ${risky ? html`<span class="pill warn">Suspicious code</span>` : nothing}
+      ${one?.domains.some((d) => this.uses?.extensions[d]?.unusual.length)
+        ? html`<span class="pill warn">Uses more than usual</span>`
+        : nothing}
       ${open ? html`<span class="pill ask">${open} to decide</span>` : nothing}
       ${repo.update_available
         ? html`<span class="pill ok">${repo.pinned ? "Pinned, " : ""}Update ${repo.available_version}</span>`

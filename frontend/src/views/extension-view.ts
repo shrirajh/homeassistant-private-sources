@@ -36,6 +36,7 @@ import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
 import "./source-view";
+import "./usage-view";
 
 const ORDER = { asking: 0, allowed: 1, denied: 2, never: 3 };
 
@@ -44,7 +45,7 @@ const ORDER = { asking: 0, allowed: 1, denied: 2, never: 3 };
 export class ExtensionView extends Acting {
   @property() rid = "";
   @state() private ai: Diagnostic[] = [];
-  @property() tab: "permissions" | "source" = "permissions";
+  @property() tab: "permissions" | "source" | "usage" = "permissions";
   @property() said = "";
   @property({ attribute: false }) credentials: Credential[] = [];
 
@@ -97,6 +98,7 @@ export class ExtensionView extends Acting {
     const tabs = [
       ["permissions", "Permissions"],
       ["source", "Source and versions"],
+      ...(repo.isolation_active ? ([["usage", "What it uses"]] as const) : []),
     ] as const;
     return html`
       <p style="margin:0 0 10px">
@@ -117,7 +119,9 @@ export class ExtensionView extends Acting {
         : nothing}
       ${this.tab === "source" || !repo.installed
         ? html`<psm-source-view .repo=${repo} .credentials=${this.credentials}></psm-source-view>`
-        : this.renderPermissions(repo)}
+        : this.tab === "usage" && this.one
+          ? html`<psm-usage .domains=${this.one.domains}></psm-usage>`
+          : this.renderPermissions(repo)}
       <psm-access-dialog></psm-access-dialog><psm-code></psm-code>
     `;
   }

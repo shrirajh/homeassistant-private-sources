@@ -137,7 +137,7 @@ def _days_of(sizes: list[Point], until: float) -> list[tuple[Point, Point]]:
 
 
 def _size(value: float) -> str:
-    if value >= 1000 * MB:
+    if value >= 999.5 * MB:
         return f"{value / (1 << 30):.1f} GB"
     return f"{value / MB:.0f} MB"
 

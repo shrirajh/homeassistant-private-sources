@@ -17,7 +17,7 @@ export function installed(repo: Repo, result: InstallResult): string {
 /** Where to go: one of the pages, and what it is about. */
 export type Going =
   | { page: "list" | "permissions"; permission?: string }
-  | { page: "extension"; id: string; tab?: "permissions" | "source"; notice?: string }
+  | { page: "extension"; id: string; tab?: "permissions" | "source" | "usage"; notice?: string }
   | { page: "review"; id: string; ref?: string; inside?: boolean };
 
 /** A page that does something and says how that went. */

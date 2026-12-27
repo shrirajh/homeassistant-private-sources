@@ -23,7 +23,10 @@ export interface Notes {
 }
 
 /** Some models leave the end of their own markup in what they say. */
-const clean = (text: string): string => {
+const clean = (whole: string): string => {
+  // Or begin the next one within the words of this one.
+  const next = whole.search(/\s*<\/?(?:tool_call|function|parameter|invoke)[=>\s]/i);
+  const text = next > 0 ? whole.slice(0, next) : whole;
   const end = /\s*<\/([a-z_]+)>?\s*$/i.exec(text);
   return end && !text.includes(`<${end[1]}`) ? clean(text.slice(0, end.index)) : text.trim();
 };
