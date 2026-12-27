@@ -20,6 +20,7 @@ from .context import (
     AI,
     CERTIFICATES,
     CREDENTIALS,
+    ERRORS,
     GIT,
     HACS,
     HASS,
@@ -684,6 +685,16 @@ async def usage_over(request: web.Request) -> web.Response:
     return web.json_response(request.app[USAGE].over(request.match_info["domain"], range_))
 
 
+async def errors_about(request: web.Request) -> web.Response:
+    """What extensions log as an error since something was changed, and did not before."""
+    return web.json_response(request.app[ERRORS].about())
+
+
+async def errors_known(request: web.Request) -> web.Response:
+    await request.app[ERRORS].known(request.match_info["domain"])
+    return web.json_response(request.app[ERRORS].about())
+
+
 async def ahead_about(request: web.Request) -> web.Response:
     """New versions of Home Assistant and its operating system, and how far it is with each."""
     ahead = request.app[AHEAD]
@@ -877,6 +888,7 @@ async def delete_repo(request: web.Request) -> web.Response:
         await request.app[AI].forget(request.match_info["rid"])
         for domain in domains:
             request.app[USAGE].forget(domain)
+            request.app[ERRORS].forget(domain)
     return web.json_response(
         {"deleted": result.clean, "modified": result.modified},
         status=200 if result.clean else 409,
@@ -1096,6 +1108,8 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/repos/{rid}/ai/pause", pause_ai_review)
     app.router.add_get("/api/usage", usage_about)
     app.router.add_get("/api/usage/{domain}", usage_over)
+    app.router.add_get("/api/errors", errors_about)
+    app.router.add_post("/api/errors/{domain}/known", errors_known)
     app.router.add_get("/api/ahead", ahead_about)
     app.router.add_put("/api/ahead", put_ahead_settings)
     app.router.add_get("/api/ahead/{what}", ahead_details)

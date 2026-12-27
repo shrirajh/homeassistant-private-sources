@@ -277,7 +277,7 @@ class Extension:
                 self.hass,
                 self.hass.config.config_dir,
                 *self._web(web_at),
-                _logged,
+                _logged_by(self.domain),
                 self._signals,
                 Files(self.hass, self.domain, self.access, self.refusals),
                 Radio(self.hass),
@@ -1140,17 +1140,19 @@ class _Signals:
             self.disconnect(one)
 
 
-def _logged(name: str, level: int, message: str, trouble: str | None, where: tuple) -> None:
-    """Something an extension has logged, as if it had done so in here."""
-    logger = logging.getLogger(name)
-    if logger.isEnabledFor(level):
-        path, line, function, created = where
-        record = logger.makeRecord(name, level, path, line, message, (), None, function)
-        record.created, record.exc_text = created, trouble
-        logger.handle(record)
+def _logged_by(domain: str) -> Callable[..., None]:
+    def logged(name: str, level: int, message: str, trouble: str | None, where: tuple) -> None:
+        """Something an extension has logged, as if it had done so in here."""
+        logger = logging.getLogger(name)
+        if logger.isEnabledFor(level):
+            path, line, function, created = where
+            record = logger.makeRecord(name, level, path, line, message, (), None, function)
+            record.created, record.exc_text, record.psm_domain = created, trouble, domain
+            logger.handle(record)
 
+    logged._hass_callback = True
+    return logged
 
-_logged._hass_callback = True
 
 _LIFE = frozenset({"async_added_to_hass", "async_will_remove_from_hass", "async_update", "update"})
 

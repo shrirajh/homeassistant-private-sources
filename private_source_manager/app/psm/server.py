@@ -22,6 +22,7 @@ from .context import (
     CERTIFICATES,
     CREDENTIALS,
     DB,
+    ERRORS,
     GIT,
     HACS,
     HASS,
@@ -36,6 +37,7 @@ from .context import (
 )
 from .credentials import CredentialStore
 from .db import Database
+from .errors import Errors, states
 from .gitops import Git
 from .hacs import Hacs
 from .hass import HomeAssistant
@@ -138,6 +140,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[AI] = ai
     app[AHEAD] = ahead = Ahead(db, git, hass, ai, settings.cache_dir)
     app[USAGE] = usage = Usage(db, hass, repos.names)
+    app[ERRORS] = errors = Errors(db, hass, lambda: states(repos), repos.names)
 
     background: list[asyncio.Task[None]] = [asyncio.create_task(ai.go_on())]
     if settings.auto_lock_minutes > 0:
@@ -148,6 +151,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
         background.append(asyncio.create_task(helper.watch()))
         background.append(asyncio.create_task(ahead.watch()))
         background.append(asyncio.create_task(usage.watch()))
+        background.append(asyncio.create_task(errors.watch()))
 
     yield
 

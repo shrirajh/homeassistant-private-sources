@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.14
+
+- **New errors after a change**: if an extension logs an error that it did not log before, within two
+  days after it was updated, moved or given other permissions, or after Home Assistant or Private
+  Source Manager was updated, its page shows it, and you get a notification.
+- Helper 1.4.7, which takes over by itself.
+
 ## 0.6.13
 
 - An integration in a process of its own can read history and statistics from the database.

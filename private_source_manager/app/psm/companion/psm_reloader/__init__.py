@@ -4,6 +4,7 @@
   admin-only websocket command (commands.py).
 - Run integrations in processes of their own (isolation).
 - Trust the certificate authorities that the add-on keeps (certificates.py).
+- Keep the errors that extensions log, by whose they are (logged.py).
 - Watch for freezes, and write down which integration was running (freeze.py).
 - Make room for a newer version of itself when Home Assistant stops (renew.py).
 
@@ -30,6 +31,8 @@ with part("certificates"):
     from . import certificates, trust
 with part("freezes"):
     from . import freeze
+with part("errors"):
+    from . import logged
 with part("isolation"):
     from .isolation import manager, objects
 with part("issues"):
@@ -50,6 +53,8 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     state.update(lock=asyncio.Lock(), manager=None)
     with part("commands"):
         commands.async_register(hass)
+    with part("errors"):
+        logged.async_watch(hass)  # before the first of them begins
     await hass.async_add_executor_job(look_again, Path(hass.config.config_dir), _versions())
     if works("isolation"):
         with part("protection"):
@@ -101,6 +106,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     with part("certificates"):
         await trust.async_trust(hass)
     hass.data[DOMAIN]["active"] = True
+    with part("errors"):
+        logged.async_watch(hass)
     with part("freezes"):
         await freeze.async_watch(hass, entry, FREEZES)
     with part("issues"):
@@ -109,6 +116,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    with part("errors"):
+        logged.async_stop(hass)
     # Websocket commands can't be unregistered; they refuse while inactive.
     hass.data.get(DOMAIN, {})["active"] = False
     return True

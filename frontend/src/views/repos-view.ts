@@ -1,6 +1,6 @@
 import { css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { api, type Credential, type HacsRepository, type HelperStatus, type Overview, type Repo, type Uses } from "../api";
+import { api, type Credential, type HacsRepository, type HelperStatus, type NewErrors, type Overview, type Repo, type Uses } from "../api";
 import { OWN, summary, undecided } from "../permissions";
 import { base, permission, tokens } from "../styles";
 import { Acting, checked, renderReading, said } from "./acting";
@@ -72,6 +72,7 @@ export class ReposView extends Acting {
   @state() private hacs: HacsRepository[] = [];
   @state() private helper?: HelperStatus;
   @state() private uses?: Uses;
+  @state() private errors: Record<string, NewErrors> = {};
   @state() private loaded = false;
 
   protected async load() {
@@ -81,6 +82,7 @@ export class ReposView extends Acting {
     await Promise.all([
       api.helper.status().then((h) => (this.helper = h)),
       api.usage.about().then((u) => (this.uses = u), () => undefined),
+      api.errors.about().then((e) => (this.errors = e), () => undefined),
       api.permissions().then((all) => (this.all = all)),
       api.hacs.list().then((h) => (this.hacs = h.repositories.filter((r) => r.supported && !r.ours))),
     ]);
@@ -166,6 +168,7 @@ export class ReposView extends Acting {
           </span>`
         : nothing}
       ${risky ? html`<span class="pill warn">Suspicious code</span>` : nothing}
+      ${one?.domains.some((d) => this.errors[d]) ? html`<span class="pill warn">New errors</span>` : nothing}
       ${one?.domains.some((d) => this.uses?.extensions[d]?.unusual.length)
         ? html`<span class="pill warn">Uses more than usual</span>`
         : nothing}

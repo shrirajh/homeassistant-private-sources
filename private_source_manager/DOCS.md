@@ -431,6 +431,21 @@ reported. Nothing is stopped because of it, for only you can tell whether there 
   `/dev/shm`, which is memory, there is room for 64 MB.
 - What runs inside Home Assistant cannot be told apart from it, and is not measured.
 
+### New errors after a change
+
+Much of what goes wrong with a change is only to be seen in the log. So the errors that extensions log are
+looked at every five minutes. If one comes up within two days after an extension was installed, updated,
+moved or given other permissions, or after Home Assistant or this add-on was updated, and it was not there
+before, then the page of the extension shows it with what was changed. You get a notification, which does not
+say what the error is, for everybody in the house can read those.
+
+- Not each of them means that something does not work. **I know about these** takes them off the page, and
+  they are not reported again.
+- One that has not come up again a day after the next change, or for a week, is over.
+- An error at any other time is not reported. It is mostly the service that the extension talks to.
+- Errors of all integrations that were installed here are looked at, also of those that run inside Home
+  Assistant. What a library of such a one logs by itself cannot be told apart there.
+
 ### Updates that want more
 
 An update that wants something the integration was neither given nor refused is not installed by

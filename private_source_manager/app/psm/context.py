@@ -10,6 +10,7 @@ from .certificates import Certificates
 from .config import Settings
 from .credentials import CredentialStore
 from .db import Database
+from .errors import Errors
 from .gitops import Git
 from .hacs import Hacs
 from .hass import HomeAssistant
@@ -37,3 +38,4 @@ HACS: web.AppKey[Hacs] = web.AppKey("hacs", Hacs)
 AI: web.AppKey[Reviews] = web.AppKey("ai", Reviews)
 AHEAD: web.AppKey[Ahead] = web.AppKey("ahead", Ahead)
 USAGE: web.AppKey[Usage] = web.AppKey("usage", Usage)
+ERRORS: web.AppKey[Errors] = web.AppKey("errors", Errors)

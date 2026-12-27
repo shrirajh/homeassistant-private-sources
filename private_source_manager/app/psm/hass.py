@@ -159,6 +159,14 @@ class HomeAssistant:
             _LOGGER.debug("Could not read what extensions use: %s", err)
             return None
 
+    async def errors(self) -> dict[str, Any] | None:
+        """What extensions have logged as an error. None without a helper that keeps it."""
+        try:
+            return await self._command({"type": "psm_reloader/errors"})
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not read the errors of extensions: %s", err)
+            return None
+
     async def access_history(self) -> list[dict[str, Any]]:
         """When what an extension may do has changed, and by whom."""
         return await self._command({"type": "psm_reloader/history"})

@@ -11,6 +11,7 @@ import {
   type HelperStatus,
   type HistoryEvent,
   type Machine,
+  type NewErrors,
   type Overview,
   type Place,
   type Process,
@@ -58,6 +59,7 @@ export class ExtensionView extends Acting {
   @state() private machines: Machine[] = [];
   @state() private helper?: HelperStatus;
   @state() private events: HistoryEvent[] = [];
+  @state() private errors: Record<string, NewErrors> = {};
   @query("psm-access-dialog") private editor!: AccessDialog;
   /** What somebody has just said about whose it is. */
   @state() private claim?: boolean;
@@ -76,6 +78,7 @@ export class ExtensionView extends Acting {
       api.repos.process(this.rid).then((p) => (this.processes = p), () => (this.processes = {})),
       api.machines.list().then((m) => (this.machines = m.machines), () => (this.machines = [])),
       api.history().then((e) => (this.events = e), () => (this.events = [])),
+      api.errors.about().then((e) => (this.errors = e), () => (this.errors = {})),
     ]);
   }
 
@@ -119,7 +122,7 @@ export class ExtensionView extends Acting {
       <p style="margin:0 0 10px">
         <button class="link" @click=${() => this.go({ page: "list" })}>‹ All extensions</button>
       </p>
-      ${this.renderSaid()} ${this.renderTop(repo)}
+      ${this.renderSaid()} ${this.renderTop(repo)} ${this.renderErrors()}
       ${repo.installed
         ? html`<div class="row" role="tablist" style="margin:0 0 12px; border-bottom:1px solid var(--psm-line)">
             ${tabs.map(
@@ -139,6 +142,45 @@ export class ExtensionView extends Acting {
           : this.renderPermissions(repo)}
       <psm-access-dialog></psm-access-dialog><psm-code></psm-code>
     `;
+  }
+
+  /** What it logs since something was changed, and did not before. */
+  private renderErrors() {
+    return (this.one?.domains ?? []).map((domain) => {
+      const found = this.errors[domain];
+      if (!found) return nothing;
+      const many = found.errors.length > 1;
+      return html`<section class="card group">
+        <header>
+          <h2 class="grow">${many ? "New errors" : "A new error"} since ${found.why}</h2>
+          <button class="small" @click=${() => this.knowErrors(domain)}>
+            ${many ? "I know about these" : "I know about this"}
+          </button>
+        </header>
+        <p class="hint">
+          ${many ? "These are" : "This is"} from Home Assistant's log, and ${many ? "were" : "was"} not there before. Not
+          each of them means that something does not work.
+        </p>
+        ${found.errors.map(
+          (e) => html`<div style="margin-top:10px; overflow-wrap:anywhere">
+            <b>${e.message}</b>${e.trouble && !e.message.includes(e.trouble) ? html`<br />${e.trouble}` : nothing}<br />
+            <span class="hint"
+              ><code>${e.place}</code>, ${e.times === 1 ? "once" : `${e.times} times`},
+              ${e.times === 1 ? "" : "last "}${new Date(e.last * 1000).toLocaleString(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}${e.why === found.why ? "" : `, since ${e.why}`}</span
+            >
+          </div>`,
+        )}
+      </section>`;
+    });
+  }
+
+  private knowErrors(domain: string) {
+    return this.act("errors", async () => {
+      this.errors = await api.errors.known(domain);
+    }, "");
   }
 
   private renderTop(repo: Repo) {

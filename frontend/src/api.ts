@@ -280,6 +280,23 @@ export interface Uses {
   extensions: Record<string, Use>;
 }
 
+/** What an extension logs as an error since something was changed, and did not before. */
+export interface NewErrors {
+  name: string;
+  why: string;
+  errors: {
+    key: string;
+    logger: string;
+    place: string;
+    message: string;
+    trouble: string;
+    first: number;
+    last: number;
+    times: number;
+    why: string;
+  }[];
+}
+
 export type Range = "day" | "week" | "months" | "years";
 
 export interface UseOver {
@@ -872,6 +889,12 @@ export const api = {
     about: () => request<Uses>("api/usage"),
     over: (domain: string, range: Range) =>
       request<UseOver>(`api/usage/${encodeURIComponent(domain)}?${query({ range })}`),
+  },
+
+  errors: {
+    about: () => request<Record<string, NewErrors>>("api/errors"),
+    known: (domain: string) =>
+      request<Record<string, NewErrors>>(`api/errors/${encodeURIComponent(domain)}/known`, "POST", {}),
   },
 
   ahead: {

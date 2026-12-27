@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import logging
 import shutil
 import sys
 import weakref
@@ -92,6 +93,8 @@ async def test_a_newer_one_takes_over(hass, site, house, tmp_path) -> None:  # n
         assert int(hass.states.get("sensor.cellar").state) > int(cellar.state), "set up anew"
         assert hass.states.get("sensor.cellar").attributes["colour"] == "red"
         assert hass.states.get("sensor.attic") is attic, "nobody has touched that one"
+        kept = [h for h in logging.getLogger().handlers if type(h).__name__ == "Errors"]
+        assert kept == [hass.data["psm_reloader"]["errors"]], "only this one keeps errors"
         gc.collect()
         assert last() is None, "Home Assistant holds nothing of the last one"
 

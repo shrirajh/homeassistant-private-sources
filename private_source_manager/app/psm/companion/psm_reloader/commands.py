@@ -31,7 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_info, ws_choices, ws_history, ws_reload, ws_renew, ws_stop, ws_certificates,
                     ws_release_from_hacs, ws_machines, ws_pair, ws_forget_machine,
-                    ws_usage, ws_packages):  # fmt: skip
+                    ws_usage, ws_errors, ws_packages):  # fmt: skip
         websocket_api.async_register_command(hass, command)
 
 
@@ -69,6 +69,20 @@ async def ws_usage(
     """What each extension takes of the machine. The add-on asks this every few minutes."""
     manager: Manager | None = hass.data.get(DOMAIN, {}).get("manager")
     connection.send_result(msg["id"], await manager.async_usage(msg["disk"]) if manager else None)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/errors"})
+@websocket_api.require_admin
+@callback
+def ws_errors(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """What extensions have logged as an error since Home Assistant or the helper was started."""
+    from homeassistant.const import __version__
+
+    found = hass.data.get(DOMAIN, {}).get("errors")
+    said = {"home_assistant": __version__, "helper": VERSION}
+    connection.send_result(msg["id"], said | {"errors": found.about()} if found else None)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "psm_reloader/packages"})

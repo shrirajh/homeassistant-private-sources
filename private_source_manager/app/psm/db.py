@@ -144,6 +144,34 @@ CREATE TABLE IF NOT EXISTS usage (
     PRIMARY KEY (domain, span, at)
 ) WITHOUT ROWID;
 
+-- What each integration was like when somebody last looked for new errors, and when that changed.
+CREATE TABLE IF NOT EXISTS watched (
+    domain  TEXT PRIMARY KEY,
+    state   TEXT NOT NULL,
+    changed REAL,
+    why     TEXT,
+    looked  REAL NOT NULL
+) WITHOUT ROWID;
+
+-- What it has logged as an error. ``why`` is the change that it is new since, and nothing if it is
+-- known. ``begun`` and ``count`` are the helper's, which begins anew with each start.
+CREATE TABLE IF NOT EXISTS errors (
+    domain  TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    logger  TEXT NOT NULL,
+    place   TEXT NOT NULL,
+    message TEXT NOT NULL,
+    trouble TEXT NOT NULL,
+    first   REAL NOT NULL,
+    last    REAL NOT NULL,
+    times   INTEGER NOT NULL,
+    begun   REAL NOT NULL,
+    count   INTEGER NOT NULL,
+    why     TEXT,
+    told    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (domain, key)
+) WITHOUT ROWID;
+
 -- What is different in the version that Home Assistant or its operating system is offered, and how
 -- far a model is with it. The last one of each is kept.
 CREATE TABLE IF NOT EXISTS ahead (
