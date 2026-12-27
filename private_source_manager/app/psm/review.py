@@ -43,7 +43,7 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 10  # of what is found; reviews by an older one are made again
+_VERSION: Final = 11  # of what is found; reviews by an older one are made again
 
 #: All that can stand out, with the worst first.
 FLAGS: Final = {

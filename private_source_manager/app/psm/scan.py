@@ -142,7 +142,8 @@ _ASKS_THE_ASSISTANT: Final = frozenset(
     {f"{_CORE}conversation.async_converse", f"{_CORE}ai_task.async_generate_data",
      f"{_CORE}ai_task.async_generate_image", f"{_CORE}tts.async_get_media_source_audio",
      f"{_CORE}assist_pipeline.async_pipeline_from_audio_stream",
-     f"{_HELPERS}intent.async_handle", f"{_HELPERS}llm.async_get_api"}
+     f"{_HELPERS}intent.async_handle", f"{_HELPERS}llm.async_get_api",
+     f"{_HELPERS}llm.async_register_api"}
 )  # fmt: skip
 #: Folders of the configuration that Home Assistant looks into.
 _ORDERS: Final = frozenset(

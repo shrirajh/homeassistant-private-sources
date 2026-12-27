@@ -110,8 +110,9 @@ ALL: Final = (
     ),
     Permission(
         "assistant", "home", "Use the assistant or an AI",
-        "Conversation, voice commands, voice pipelines and AI tasks",
-        "The assistant can switch whatever you have exposed to it.",
+        "Conversation, voice commands, voice pipelines, AI tasks, and tools of its own for them",
+        "The assistant can switch whatever you have exposed to it. It goes by what a tool answers, "
+        "and whoever offers one is told what was asked.",
     ),
     Permission(
         "internet", "out", "Internet", "Which addresses it may connect to",

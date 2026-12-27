@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.9
+
+- Tools that one integration offers to assistants can be used by another one if both run in processes of
+  their own.
+- Offering tools to assistants takes the same permission as using one, "Use the assistant or an AI".
+  Without it the integration works as before, and has no tools for them.
+- A plain function of an integration in a process of its own that Home Assistant calls on its main
+  loop can no longer hold it up.
+- Helper 1.4.3, which takes over by itself.
+
 ## 0.6.8
 
 - **Your own extensions**: mark one as yours, and its updates install with one click. Nothing is asked,

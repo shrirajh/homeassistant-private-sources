@@ -37,7 +37,7 @@ PERMISSIONS: Final = {
     "core": "Changing how Home Assistant itself works while it runs",
     "secrets": "Everybody's credentials: secrets.yaml, .storage, private keys, the database",
     "scripts": "Starting all scripts, scenes and automations",
-    "assistant": "Using the assistant, voice pipelines and AI",
+    "assistant": "Using the assistant, voice pipelines and AI, and offering tools to them",
     "mqtt": "Sending and reading all MQTT messages",
     "notify": "Sending notifications",
     "dbus": "D-Bus, and with it services of the system underneath",

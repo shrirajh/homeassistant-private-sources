@@ -817,6 +817,17 @@ class Extension:
         entry = next((a for a in args if isinstance(a, ConfigEntry)), None)
         return await runtime.async_call(module, name, entry, _current_platform(), args)
 
+    def call_now(self, module: str, name: str, args: tuple) -> Any:
+        """The same on the loop, where Home Assistant waits for a plain function. It waits no
+        longer than for anything else (``_deadline``)."""
+        if self.runtime is None:
+            raise GuestLost(f"{self.domain} is not running")
+        if module.endswith(".llm") and name == "async_get_tools" and (
+            not doings.may_offer_tools(self.reach)
+        ):  # fmt: skip
+            return None
+        return self.runtime.call_now(module, name, args)
+
     async def async_call(self, module: str, name: str, args: tuple) -> Any:
         """One of the functions Home Assistant looks for in an integration."""
         package = module.count(".") == 1
@@ -1347,6 +1358,8 @@ def _standing_in(extension: Extension, module: str, name: str, found: Any) -> An
     else:
 
         def standing_in(*args: Any) -> Any:
+            if threading.get_ident() == extension.hass.loop_thread_id:
+                return extension.call_now(module, name, args)
             return asyncio.run_coroutine_threadsafe(
                 extension.async_call(module, name, args), extension.hass.loop
             ).result()

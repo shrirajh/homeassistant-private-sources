@@ -585,6 +585,10 @@ class Runtime:
             setattr(flow, name, value)
         return await getattr(flow, step)(*args)
 
+    def call_now(self, module: str, name: str, args: tuple) -> Any:
+        """A plain function that Home Assistant calls on its loop, so it runs on the one here."""
+        return getattr(importlib.import_module(module), name)(*args)
+
     async def async_call(
         self, module: str, name: str, entry: Any, platform: Any, args: tuple
     ) -> Any:

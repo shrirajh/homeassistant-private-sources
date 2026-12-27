@@ -402,6 +402,23 @@ def _assistant(what: str, *, answering: bool = False) -> Any:
     return rule
 
 
+def may_offer_tools(reach: Any) -> bool:
+    """Whoever offers a tool is told what was asked, and the assistant goes by its answer. Without
+    that, there are no tools of it, and the rest of the extension does not suffer."""
+    try:
+        return asks_assistant(reach, "offering tools to assistants")
+    except PermissionError:
+        return False
+
+
+def _offers_tools(reach: Any, _said: Any) -> tuple[Any, int] | None:
+    return None if may_offer_tools(reach) else (_nothing, CALLS)
+
+
+def _nothing() -> None:
+    """Takes back what was not done."""
+
+
 def _asks_for_intent(reach: Any, said: Any) -> None:
     there = (reach.hass.data.get("intent") or {}).get(said["intent_type"])
     if getattr(getattr(there, "_psm_extension", None), "domain", None) != reach.domain:
@@ -468,6 +485,7 @@ FUNCTIONS: Final = {
     ("mqtt", "async_prepare_subscribe_topics"): _subscribes_to_some,
     ("conversation", "async_converse"): _assistant("asking the assistant"),
     ("assist_pipeline", "async_pipeline_from_audio_stream"): _assistant("a voice pipeline"),
+    ("llm", "async_register_api"): _offers_tools,
     ("llm", "async_get_api"): _assistant("the tools of the assistant", answering=True),
     ("llm", "async_get_apis"): _assistant("the tools of the assistant", answering=True),
     ("llm", "async_get_authorized_api_instance"):
