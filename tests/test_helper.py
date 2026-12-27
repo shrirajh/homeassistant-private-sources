@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -133,6 +134,8 @@ async def test_a_newer_one_is_put_ready_by_itself(
         assert json.loads(ready.read_text())["version"] == "1.4.1"
         assert helper.installed_version == "1.4.0"
 
+    house.info |= {"missing": {"renewal": {"means": "by hand"}}}  # it would, and cannot
+    assert (await helper.status())["state"] == "outdated"
     is_running("1.3.1")  # does not know how
     assert (await helper.status())["state"] == "outdated"
     helper.install_files()
@@ -153,3 +156,13 @@ async def test_somebody_is_told_of_a_newer_one_once(house: House, helper: Helper
     house.info = {"version": current, "active": True}
     assert await helper._remind("restart_needed") == ""
     assert house.said == [ident, ident, f"not {ident}"]
+
+
+def test_each_part_that_can_be_missing_is_described() -> None:
+    from psm.companion.psm_reloader.isolation.parts import MEANS
+
+    named = {
+        name for path in helpers.BUNDLED.rglob("*.py")
+        for name in re.findall(r"\b(?:part|lost|works)\(\"([^\"]+)\"", path.read_text("utf-8"))
+    }  # fmt: skip
+    assert "renewal" in named and named <= MEANS.keys()

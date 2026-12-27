@@ -146,7 +146,7 @@ class Helper:
             state = "active"
         if state == "active" and installed != self.bundled_version:
             state = "outdated"
-            if _since(running, RENEWS_ITSELF):
+            if _since(running, RENEWS_ITSELF) and "renewal" not in (info.get("missing") or {}):
                 if _version(self._ready / "manifest.json") != self.bundled_version:
                     await asyncio.to_thread(self.put_ready)
                 state = "ready"

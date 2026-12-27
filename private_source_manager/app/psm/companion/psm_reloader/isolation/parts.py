@@ -38,6 +38,7 @@ MEANS: Final = {
     "cleaning up": "Something may go on running for entities that have been removed",
     "sign-in": "Integrations may sign in like whoever is in the house, if that takes no password",
     "issues": "What does not work is not shown in the repairs",
+    "renewal": "A newer helper has to be installed by hand",
 }
 
 #: Which do not work, and what was wrong.

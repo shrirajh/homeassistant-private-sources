@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Final
 from uuid import uuid4
 
-from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
 from homeassistant.core import Event, HomeAssistant, callback
 
 from .const import DOMAIN
@@ -22,6 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 
 #: In the configuration directory. The add-on writes to it.
 READY: Final = f"psm_isolated/.helper/{DOMAIN}"
+#: The last event there is, once everything else has been closed.
+_CLOSED: Final = "homeassistant_close"
 
 
 @callback
@@ -29,7 +30,7 @@ def async_wait(hass: HomeAssistant) -> None:
     async def closed(_event: Event) -> None:
         await hass.async_add_executor_job(take_over, Path(hass.config.config_dir))
 
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, closed)
+    hass.bus.async_listen_once(_CLOSED, closed)
 
 
 def take_over(config: Path) -> bool:
