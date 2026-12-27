@@ -121,6 +121,24 @@ async def main():""",
     return sealed, process
 
 
+@pytest.fixture(scope="session")
+def compared_before(tmp_path_factory) -> list[Path]:
+    """What the helper finds out about a Home Assistant that its list was not made for. It does so
+    once and keeps it, and here that is once for all tests. It reads a good part of the source, which
+    takes a small machine longer than a test, and each would start with those of the last ones still
+    at work."""
+    from isolation import compared
+
+    if compared.is_known(compared.version()):
+        return []
+    config = tmp_path_factory.mktemp("compared")
+    for what in ("moved", "changed"):
+        compared._kept(config, what, {})
+    found = sorted((config / "psm_isolated").iterdir())
+    assert [path.name for path in found] == [".changed.json", ".moved.json"]
+    return found
+
+
 async def until(true, within: float = 30.0) -> None:
     """Wait for something that has to happen. How long that takes says something about the
     computer, and only that it never does says something about the code."""

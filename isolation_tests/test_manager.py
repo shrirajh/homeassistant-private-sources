@@ -207,12 +207,15 @@ def add_on(tmp_path: Path) -> AddOn:
 
 
 @pytest.fixture
-async def hass(tmp_path: Path):
+async def hass(tmp_path: Path, compared_before: list[Path]):
     shutil.copytree(
         HELPER,
         tmp_path / "custom_components" / "psm_reloader",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
+    (tmp_path / "psm_isolated").mkdir()
+    for path in compared_before:
+        shutil.copy(path, tmp_path / "psm_isolated")
     hass = HomeAssistant(str(tmp_path))
     hass.config.skip_pip = True
     loader.async_setup(hass)
