@@ -830,7 +830,9 @@ class Link:
                 if dataclasses.is_dataclass(kind) and kind.__dataclass_params__.frozen:
                     names = tuple(f.name for f in dataclasses.fields(kind))
                 elif (given := getattr(kind, "__attrs_attrs__", None)) is not None:
-                    frozen = kind.__setattr__ is not object.__setattr__
+                    # One of these may have its own way of setting and be anything but frozen.
+                    about = getattr(kind, "__attrs_props__", None)
+                    frozen = getattr(about, "is_frozen", False)
                     names = tuple(a.name for a in given) if frozen else ()
             self._facts[kind] = names = tuple(n for n in names if not n.startswith("_"))
         if not names:
@@ -839,10 +841,10 @@ class Link:
         return {n: v for n, v in found.items() if v is None or type(v) in _SIMPLE or n in _ALWAYS}
 
     def _shown(self, owner: Any, name: str, missing: Any = None) -> Any:
-        """An attribute as it would be if somebody asked for it."""
+        """An attribute as it would be if somebody asked for it, which nobody has."""
         found = getattr(owner, name, missing)
         if self._sifts and found is not missing:
-            found = self._policy.shown(owner, name, found)
+            found = self._unasked.shown(owner, name, found)
             if type(found) is str and self._policy.hides(found, words=True):
                 return None
         return found

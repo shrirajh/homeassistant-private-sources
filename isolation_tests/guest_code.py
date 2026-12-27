@@ -441,3 +441,8 @@ class Chained(UserDict):
 
 def iterators():
     return [Chained({"a": 1}), iter({"b": 2}), iter([])]
+
+
+def about_a_user(user, asks):
+    kept["user"] = user
+    return [user.id, user.is_active, user.name if asks else None]

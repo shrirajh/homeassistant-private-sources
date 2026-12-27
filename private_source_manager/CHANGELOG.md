@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.11
+
+- An integration in a process of its own no longer shows up as asking for the name of a user when it
+  was only handed that user, for example with a request to one of its pages.
+- It sees at once if a user is deactivated or gets other rights.
+- Helper 1.4.4, which takes over by itself.
+
 ## 0.6.10
 
 - Versions are shown by their tag or branch first and then the commit, also if just a commit was

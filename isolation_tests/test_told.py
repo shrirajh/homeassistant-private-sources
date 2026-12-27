@@ -436,3 +436,18 @@ async def test_a_user_has_the_name_of_somebody_that_it_sees(house, access, name)
         "Somebody" if "permissions" in access else None
     )
     assert reach.shown(alex, "id", alex.id) == alex.id
+
+
+@pytest.mark.parametrize("asks", [False, True])
+async def test_only_who_asks_for_a_name_has_asked_for_it(house, guest, asks: bool) -> None:  # noqa: F811
+    from homeassistant.auth.models import User
+
+    alex = User(name="Alex", perm_lookup=None, is_active=True)
+    house.states.async_set("person.alex", "home", {"user_id": alex.id})
+    reach = reaching(house, {})
+    call = guest(policy=reach)
+    assert await call("about_a_user", alex, asks) == [alex.id, True, None]
+    assert [r["what"] for r in reach.refusals.all()] == (["the name of a user"] if asks else [])
+
+    alex.is_active = False
+    assert (await call("about_a_user", alex, asks))[1] is False, "as it is now"
