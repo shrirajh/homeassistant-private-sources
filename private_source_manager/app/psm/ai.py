@@ -364,11 +364,14 @@ class Reviews:
             )
             laid_out = False
             # What was read before needs no turn, which can be hours away.
-            while some := self._open(run, units):
+            while self._open(run, units):
                 await self._after_the_urgent(run)
                 async with self.one:
                     if run.stop.is_set():
                         return
+                    # Whoever had its turn before may have read some of the same.
+                    if not (some := self._open(run, units)):
+                        break
                     run.state = "running"
                     if not laid_out:
                         await asyncio.to_thread(_lay_out, folder / "code", texts)

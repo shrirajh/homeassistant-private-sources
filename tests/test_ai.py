@@ -611,11 +611,10 @@ async def test_what_can_be_installed_is_read_first(watched: Watched, model: Mode
     model.says = lambda _m, file, _s: PROBED if file == "the probe" else [finish()]
     said = await watched.check()
     assert said["reading"] and said["held_back"] and await watched.version() == "v1.1.0"
-    young = ["return 2" in json.dumps(said["messages"]) for _, said in model.asked]
-    assert {file for file, _ in model.asked[: young.index(True)]} > {
-        f"part_{n}.py" for n in range(3)
-    }
-    assert all(young[young.index(True) :])
+    second = ["return 2" in json.dumps(said["messages"]) for _, said in model.asked]
+    first = second.index(True)
+    assert {file for file, _ in model.asked[:first]} > {f"part_{n}.py" for n in range(3)}
+    assert all(second[first:]), "what both have in common is read once"
     read = await (await watched.client.get("/api/repos")).json()
     whole = f"/api/repos/{watched.rid}/ai?ref={read[0]['held_back']['sha']}"
     read = await (await watched.client.get(whole)).json()
