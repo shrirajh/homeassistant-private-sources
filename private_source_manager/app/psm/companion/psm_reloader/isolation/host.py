@@ -582,13 +582,20 @@ class Extension:
         states = [s for s in self.hass.states.async_all() if sight.sees(s.entity_id)]
         if sight.filters and sight.see.ha == "none":
             self.reach.note("seeing all entities", see="*")
-        self._mirrored = {s.entity_id for s in states}
-        link.tell_news("states", states)
-        for kind, tell, more in (
-            ("state_changed", changed, {}),
-            ("state_reported", reported, {"event_filter": callback(lambda _data: True)}),
-        ):
-            link.undo.add(self.hass.bus.async_listen(kind, tell, **more))
+        undo = []
+        with parts.part("states"):
+            for kind, tell, more in (
+                ("state_changed", changed, {}),
+                ("state_reported", reported, {"event_filter": callback(lambda _data: True)}),
+            ):
+                undo.append(self.hass.bus.async_listen(kind, tell, **more))
+                _first(self.hass.bus, kind)
+            link.undo.update(undo)
+            self._mirrored = {s.entity_id for s in states}
+            link.tell_news("states", states)
+            return
+        for one in undo:  # and it goes on asking each time, which is slower and never wrong
+            one()
 
     @callback
     def _rearranged(self, _event: Any) -> None:
@@ -955,6 +962,15 @@ async def _take_step(self: Any, step: str, args: tuple) -> Any:
         found = dict(found)
         found.update({n: getattr(self, n) for n in ("flow_id", "handler") if n in found})
     return found
+
+
+def _first(bus: Any, kind: str) -> None:
+    """Have the last one who began to listen be told before all others.
+
+    Home Assistant tells them in the order in which they came. An extension's own come before its
+    copy of the states does, and it would be told of a change that it finds nothing of."""
+    listeners = bus._listeners[kind]
+    listeners.insert(0, listeners.pop())
 
 
 def _step(name: str) -> Any:

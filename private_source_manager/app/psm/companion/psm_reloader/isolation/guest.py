@@ -259,8 +259,8 @@ class _Report(logging.Handler):
 class _States:
     """``hass.states``. Whoever reads a lot of them gets a copy that is kept up to date.
 
-    Changes arrive in the order they were made, and before the answer to anything that made one,
-    so reading what one has just set works as it always has."""
+    Changes arrive in the order they were made, before anybody is told of them and before the
+    answer to anything that made one, so reading what one has just set works as it always has."""
 
     #: Reads, before that pays.
     _OFTEN = 30
@@ -280,8 +280,8 @@ class _States:
     def _here(self) -> dict[str, Any] | None:
         if self._all is None:
             self._asked += 1
-            if self._asked > self._OFTEN:
-                self._mirror()  # and by the time that is answered they are here
+            if self._asked == self._OFTEN + 1:
+                self._mirror()  # and by the time that is answered they are here, if they can be
         return self._all
 
     def _begin(self, states: list) -> None:
@@ -330,7 +330,45 @@ class _States:
         """Where Home Assistant itself has them, and where templates look that want all."""
         if self._all is None:
             self._mirror()
+        if self._all is None:
+            return {s.entity_id: s for s in self._there.async_all()}
         return self._all
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._there, name)
+
+
+class _Bus:
+    """``hass.bus``. Whether an extension wants to hear of an event it says itself, over here. In
+    Home Assistant everything would have to wait for what it says."""
+
+    def __init__(self, hass: Any, there: Any) -> None:
+        self._hass, self._there = hass, there
+
+    @property
+    def __class__(self) -> type:
+        from homeassistant import core
+
+        return getattr(core, "EventBus", _Bus)
+
+    def async_listen(
+        self, event_type: Any, listener: Any, event_filter: Any = None, **more: Any
+    ) -> Any:
+        if event_filter is not None:
+            listener = self._if(event_filter, listener)
+        return self._there.async_listen(event_type, listener, event_filter, **more)
+
+    def _if(self, wanted: Any, listener: Any) -> Any:
+        from homeassistant.core import HassJob, callback
+
+        job = HassJob(listener)
+
+        @callback
+        def heard(event: Any) -> None:
+            if wanted(event.data):
+                self._hass.async_run_hass_job(job, event)
+
+        return heard
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._there, name)
@@ -457,6 +495,8 @@ class Runtime:
         hass.data = _Data(self.domain, data, _kept_here())
         for name in ("bus", "services", "config", "config_entries"):
             setattr(hass, name, getattr(there, name))
+        with part("signals"):
+            hass.bus = _Bus(hass, there.bus)
         hass.states = there.states
         with part("states"):
             hass.states = _States(self.link, there.states, mirror)

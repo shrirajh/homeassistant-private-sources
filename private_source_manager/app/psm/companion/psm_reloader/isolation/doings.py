@@ -80,19 +80,18 @@ def _without_codes(event: Any) -> Any:
 
 
 def _listens(reach: Any, said: Any) -> None:
-    """The filter is called with what an event says, and so before anybody has looked at that."""
+    """Its own filter has the last word, and says it over there (guest.py). The one that is here
+    only sees to it that nothing is told that it is not to hear of."""
     _wants_to_hear(reach, said)
-    if (wanted := said.get("event_filter")) is None or reach.sight.unlimited:
+    if said.get("event_filter") is None:
         return
-    kind = str(said["event_type"])
-    if kind == "*":
-        raise reach.refuse("a filter of its own for all events at once")
     from homeassistant.core import Event, callback
+
+    kind = str(said["event_type"])
 
     @callback
     def filtered(data: Any) -> bool:
-        event = heard(reach, Event(kind, data))
-        return event is not None and bool(wanted(event.data))
+        return reach.sight.unlimited or kind == "*" or heard(reach, Event(kind, data)) is not None
 
     said["event_filter"] = filtered
 

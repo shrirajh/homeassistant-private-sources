@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.18
+
+- **An integration in a process of its own that is told of a change of an entity finds that change made** when
+  it looks. Until now it could find the state from before, if it had been looking at many: what it showed
+  was one step behind, and it could miss that something had been opened or switched on.
+- Integrations in processes of their own hear of events that they filter themselves. They heard of none.
+- Helper 1.4.10, which takes over by itself.
+
 ## 0.6.17
 
 - If a newer version changes nothing of what is installed here, but only other parts of its repository, it
