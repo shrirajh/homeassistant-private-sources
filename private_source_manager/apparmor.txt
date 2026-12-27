@@ -39,7 +39,7 @@ profile private_source_manager flags=(attach_disconnected,mediate_deleted) {
   /homeassistant/** rwkl,
   /addons/** rwkl,
   /tmp/** rwkl,
-  /run/ rw,
+  /run/ rwk,
   /run/** rwkl,
   /var/** rwkl,
   /dev/** rwk,
