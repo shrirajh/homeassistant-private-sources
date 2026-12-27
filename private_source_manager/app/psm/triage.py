@@ -136,7 +136,9 @@ SYSTEM: Final = Task(
         "kernel, scripts, services and patches. Options of the kernel that keep programs apart "
         "(AppArmor, seccomp, namespaces, control groups, checks of signatures) matter most, and "
         "so does anything by which a device might not start. An option that is gone from one file "
-        "may be set in another one: search for it before you say that it is off.",
+        "may be set in another one: search for it before you say that it is off. The person "
+        "installs the finished system as it is published and never builds it, so what only matters "
+        "for building it, or for a build of one's own, is nothing to report.",
         how=_HOW,
     ),
     _OF_AN_UPDATE,

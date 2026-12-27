@@ -148,7 +148,7 @@ export class AiSection extends LitElement {
     const all = !!about && about.units > 0 && about.looked_at >= about.units;
     return html`<section class="card group">
       <header>
-        <h2 class="grow">What an AI says about it</h2>
+        <h2 class="grow">Porthole: what an AI says about it</h2>
         ${going
           ? html`<button class="small" @click=${this.pause}>Pause</button>`
           : about && !all && about.units
@@ -294,7 +294,7 @@ export class AiServer extends LitElement {
     if (!kept) return nothing;
     const thinking = kept.thinking === null ? "" : kept.thinking ? "on" : "off";
     return html`<div class="card">
-      <h2>An AI that reads the code</h2>
+      <h2>Porthole: an AI that reads the code</h2>
       <p class="hint">
         A language model can read the code of an extension before you install it, and say what it
         notices. It gets nothing but a way to read that code: it can change nothing, start nothing and

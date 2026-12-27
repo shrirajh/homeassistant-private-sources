@@ -579,6 +579,8 @@ def _is_for(root: Path, device: str) -> Any:
     makers = {
         "/".join(n.split("/")[:3]) for n in named if n.startswith("buildroot-external/board/")
     }
+    mine = _chosen(text)
+    others = _chosen(*((_text(p) or "") for p in root.rglob("*_defconfig"))) - mine
 
     def concerns(name: str) -> bool:
         match name.split("/")[1:]:
@@ -588,9 +590,17 @@ def _is_for(root: Path, device: str) -> Any:
                 return "/".join(name.split("/")[:3]) in makers
             case ["kernel", *_]:
                 return name in named
+            case ["package" | "patches", program, *_]:
+                # One that no device names is there because another program needs it.
+                return program.upper().replace("-", "_") not in others
         return True
 
     return concerns
+
+
+def _chosen(*configs: str) -> set[str]:
+    """The programs that are switched on in these."""
+    return {name for text in configs for name in re.findall(r"^BR2_PACKAGE_(\w+)=y", text, re.M)}
 
 
 def system(
@@ -607,8 +617,7 @@ def system(
     mine = sorted(n for n in names if n.startswith(_ON_IT) and any(c(n) for c in concerns))
     others = sorted(n for n in names - set(mine) if not _same_bytes(before / n, root / n))
     found, rest = files(before, root, mine, _risks_of_system(root, mine), {})
-    config = "\n".join(p.read_text("utf-8", "replace") for p in root.rglob("*_defconfig"))
-    chosen = set(re.findall(r"^BR2_PACKAGE_(\w+)=y", config, re.M))
+    chosen = _chosen(*((_text(p) or "") for p in root.rglob("*_defconfig")))
     programs: dict[str, list[str]] = {"": [], "other": []}
     replaced = []
     for a, b in ((before, root), (build_before, build)):

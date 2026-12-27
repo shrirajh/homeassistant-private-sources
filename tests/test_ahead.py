@@ -90,7 +90,10 @@ def system(number: int, *, apart: str, kernel: str) -> dict[str, str]:
         "$(BR2_EXTERNAL_HAOS_PATH)/kernel/more.config "
         '$(BR2_EXTERNAL_HAOS_PATH)/kernel/moved.config"\n'
         'BR2_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/board/maker/thing.sh"\n',
-        "buildroot-external/configs/other_defconfig": f"BR2_X={number}\n",
+        "buildroot-external/configs/other_defconfig": f"BR2_X={number}\nBR2_PACKAGE_BIG_FAN=y\n",
+        "buildroot-external/package/big-fan/turn.sh": f"echo {number}\n",
+        "buildroot-external/patches/locker/key.patch": f"+{number}\n",
+        "buildroot-external/package/hinge/hinge.sh": f"echo {number}\n",
         "buildroot-external/kernel/other.config": f"{apart}\n",
         "buildroot-external/board/maker/shared.sh": f"echo {number}\n",
         "buildroot-external/board/somebody/start.sh": f"echo {number}\n",
@@ -208,14 +211,15 @@ def test_what_is_different_in_the_system(tmp_path: Path) -> None:
     risks = {f["file"].rpartition("/")[2]: f["risks"] for f in found["files"]}
     apart = ["Switched off, or left to chance: CONFIG_SECURITY_APPARMOR"]
     assert risks == {"haos.config": apart, "run.sh": [], "meta": [], "shared.sh": [],
-                     "more.config": [], "moved.config": []}, "that one is only in another file"  # fmt: skip
+                     "more.config": [], "moved.config": [], "key.patch": [], "hinge.sh": []}  # fmt: skip
     assert found["rest"].pop("Files that are only for building it") == [
         ".github/workflows/x.yml", "Documentation/kernel.md", "Makefile",
     ]  # fmt: skip
     assert found["rest"].pop("Files that are only for other devices") == [
         f"buildroot-external/{name}"
-        for name in ("board/somebody/start.sh", "configs/other_defconfig", "kernel/other.config")
-    ]
+        for name in ("board/somebody/start.sh", "configs/other_defconfig", "kernel/other.config",
+                     "package/big-fan/turn.sh")
+    ]  # fmt: skip
     assert found["rest"] == {
         "The same file as before by its name, and another one by its checksum": [
             "tidy: tidy-7.tar.gz"
@@ -225,7 +229,7 @@ def test_what_is_different_in_the_system(tmp_path: Path) -> None:
     }
     # One that nobody knows may have all of it.
     for device in ("", "something-new"):
-        assert len(compare.system(*folders, device)["files"]) == 9
+        assert len(compare.system(*folders, device)["files"]) == 12
 
 
 # --- by itself, at night --------------------------------------------------------------------------

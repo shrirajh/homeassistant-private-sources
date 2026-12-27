@@ -1167,7 +1167,7 @@
         the Settings tab.
       </p>`;const s=this.state_==="running"||this.state_==="waiting",a=!!t&&t.units>0&&t.looked_at>=t.units;return r`<section class="card group">
       <header>
-        <h2 class="grow">What an AI says about it</h2>
+        <h2 class="grow">Porthole: what an AI says about it</h2>
         ${s?r`<button class="small" @click=${this.pause}>Pause</button>`:t&&!a&&t.units?r`<button class="small" ?disabled=${!e.can} @click=${this.begin}>
                 ${this.state_==="paused"||t.looked_at?"Go on":"Have it read the code"}
               </button>`:l}
@@ -1241,7 +1241,7 @@
         transition: width 0.4s;
       }
     `];H([v()],K.prototype,"rid",2);H([v()],K.prototype,"ref",2);H([h()],K.prototype,"settings",2);H([h()],K.prototype,"about",2);H([h()],K.prototype,"error",2);K=H([y("psm-ai")],K);let J=class extends b{constructor(){super(...arguments),this.models=[],this.busy=!1,this.error="",this.notice=""}connectedCallback(){super.connectedCallback(),p.ai.settings().then(e=>this.kept=e).catch(()=>{})}render(){const e=this.kept;if(!e)return l;const t=e.thinking===null?"":e.thinking?"on":"off";return r`<div class="card">
-      <h2>An AI that reads the code</h2>
+      <h2>Porthole: an AI that reads the code</h2>
       <p class="hint">
         A language model can read the code of an extension before you install it, and say what it
         notices. It gets nothing but a way to read that code: it can change nothing, start nothing and
@@ -1695,7 +1695,7 @@
           .checked=${re(e.isolated)}
           @change=${s=>this.isolate(e,s.target.checked)}
         />
-        In a process of its own, which can neither hold up nor bring down Home Assistant
+        In a process of its own (Airlock), which can neither hold up nor bring down Home Assistant
       </label>
       ${Object.values(this.processes).map(s=>r`
           ${s.ended?r`<p class="hint">Last ended ${ut(s.ended.at)}: ${s.ended.why}</p>`:l}

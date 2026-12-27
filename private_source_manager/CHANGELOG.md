@@ -2,7 +2,7 @@
 
 ## 0.6.0
 
-- **Integrations run in processes of their own**, unless you switch that off for one. One that hangs
+- **Airlock: integrations run in processes of their own**, unless you switch that off for one. One that hangs
   or crashes no longer takes Home Assistant with it, and updates need no restart. Integrations that
   are installed already stay where they are until you move them, in their details, which takes one
   restart.
@@ -25,7 +25,7 @@
   An automatic update that brings something like that along waits for you.
 - **All Python packages are read,** also those that are only needed by others, and the versions that
   were read are the ones that get installed.
-- **An AI can read the code** before you install or update something, if you name a server for that
+- **Porthole: an AI can read the code** before you install or update something, if you name a server for that
   (Settings), which can be one of your own. It can only read and report. Its notes are shown next to
   the permission and the line that they are about. It decides nothing and takes nothing back.
   Automatic updates wait until it has read them, and for you if it notes something serious.

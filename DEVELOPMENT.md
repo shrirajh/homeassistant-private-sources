@@ -45,34 +45,11 @@ docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
 Keep `VERSION` in its `const.py` equal to the `version` in its `manifest.json`; the add-on
 compares the copy it ships with the one Home Assistant runs.
 
-### Extensions in processes of their own
+### Airlock
 
-`companion/psm_reloader/isolation` runs an extension outside Home Assistant. The add-on puts its
-code into `psm_isolated/<domain>/`, with what it may do in `isolation.json`, and leaves a stand-in in
-`custom_components/<domain>/` (`app/psm/isolate.py`). `manager.py` starts one `host.py` for each.
-
-| File | |
-|---|---|
-| `link.py` | Carries Python objects, calls and exceptions across a socket |
-| `guest.py`, `host.py` | The extension's process, and Home Assistant's side of it |
-| `nursery.py` | Loads Home Assistant's code once and forks the processes, which share that memory |
-| `access.py`, `confine.py` | What is allowed, and how the system enforces it |
-| `objects.py`, `rules.py` | What it may do with what Home Assistant has |
-| `sight.py` | Which entities there are for it, and which it may control |
-| `doings.py` | Starting scripts, firing events, messages, the assistant |
-| `handed.py` | Copies of its files for actions that open them |
-| `owned.py` | What is somebody's besides entities: statistics, devices, issues, tags |
-| `media.py` | What there is to play, and whose it is |
-| `history.py` | What each may do, what has changed, and telling the user |
-| `reviewed.json`, `reviewed.py` | The list that this goes by |
-| `trace.py`, `compared.py` | Reading Home Assistant's code, and comparing it with the list |
-| `packages.py` | Installing Python packages within the same limits |
-| `parts.py`, `stand_in.py` | Doing without what Home Assistant no longer has |
-| `network.py`, `names.py` | Where it may connect to, by BPF programs and a resolver |
-| `web.py`, `addresses.py` | Its web addresses, and what is no page |
-| `files.py`, `radio.py` | Storage and Bluetooth |
-| `agent.py`, `machines.py` | Running on another machine |
-| `gate.py` | Home Assistant's part of the network limits, on another machine |
+What it is, how it works and which file does what is in [docs/airlock.md](docs/airlock.md). It is in
+`companion/psm_reloader/isolation`. The add-on prepares an integration for it in `app/psm/isolate.py`, and
+`manager.py` starts one `host.py` for each.
 
 Its tests need Linux and Home Assistant with `msgpack`. As root they also cover what the system
 enforces, which is skipped otherwise:
@@ -99,20 +76,13 @@ import nothing of ours, and are guesses: nothing may depend on them that the san
 
 ### What extensions may use of Home Assistant
 
-`reviewed.json` lists every function, attribute, method and action of Home Assistant that an extension
-in a process of its own reaches, and `objects.py` refuses the rest. The question for each is: can it
-write a file, run a command, open a connection or give away what another integration signs in with,
-for whoever asks? What is fine for some things only has a rule in `rules.py`, by its name.
+`reviewed.json` lists what an extension in a process of its own reaches of Home Assistant, and
+`objects.py` refuses the rest. What its parts mean is in [docs/airlock.md](docs/airlock.md#the-list).
 
-- `functions` run in Home Assistant. `here` are those that can as well run in the extension's process,
-  where they do no harm: put a function there if that works. `by_name` are pure ones that both sides
-  know by their name.
-- `members` are attributes and methods by the class that has them, and `changed` those whose dicts and
-  lists an extension may change. Those of a library are at the end, and were looked at by hand.
-- `entities` are classes that Home Assistant makes one of for an entity of the extension's, and
-  `provided` those that an extension hands over for Home Assistant to call.
-- `actions` are those of Home Assistant's own integrations. Actions of others are not on it, and are
-  not refused. `without` names what may not be given to one.
+- Put a function into `here` if it works in the extension's process, where it does no harm.
+- What is fine for some things only gets a rule in `rules.py`, by its name.
+- Members of classes from libraries are at the end, and were looked at by hand.
+- Actions of other extensions are not on it, and are not refused.
 - `tools/refused.json` has what there was and is not on the list, so that what is new can be told
   apart.
 
@@ -180,12 +150,9 @@ has a name and a sentence in `FLAGS`. A new one needs a test with something that
 one with ordinary code that must not be. Try it with some large packages too: a finding that every
 library has helps nobody.
 
-### Reviews by a language model
+### Porthole
 
-`reviewer/` is a small TypeScript program on top of
-[pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), which keeps each
-conversation in an SQLite file, so that it can be paused and goes on later. `harness.py` starts it, and
-`ai.py` decides what is read and keeps what was said.
+How it works, and the rules that a change has to keep, are in [docs/porthole.md](docs/porthole.md).
 
 ```bash
 cd reviewer
@@ -193,19 +160,6 @@ npm ci --ignore-scripts
 npm run check
 npm run build      # writes one file into the add-on, commit the result
 ```
-
-The rules that it is built on, which a change must keep:
-
-- **It gets five tools:** list, read, search, report, finish. None writes, runs or fetches. The code is
-  read into memory at the start, and a tool looks a name up in that, so there is no path to go astray.
-- **It is held from outside as well:** by Node's permission model (nothing but its program and two
-  folders, no child processes, no addons), by an empty environment, and by an AppArmor profile.
-- **Everything that it says is checked** before it counts: the file has to be the one that it was given,
-  and the quoted words have to be there.
-- **Nothing that it says removes anything.** What was found without it is shown as it was. There is no
-  way for it to say that something is fine.
-- **It is tested each time,** with a file that has something plainly wrong in it, after it has read the
-  code. It is another one each time (`probe()` in `harness.py`). If it has nothing to say about that either, its silence is worth nothing.
 
 A change to what it is asked needs a higher `VERSION` in `harness.py`, or old answers are kept. The
 tests bring a server of their own that says what the test wants (`tests/test_ai.py`). They need

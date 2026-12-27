@@ -395,7 +395,7 @@ export class ExtensionView extends Acting {
           .checked=${live(repo.isolated)}
           @change=${(e: Event) => this.isolate(repo, (e.target as HTMLInputElement).checked)}
         />
-        In a process of its own, which can neither hold up nor bring down Home Assistant
+        In a process of its own (Airlock), which can neither hold up nor bring down Home Assistant
       </label>
       ${Object.values(this.processes).map(
         (p) => html`

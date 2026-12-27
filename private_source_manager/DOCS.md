@@ -45,13 +45,14 @@ An add-on cannot touch what runs inside Home Assistant. A small integration (`ps
 does that for it: install it from **Settings → Helper** and restart Home Assistant once. The
 add-on then creates its entry by itself. It only answers administrators and the add-on.
 
-## Integrations in processes of their own
+## Airlock: integrations in processes of their own
 
 Normally every integration runs inside Home Assistant. One that hangs stops everything, one that
 crashes in a compiled library takes everything down, and any of them can read every password there
 is. An integration that is installed here gets a process of its own instead, unless you switch
-that off for it (**Where it runs**, on its page). Home Assistant and the integration do not notice: entities,
-devices, setup dialogs, actions and events work as before.
+that off for it (**Where it runs**, on its page). Home Assistant and the integration do not notice:
+entities, devices, setup dialogs, actions and events work as before. This part is called Airlock. How
+it works and what it cannot do is [written down here](https://github.com/shrirajh/homeassistant-private-sources/blob/main/docs/airlock.md).
 
 - **It hangs or crashes:** its entities become unavailable after a few seconds, its process is
   ended and started again. Home Assistant goes on.
@@ -195,12 +196,14 @@ limits it and what it may do. Paste it into any assistant outside of Home Assist
 person. The report has lines of the code in it, so think twice if that is a private repository of
 somebody else.
 
-### An AI that reads the code
+### Porthole: an AI that reads the code
 
 The add-on can also have a language model read the code of an extension before you install or update
 it. Name a server for that on the **Settings** tab: any that speaks as OpenAI's does
 (`https://ai.example.com/v1`), also one of your own. Without one, nothing of this happens and nothing
-is sent anywhere. **The code goes to that server**, also the code of your private repositories.
+is sent anywhere. **The code goes to that server**, also the code of your private repositories. This
+part is called Porthole, for it can look in and touch nothing. There is
+[more about it here](https://github.com/shrirajh/homeassistant-private-sources/blob/main/docs/porthole.md).
 
 Once a server is set up, it reads everything you are about to install and every update that is found,
 without being asked. You can turn that off, and start it with the button on the page of an extension
@@ -555,7 +558,7 @@ and the list is complete:
 
 Then the AI that you have set up reads each change, the riskiest first, and notes what you may have to
 do something about, which checks are gone or weaker, and what can be reached that could not be before.
-What is said [above](#an-ai-that-reads-the-code) about its notes goes for these as well: they are
+What is said [above](#porthole-an-ai-that-reads-the-code) about its notes goes for these as well: they are
 guesses, and only change the order. New risks that the comparison has found are listed whatever it
 says. **Copy what stands out for an AI** gives you all of that as one text, for a person or for a more
 capable AI to go on from.
