@@ -511,6 +511,10 @@ should keep restarting. `hacs.json` is left to HACS: an extra key there could fa
 validation. Each repository's **Apply updates without restarting** switch (on by default)
 turns it off for that repository.
 
+Python packages that the new version asks for are installed first, while the one before still runs. If one
+cannot be had, that one goes on. If it needs another version of a package that is in use already, you're
+told to restart, for Home Assistant can only have one of them loaded.
+
 The helper refuses to reload itself or any integration that ships with Home Assistant.
 
 ## When Home Assistant freezes

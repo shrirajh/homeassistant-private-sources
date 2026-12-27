@@ -7,6 +7,8 @@ skipped elsewhere.
 
 from __future__ import annotations
 
+import importlib
+import json
 import shutil
 import sys
 import threading
@@ -257,3 +259,101 @@ def test_if_it_cannot_the_old_one_stays(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.undo()
     monkeypatch.syspath_prepend(str(COMPANION.parent))
     assert renew.take_over(tmp_path) is True and (here / "manifest.json").read_text() == "new"
+
+
+class Index:
+    """In place of the one that packages come from."""
+
+    def __init__(self, folder: Path, entry: ConfigEntry) -> None:
+        self.folder, self.entry, self.asked, self.works = folder, entry, [], True
+
+    def put(self, name: str, version: str) -> None:
+        for old in self.folder.glob(f"{name}-*.dist-info"):
+            shutil.rmtree(old)
+        about = self.folder / f"{name}-{version}.dist-info"
+        about.mkdir(parents=True)
+        (about / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+        )
+        (about / "RECORD").write_text(f"{name}.py,,\n{about.name}/METADATA,,\n")
+        (self.folder / f"{name}.py").write_text(f"VERSION = '{version}'\n")
+
+    def install(self, package: str, **_how) -> bool:
+        self.asked.append((package, self.entry.state is ConfigEntryState.LOADED))
+        if self.works:
+            self.put(*package.split("=="))
+        return self.works
+
+
+@pytest.fixture
+async def index(hass: HomeAssistant, tmp_path: Path, monkeypatch):
+    write_demo(tmp_path, "1.0.0")
+    entry = await add_entry(hass)
+    found = Index(tmp_path / "packages", entry)
+    found.folder.mkdir()
+    monkeypatch.syspath_prepend(str(found.folder))
+    monkeypatch.setattr("homeassistant.requirements.pkg_util.install_package", found.install)
+    hass.config.skip_pip = False
+    yield found
+    for name in ("made_up_one", "made_up_two"):
+        sys.modules.pop(name, None)
+
+
+def ask_for(config: Path, *packages: str) -> None:
+    path = config / "custom_components/demo/manifest.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"requirements": list(packages)}))
+
+
+async def test_new_packages_are_there_before_the_old_code_goes(
+    hass: HomeAssistant, tmp_path: Path, index: Index
+) -> None:
+    from homeassistant.requirements import async_get_integration_with_requirements
+
+    module = (await reloader(hass)).reload
+    assert (await async_get_integration_with_requirements(hass, "demo")).version == "1.0.0"
+    write_demo(tmp_path, "2.0.0")
+    ask_for(tmp_path, "made_up_one==1.0")
+    assert (await module.async_reload_integration(hass, "demo"))["version"] == "2.0.0"
+    assert index.asked == [("made_up_one==1.0", True)], "once, while it still ran"
+    assert (await async_get_integration_with_requirements(hass, "demo")).version == "2.0.0"
+    assert hass.data["demo"] == "2.0.0"
+
+
+async def test_if_a_package_cannot_be_had_the_old_code_goes_on(
+    hass: HomeAssistant, tmp_path: Path, index: Index
+) -> None:
+    module, index.works = (await reloader(hass)).reload, False
+    write_demo(tmp_path, "2.0.0")
+    ask_for(tmp_path, "made_up_one==1.0")
+    with pytest.raises(module.ReloadError, match="made_up_one==1.0 could not be installed") as err:
+        await module.async_reload_integration(hass, "demo")
+    assert err.value.code == "restart_required"
+    assert hass.data["demo"] == "1.0.0" and index.entry.state is ConfigEntryState.LOADED
+    index.works = True  # and the next time it is tried again
+    await module.async_reload_integration(hass, "demo")
+    assert hass.data["demo"] == "2.0.0"
+
+
+async def test_a_package_that_is_in_use_cannot_be_changed_without_a_restart(
+    hass: HomeAssistant, tmp_path: Path, index: Index
+) -> None:
+    module = (await reloader(hass)).reload
+    index.put("made_up_one", "1.0")
+    index.put("made_up_two", "1.0")
+    write_demo(tmp_path, "2.0.0")
+    ask_for(tmp_path, "made_up_one==2.0", "made_up_two==1.0")
+    importlib.import_module("made_up_two")
+    await module.async_reload_integration(hass, "demo")
+    assert hass.data["demo"] == "2.0.0", "nobody has loaded the one that has changed"
+    write_demo(tmp_path, "3.0.0")
+    ask_for(tmp_path, "made_up_one==2.0", "made_up_two==2.0")
+    for _ in range(2):  # it is there the second time, and the one before is still loaded
+        with pytest.raises(module.ReloadError, match="another version of made-up-two, which is in"):
+            await module.async_reload_integration(hass, "demo")
+        assert hass.data["demo"] == "2.0.0" and index.entry.state is ConfigEntryState.LOADED
+    # Back to the one that is loaded.
+    write_demo(tmp_path, "4.0.0")
+    ask_for(tmp_path, "made_up_one==2.0", "made_up_two == 1.0")
+    index.put("made_up_two", "1.0")
+    await module.async_reload_integration(hass, "demo")
+    assert hass.data["demo"] == "4.0.0"

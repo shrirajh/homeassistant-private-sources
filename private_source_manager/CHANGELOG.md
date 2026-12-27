@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.15
+
+- **Python packages that are new in an update** are installed when an integration inside Home Assistant is
+  updated without a restart, before the version that runs is taken down. Until now they were only
+  installed at the next restart. If that fails, the version before goes on.
+- If an update needs another version of a package that is in use already, it says that Home Assistant has to
+  be restarted.
+- Helper 1.4.8, which takes over by itself.
+
 ## 0.6.14
 
 - **New errors after a change**: if an extension logs an error that it did not log before, within two
