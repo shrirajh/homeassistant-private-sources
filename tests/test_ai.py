@@ -74,7 +74,8 @@ class Model:
         messages = said["messages"]
         first = next(_text(m) for m in messages if m["role"] == "user")
         file = re.search(
-            r"(?:Go through the file|functions in) (\S+)\.|\n(packages/.+), lines", first
+            r"(?:Go through the file|(?:functions|changes) in) (\S+)\.|\n(packages/.+), lines",
+            first,
         )
         file = next(g for g in file.groups() if g)
         self.asked.append((file, said))

@@ -8,6 +8,7 @@ to git through GIT_ASKPASS so they never appear in a process listing.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -15,7 +16,7 @@ import shlex
 import shutil
 import tarfile
 import tempfile
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,6 +73,11 @@ def _summarise(stderr: str) -> str:
         if cleaned and not cleaned.startswith("Warning:"):
             return cleaned.removeprefix("fatal: ").removeprefix("error: ")
     return ""
+
+
+def _files_of(archive: Path, dest: Path) -> None:
+    with tarfile.open(archive) as tar:
+        tar.extractall(dest, [m for m in tar if m.isfile()], filter="data")
 
 
 def _write_private_key(path: Path, material: bytes) -> None:
@@ -222,6 +228,37 @@ class Git:
         return [{"path": path, "how": how.get(kind[:1], "changed")}
                 for kind, path in zip(parts[::2], parts[1::2], strict=False) if kind]  # fmt: skip
 
+    async def fetch(self, name: str, url: str, refs: Sequence[str], timeout: float) -> None:
+        """Only these tags or commits, without what was before them: for something large that is
+        looked at once."""
+        path = self.mirror_path(name)
+        if not self.has_mirror(name):
+            shutil.rmtree(path, ignore_errors=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            await self._text(["git", "init", "--quiet", "--bare", str(path)])
+        await self._run(["git", "--git-dir", str(path), "fetch", "--quiet", "--depth", "1", "--",
+                         url, *refs], timeout=timeout)  # fmt: skip
+
+    async def commit_of(self, name: str, ref: str, folder: str) -> str | None:
+        """Of another repository that is put into a folder of this one."""
+        said = await self._text(
+            ["git", "--git-dir", str(self.mirror_path(name)), "ls-tree", ref, "--", folder]
+        )
+        found = re.match(r"160000 commit ([0-9a-f]{40,64})\t", said)
+        return found[1] if found else None
+
+    async def unpack(self, name: str, ref: str, dest: Path, only: Sequence[str] = ()) -> None:
+        """The files as they were then, without links. ``only`` are patterns as git has them. It
+        goes over the disk, for it may be too much for the memory, which is where /tmp is."""
+        dest.mkdir(parents=True, exist_ok=True)
+        archive = dest.with_name(f"{dest.name}.tar")
+        try:
+            await self._text(["git", "--git-dir", str(self.mirror_path(name)), "archive",
+                              "--format=tar", f"--output={archive}", ref, "--", *only])  # fmt: skip
+            await asyncio.to_thread(_files_of, archive, dest)
+        finally:
+            archive.unlink(missing_ok=True)
+
     async def export(self, repo_id: str, ref: str, dest: Path) -> None:
         """Materialise a ref into dest with no .git directory."""
         dest.mkdir(parents=True, exist_ok=True)
@@ -273,7 +310,12 @@ class Git:
         return added
 
     def forget_mirror(self, repo_id: str) -> None:
-        shutil.rmtree(self.mirror_path(repo_id), ignore_errors=True)
+        def again(remove: Callable[[str], object], path: str, _err: BaseException) -> None:
+            with contextlib.suppress(OSError):  # git keeps its files read-only, which Windows heeds
+                os.chmod(path, 0o700)
+                remove(path)
+
+        shutil.rmtree(self.mirror_path(repo_id), onexc=again)
 
     def _ssh_command(self, key_path: Path | None) -> str:
         known = f"{BUNDLED_KNOWN_HOSTS} {self._known_hosts}"
@@ -308,6 +350,8 @@ class Git:
                 "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CONFIG_GLOBAL": os.devnull,
             }
+            if there := os.environ.get("SYSTEMROOT"):  # no network without it on Windows
+                env["SYSTEMROOT"] = there
             if auth is not None and auth.kind is CredentialKind.SSH:
                 key_path = workdir / "id"
                 _write_private_key(key_path, auth.secret)
@@ -320,7 +364,10 @@ class Git:
                 env["GIT_SSH_COMMAND"] = self._ssh_command(None)
             yield env
 
-    async def _run(self, args: Sequence[str], *, auth: Auth | None = None) -> bytes:
+    async def _run(
+        self, args: Sequence[str], *, auth: Auth | None = None, timeout: float | None = None
+    ) -> bytes:
+        timeout = timeout or self._timeout
         async with self._environment(auth) as env:
             process = await asyncio.create_subprocess_exec(
                 *args,
@@ -329,11 +376,14 @@ class Git:
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                stdout, stderr = await asyncio.wait_for(process.communicate(), self._timeout)
+                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
             except TimeoutError:
                 process.kill()
                 await process.wait()
-                raise GitError(f"{args[0]} timed out after {self._timeout}s") from None
+                raise GitError(f"{args[0]} timed out after {timeout:.0f}s") from None
+            except asyncio.CancelledError:
+                process.kill()
+                raise
 
         if process.returncode != 0:
             detail = redact(stderr.decode("utf-8", errors="replace").strip())

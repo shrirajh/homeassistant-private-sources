@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import review  # noqa: E402
 from isolation import reviewed, trace  # noqa: E402
 
+from psm.compare import on_the_list  # noqa: E402
+
 CAMERA = '''
 """Cameras."""
 from homeassistant.core import HomeAssistant
@@ -295,7 +297,7 @@ def test_the_list_that_goes_out_is_whole() -> None:
     refused = json.loads(review.REFUSED.read_text("utf-8"))
     for kind in review.KINDS:
         for where, names in refused[kind].items():
-            assert not set(names) & review.on_the_list(whole, kind, where), where
+            assert not set(names) & on_the_list(whole, kind, where), where
     listed = reviewed.Reviewed()
     for place in ("homeassistant.components.recorder.util:move_away_broken_database",
                   "homeassistant.helpers.recorder:session_scope"):  # fmt: skip

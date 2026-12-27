@@ -22,208 +22,33 @@ that: ``approved`` fails if an entry has come, gone or been accepted anew since.
 from __future__ import annotations
 
 import argparse
-import ast
 import difflib
 import hashlib
 import json
-import re
 import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = ROOT / "private_source_manager/app/psm/companion/psm_reloader"
-sys.path.insert(0, str(HELPER))
+sys.path.insert(0, str(ROOT / "private_source_manager/app"))
 
-from isolation import reviewed, trace  # noqa: E402
+from psm.compare import (  # noqa: E402
+    KINDS,
+    TELLING,
+    added,
+    changes,
+    item_of,
+    reviewed,
+    risks_of,
+    text_of,
+    there_is,
+    trace,
+    version_of,
+)
 
 #: What was there when somebody last looked, and is not on the list.
 REFUSED = ROOT / "tools/refused.json"
-#: Kinds of risk that are worth a line. The others are counted.
-TELLING = ("files", "commands", "connections", "credentials", "orders", "given")
-KINDS = ("functions", "members", "actions")
-#: What is made of one of these goes to an extension as a copy, or like any dict of Python's.
-_COPIES = frozenset(
-    {"Enum", "StrEnum", "IntEnum", "IntFlag", "Flag", "ReprEnum", "TypedDict", "NamedTuple",
-     "Exception", "HomeAssistantError", "dict", "OrderedDict", "EntityDescription", "Template",
-     "BrowseMedia", "SearchMedia", "DeviceInfo"}
-)  # fmt: skip
-
-
-def version_of(root: Path) -> str:
-    text = (root / "homeassistant/const.py").read_text("utf-8")
-    names = ("MAJOR_VERSION", "MINOR_VERSION", "PATCH_VERSION")
-    return ".".join(re.search(rf'^{n}(?::[^=]*)? = "?([^"\n]+)', text, re.M)[1] for n in names)
-
-
-def item_of(kind: str, where: str, name: str) -> str:
-    if kind == "actions":
-        return f"action:{where}.{name}"
-    if kind == "members":
-        module, _, cls = where.rpartition(".")
-        return f"{module}:{cls}.{name}"
-    return f"{where}:{name}"
-
-
-def on_the_list(whole: dict[str, Any], kind: str, where: str) -> set[str]:
-    if kind == "functions":
-        return {n for part in ("functions", "here", "by_name") for n in whole[part].get(where, ())}
-    return set(whole[kind].get(where, ()))
-
-
-def handed_out(source: trace.Source, whole: dict[str, Any]) -> dict[str, str]:
-    """Classes of Home Assistant that an extension is given one of, as far as the code says so, and
-    where: by a function that is on the list, by one that calls it back, or to a method of its own.
-    Whoever may ask for a picture has to be able to look at it."""
-    moved, _gone = reviewed.places(source, whole)
-    found: dict[str, str] = {}
-
-    def note(meant: trace.Meaning | None, by: str) -> None:
-        if meant and meant[0] == "object":
-            found.setdefault(f"{meant[1]}.{meant[2]}", by)
-        elif meant and meant[0] == "plain":
-            for one in meant[1:]:
-                note(one if isinstance(one, tuple) else None, by)
-
-    def look(ref: str, called: bool) -> None:
-        """At what it returns and what it calls back with, or if it is for Home Assistant to call,
-        at what it is given."""
-        module, _, name = ref.partition(":")
-        node = source.node(module, name)
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return
-        reader = trace.Reader(source, module, name.rpartition(".")[0])
-        if node.returns is not None and not called:
-            note(reader.of_annotation(node.returns), ref)
-        for one in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
-            if one.annotation is not None:
-                if called:
-                    note(reader.of_annotation(one.annotation), ref)
-                for where, inside in source.calls_with(module, one.annotation):
-                    note(trace.Reader(source, where, "").of_annotation(inside), ref)
-
-    for where, names in whole["functions"].items():
-        for name in names:
-            look(reviewed.placed(f"{where}:{name}", moved), called=False)
-    for where, names in whole["members"].items():
-        module, _, cls = where.rpartition(".")
-        module, _, cls = reviewed.placed(f"{module}:{cls}", moved).partition(":")
-        for name in names:
-            meant = source.member(module, cls, name)
-            if meant and meant[0] in ("method", "property"):
-                look(f"{meant[1]}:{meant[2]}", called=False)
-            note(meant, f"{module}:{cls}.{name}")
-    for where in (*whole["entities"], *whole["provided"]):
-        module, _, cls = where.rpartition(".")
-        module, _, cls = reviewed.placed(f"{module}:{cls}", moved).partition(":")
-        for name, code in source.members_of(module, cls).items():
-            if code and name != "__init__":
-                look(f"{module}:{cls}.{name}", called=True)
-    return {c: by for c, by in found.items() if not _is_copied(source, c)}
-
-
-def _is_copied(source: trace.Source, where: str) -> bool:
-    module, _, name = where.rpartition(".")
-    for place, cls in source.lineage(module, name):
-        node = source.node(place, cls)
-        bases = {ast.unparse(getattr(b, "value", b) if isinstance(b, ast.Subscript) else b)
-                 .rpartition(".")[2] for b in node.bases}  # fmt: skip
-        if cls in _COPIES or bases & _COPIES or any(
-            "dataclass" in (how := ast.unparse(d)) and "frozen=True" in how
-            for d in node.decorator_list
-        ):  # fmt: skip
-            return True
-    return False
-
-
-def there_is(source: trace.Source, whole: dict[str, Any]) -> dict[str, dict[str, list[str]]]:
-    found = reviewed.there_is(source, whole)
-    for where in handed_out(source, whole):
-        module, _, cls = where.rpartition(".")
-        if where not in found["members"] and (has := source.members_of(module, cls)):
-            found["members"][where] = list(has)
-    return found
-
-
-def added(source: trace.Source, whole: dict[str, Any], refused: dict[str, Any]) -> list[str]:
-    """What nobody has looked at. Something that has only moved is not new."""
-    moved, _gone = reviewed.places(source, whole)
-    was = {now: before for before, now in moved.items()}
-    before_that: dict[str, set[str]] = {}
-    for kind in ("functions",):  # refused ones move as well, and are known by their integration
-        for where, names in refused[kind].items():
-            before_that.setdefault(".".join(where.split(".")[:3]), set()).update(names)
-    found = []
-    for kind, some in there_is(source, whole).items():
-        for where, names in some.items():
-            looked_at = on_the_list(whole, kind, where) | set(refused[kind].get(where, ()))
-            if kind == "members":
-                module, _, cls = where.rpartition(".")
-                old = was.get(f"{module}:{cls}", "").replace(":", ".")
-                looked_at |= on_the_list(whole, kind, old) | set(refused[kind].get(old, ()))
-            elif kind == "functions":
-                looked_at |= {n for n in names if f"{where}:{n}" in was}
-                looked_at |= before_that.get(".".join(where.split(".")[:3]), set())
-            found += [item_of(kind, where, n) for n in names if n not in looked_at]
-    return found
-
-
-def risks_of(source: trace.Source, item: str, whole: dict[str, Any], moved: dict[str, str]) -> Any:
-    refs = [reviewed.placed(r, moved) for r in reviewed.behind(source, item, {})]
-    return source.follow(refs, reviewed.ends(whole, moved) - set(refs))
-
-
-class Change:
-    """Behind which items one function has changed, and how."""
-
-    def __init__(self, old: str | None, new: str | None) -> None:
-        self.old, self.new, self.items = old, new, []
-
-
-def text_of(source: trace.Source, ref: str | None) -> list[str]:
-    if ref is None:
-        return []
-    module, _, name = ref.partition(":")
-    node = source.node(module, name)
-    text = source.module(module).path.read_text("utf-8")
-    return (ast.get_source_segment(text, node, padded=True) or "").splitlines()
-
-
-def changes(
-    before: trace.Source, after: trace.Source, whole: dict[str, Any], which: list[str]
-) -> tuple[dict[str, Change], dict[str, list[str]], list[str]]:
-    """The functions that the changes are in, the risks that came with them by item, and the items
-    where only the way through the code is another one."""
-    there = [reviewed.places(s, whole)[0] for s in (before, after)]
-    ends = [reviewed.ends(whole, m) for m in there]
-    causes: dict[str, Change] = {}
-    fresh: dict[str, list[str]] = {}
-    unclear: list[str] = []
-    actions: list[dict] = [{}, {}]
-    for item in which:
-        found = []
-        for source, moved, known, act in zip((before, after), there, ends, actions, strict=True):
-            refs = [reviewed.placed(r, moved) for r in reviewed.behind(source, item, act)]
-            found.append(source.follow(refs, known - set(refs)))
-        old, new = ({r: one.own for r, one in f.functions.items()} for f in found)
-        now = {r: r for r in old.keys() & new.keys()}
-        named: dict[str, list[str]] = {}
-        for ref in new.keys() - now.keys():
-            named.setdefault(ref.partition(":")[2], []).append(ref)
-        for ref in old.keys() - now.keys():  # it may have been moved to another file
-            if len(one := named.get(ref.partition(":")[2], [])) == 1:
-                now[ref] = one[0]
-        both = [r for r in now if old[r] != new[now[r]]]
-        for ref in both:
-            causes.setdefault(now[ref], Change(ref, now[ref])).items.append(item)
-        if not both:
-            unclear.append(item)
-        for kind in TELLING:
-            was = {r.partition(" in ")[0] for r in found[0].risks.get(kind, ())}
-            more = [r for r in found[1].risks.get(kind, ()) if r.partition(" in ")[0] not in was]
-            fresh.setdefault(item, []).extend(f"{kind}: {r}" for r in more)
-    return causes, {i: r for i, r in fresh.items() if r}, unclear
 
 
 def compare(root: Path, before: Path | None) -> tuple[bool, str]:

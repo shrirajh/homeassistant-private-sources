@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
+from .ahead import Ahead
 from .ai import Reviews
 from .certificates import Certificates
 from .config import Settings
@@ -33,3 +34,4 @@ HELPER: web.AppKey[Helper] = web.AppKey("helper", Helper)
 CERTIFICATES: web.AppKey[Certificates] = web.AppKey("certificates", Certificates)
 HACS: web.AppKey[Hacs] = web.AppKey("hacs", Hacs)
 AI: web.AppKey[Reviews] = web.AppKey("ai", Reviews)
+AHEAD: web.AppKey[Ahead] = web.AppKey("ahead", Ahead)

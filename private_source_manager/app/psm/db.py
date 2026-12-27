@@ -131,6 +131,21 @@ CREATE TABLE IF NOT EXISTS ai_units (
     at      TEXT NOT NULL
 );
 
+-- What is different in the version that Home Assistant or its operating system is offered, and how
+-- far a model is with it. The last one of each is kept.
+CREATE TABLE IF NOT EXISTS ahead (
+    what   TEXT PRIMARY KEY CHECK (what IN ('core', 'os')),
+    before TEXT NOT NULL,
+    after  TEXT NOT NULL,
+    state  TEXT NOT NULL CHECK (state IN ('open', 'paused', 'done')),
+    found  TEXT
+);
+CREATE TABLE IF NOT EXISTS ahead_units (
+    key  TEXT PRIMARY KEY,
+    what TEXT NOT NULL,
+    said TEXT NOT NULL
+);
+
 -- Commits allowed in before they reach the repository's minimum release age.
 CREATE TABLE IF NOT EXISTS age_exceptions (
     repo_id  TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,

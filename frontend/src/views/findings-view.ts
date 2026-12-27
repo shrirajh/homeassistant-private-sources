@@ -106,6 +106,7 @@ export class CodeDialog extends LitElement {
   @state() private whole = false;
   /** What is said about its lines, by the line. */
   @state() private notes = new Map<number, Diagnostic[]>();
+  private file = "";
   @query("dialog") private dialog!: HTMLDialogElement;
 
   /** Open a file at the line in question. */
@@ -147,8 +148,23 @@ export class CodeDialog extends LitElement {
     }
   }
 
+  /** Any other text, to be copied or saved. */
+  async give(heading: string, file: string, text: Promise<{ text: string }>) {
+    this.begin(heading);
+    this.file = file;
+    try {
+      this.report = (await text).text;
+      await this.updateComplete;
+      await this.copy();
+    } catch (err) {
+      this.error = err instanceof ApiError ? err.message : String(err);
+    }
+  }
+
   private begin(title: string) {
     this.heading = title;
+    this.file = "extension-review.md";
+    this.isPrivate = false;
     this.place = undefined;
     this.lines = [];
     this.report = this.error = this.said = "";
@@ -174,7 +190,7 @@ export class CodeDialog extends LitElement {
   private download() {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([this.report], { type: "text/markdown" }));
-    link.download = "extension-review.md";
+    link.download = this.file;
     link.click();
     URL.revokeObjectURL(link.href);
   }

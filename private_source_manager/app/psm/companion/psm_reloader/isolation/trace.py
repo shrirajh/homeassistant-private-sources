@@ -105,6 +105,8 @@ _CREDENTIAL_WORDS: Final = ("password", "secret", "token", "credential", "api_ke
 _OF_EACH_RELEASE: Final = frozenset(
     {"MAJOR_VERSION", "MINOR_VERSION", "PATCH_VERSION", "__version__", "__short_version__"}
 )
+#: Modules at a time.
+_KEPT: Final = 150
 #: What Home Assistant keeps for itself, in files of its own that nobody else names.
 _ITS_OWN_FILES: Final = "homeassistant.helpers.storage:"
 
@@ -219,11 +221,16 @@ class Module:
 
 
 class Source:
-    """Home Assistant's, below ``root``. Read as far as it is asked for."""
+    """Home Assistant's, below ``root``. Read as far as it is asked for.
+
+    What was made out of a text is some thirty times as large as the text, so only the last ones are
+    kept and another one is read again. All of them would be gigabytes."""
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
-        self._modules: dict[str, Module | None] = {}
+        #: The last one that was asked for is at the end.
+        self._modules: dict[str, Module] = {}
+        self._places: dict[str, Path | None] = {}
         self._functions: dict[str, Function | None] = {}
         #: What is being looked for, for one thing may be made from another and that from the first.
         self._busy: set[tuple] = set()
@@ -232,15 +239,24 @@ class Source:
     # --- finding things -----------------------------------------------------------------------
 
     def module(self, name: str) -> Module | None:
-        if name not in self._modules:
-            self._modules[name] = None
-            if name.partition(".")[0] == "homeassistant":
-                path = self.root / name.replace(".", "/")
-                for one in (path / "__init__.py", path.with_suffix(".py")):
-                    if one.is_file():
-                        self._modules[name] = Module(name, one)
-                        break
-        return self._modules[name]
+        if (found := self._modules.pop(name, None)) is None:
+            if (path := self._place(name)) is None:
+                return None
+            found = Module(name, path)
+            while len(self._modules) >= _KEPT:
+                del self._modules[next(iter(self._modules))]
+        self._modules[name] = found
+        return found
+
+    def _place(self, name: str) -> Path | None:
+        if name not in self._places:
+            path = self.root / name.replace(".", "/")
+            both = (path / "__init__.py", path.with_suffix(".py"))
+            self._places[name] = (
+                next((one for one in both if one.is_file()), None)
+                if name.partition(".")[0] == "homeassistant" else None
+            )  # fmt: skip
+        return self._places[name]
 
     def find(self, module: str, name: str, depth: int = 0) -> Meaning | None:
         """What this name means in this module, wherever it was imported from."""

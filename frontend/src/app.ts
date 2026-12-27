@@ -3,6 +3,7 @@ import { customElement, state } from "lit/decorators.js";
 import { ApiError, api, type Credential, type Info, type VaultStatus } from "./api";
 import { base, tokens } from "./styles";
 import type { Going } from "./views/acting";
+import "./views/ahead-view";
 import "./views/credentials-view";
 import "./views/extension-view";
 import "./views/permissions-view";
@@ -11,11 +12,12 @@ import "./views/review-view";
 import "./views/settings-view";
 import "./views/vault-view";
 
-type Tab = "repos" | "permissions" | "credentials" | "vault" | "settings";
+type Tab = "repos" | "permissions" | "ahead" | "credentials" | "vault" | "settings";
 
 const TABS: [Tab, string][] = [
   ["repos", "Extensions"],
   ["permissions", "Permissions"],
+  ["ahead", "Home Assistant"],
   ["credentials", "Credentials"],
   ["vault", "Vault"],
   ["settings", "Settings"],
@@ -155,6 +157,8 @@ export class App extends LitElement {
         return html`<psm-credentials-view .status=${status}></psm-credentials-view>`;
       case "permissions":
         return html`<psm-permissions-view></psm-permissions-view>`;
+      case "ahead":
+        return html`<psm-ahead-view></psm-ahead-view>`;
       case "settings":
         return html`<psm-settings-view .info=${this.info}></psm-settings-view>`;
       default:

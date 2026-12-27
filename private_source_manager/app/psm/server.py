@@ -11,11 +11,13 @@ from pathlib import Path
 from aiohttp import web
 
 from . import __version__, api, certificates
+from .ahead import Ahead
 from .ai import Reviews
 from .certificates import Certificates
 from .config import Settings
 from .content import Targets
 from .context import (
+    AHEAD,
     AI,
     CERTIFICATES,
     CREDENTIALS,
@@ -131,6 +133,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
     app[CERTIFICATES] = Certificates(hass, targets)
     app[HACS] = Hacs(settings.ha_config_dir, repos, hass)
     app[AI] = ai
+    app[AHEAD] = ahead = Ahead(db, git, hass, ai, settings.cache_dir)
 
     background: list[asyncio.Task[None]] = [asyncio.create_task(ai.go_on())]
     if settings.auto_lock_minutes > 0:
@@ -139,9 +142,11 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
         background.append(asyncio.create_task(updater.loop()))
     if hass.available:
         background.append(asyncio.create_task(helper.watch()))
+        background.append(asyncio.create_task(ahead.watch()))
 
     yield
 
+    await ahead.close()
     for task in background:
         task.cancel()
     for task in background:

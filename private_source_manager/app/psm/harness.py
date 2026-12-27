@@ -38,7 +38,7 @@ _PATIENCE: Final = 20.0
 
 #: What the model is asked to go by. The number counts with what it has answered, so a change here
 #: makes it look again.
-VERSION: Final = 4
+VERSION: Final = 5
 
 #: By what name a server says how much fits into one conversation.
 _ROOM: Final = ("max_model_len", "context_length", "context_window")
@@ -60,6 +60,7 @@ wrong on purpose.
 not checked, or what every program of this kind does for its purpose, such as talking to the \
 device or service that it is for.
 - Report a mistake only if you can say who could use it and what they would gain.
+- Write in English, whatever language the code or its comments are in.
 - Set "sure" to "no" if the code that you have seen does not prove it. Do not claim anything \
 about code that you have not read.
 - When you have gone through all of it, call finish. If there is nothing to report, that is a \

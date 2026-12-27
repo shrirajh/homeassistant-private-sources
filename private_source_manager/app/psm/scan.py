@@ -616,6 +616,19 @@ def _read_text(path: Path, name: str, findings: Findings) -> None:
         _part("suspicions").read_text(path.read_text("utf-8", "replace"), name, findings.add)
 
 
+def read_code(text: bytes, name: str, findings: Findings, about: dict[str, Any]) -> None:
+    """One file of Python."""
+    try:
+        tree = ast.parse(text)
+        reader = _Reader(findings, name, about)
+        reader.visit(tree)
+        more = _part("suspicions").Python(name, reader.own, reader.dotted, findings.add)
+        more.visit(tree)
+        more.finish()
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
+        findings.add("unclear", f"could not be read ({type(err).__name__})", name)
+
+
 def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> None:
     about, pages = _about(folder), []
     for path in _files(folder, builds=builds):
@@ -630,16 +643,8 @@ def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> No
         elif path.suffix == ".py":
             if path.stat().st_size > _BIGGEST:
                 findings.add("unclear", "is too large to be read", name)
-                continue
-            try:
-                tree = ast.parse(path.read_bytes())
-                reader = _Reader(findings, name, about)
-                reader.visit(tree)
-                more = _part("suspicions").Python(name, reader.own, reader.dotted, findings.add)
-                more.visit(tree)
-                more.finish()
-            except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
-                findings.add("unclear", f"could not be read ({type(err).__name__})", name)
+            else:
+                read_code(path.read_bytes(), name, findings, about)
     if pages:
         for where in findings.shows:
             findings.note("pages", where, "gives out pages or scripts")

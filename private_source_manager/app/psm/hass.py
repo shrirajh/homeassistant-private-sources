@@ -47,6 +47,25 @@ class HomeAssistant:
             return None, None
         return info.get("version"), info.get("version_latest")
 
+    async def system_versions(self) -> tuple[str | None, str | None]:
+        """The same of the operating system. Neither if it is not Home Assistant's."""
+        try:
+            info = (await self._request("GET", "/os/info")).get("data") or {}
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not read os info: %s", err)
+            return None, None
+        return info.get("version"), info.get("version_latest")
+
+    async def device(self) -> str:
+        """What the operating system calls the kind of device that it runs on."""
+        info = (await self._request("GET", "/os/info")).get("data") or {}
+        return str(info.get("board") or "")
+
+    async def integrations(self) -> list[str]:
+        """Those that are loaded, whoever they are from. A part of one is listed as both names."""
+        said = await self._request("GET", "/core/api/config")
+        return sorted({part for c in said.get("components") or () for part in str(c).split(".")})
+
     async def core_version(self) -> str | None:
         return (await self.core_versions())[0]
 

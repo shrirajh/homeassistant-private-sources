@@ -16,6 +16,7 @@ from .ai import of_the_code
 from .certificates import CertificateError, UnknownCertificate
 from .content import Category, ContentError
 from .context import (
+    AHEAD,
     AI,
     CERTIFICATES,
     CREDENTIALS,
@@ -596,6 +597,41 @@ async def ai_models(request: web.Request) -> web.Response:
     return web.json_response({"url": url, "models": sorted(await request.app[AI].models(url, key))})
 
 
+async def ahead_about(request: web.Request) -> web.Response:
+    """New versions of Home Assistant and its operating system, and how far it is with each."""
+    ahead = request.app[AHEAD]
+    await ahead.check(older_than=600)
+    return web.json_response({"settings": ahead.settings(), "versions": ahead.about()})
+
+
+async def put_ahead_settings(request: web.Request) -> web.Response:
+    return web.json_response(request.app[AHEAD].set(await body(request)))
+
+
+async def ahead_go(request: web.Request) -> web.Response:
+    how = str((await body(request)).get("do") or "")
+    if how not in ("now", "pause", "on"):
+        raise ApiError(400, "do must be now, pause or on")
+    request.app[AHEAD].go(request.match_info["what"], how)
+    return web.json_response(request.app[AHEAD].about())
+
+
+async def ahead_details(request: web.Request) -> web.Response:
+    return web.json_response(request.app[AHEAD].details(request.match_info["what"]))
+
+
+async def ahead_difference(request: web.Request) -> web.Response:
+    what, name = request.match_info["what"], request.query.get("name", "")
+    return web.json_response({"diff": request.app[AHEAD].difference(what, name)})
+
+
+async def ahead_report(request: web.Request) -> web.Response:
+    """As one text, for a person or for a model that can do more: what stands out, or all of it."""
+    short = request.query.get("all") != "1"
+    text = request.app[AHEAD].report(request.match_info["what"], short=short)
+    return web.json_response({"text": text})
+
+
 async def ai_review(request: web.Request) -> web.Response:
     """How far it is, and what has been said so far."""
     store, rid = request.app[REPOS], request.match_info["rid"]
@@ -961,6 +997,12 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/repos/{rid}/ai", ai_review)
     app.router.add_post("/api/repos/{rid}/ai", begin_ai_review)
     app.router.add_post("/api/repos/{rid}/ai/pause", pause_ai_review)
+    app.router.add_get("/api/ahead", ahead_about)
+    app.router.add_put("/api/ahead", put_ahead_settings)
+    app.router.add_get("/api/ahead/{what}", ahead_details)
+    app.router.add_post("/api/ahead/{what}", ahead_go)
+    app.router.add_get("/api/ahead/{what}/difference", ahead_difference)
+    app.router.add_get("/api/ahead/{what}/report", ahead_report)
     app.router.add_get("/api/ai", ai_settings)
     app.router.add_put("/api/ai", put_ai_settings)
     app.router.add_post("/api/ai/models", ai_models)

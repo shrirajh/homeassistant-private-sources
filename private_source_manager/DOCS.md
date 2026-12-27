@@ -204,9 +204,9 @@ is sent anywhere. **The code goes to that server**, also the code of your privat
 
 Once a server is set up, it reads everything you are about to install and every update that is found,
 without being asked. You can turn that off, and start it with the button on the page of an extension
-or in the review before an installation. You can pause it, and it goes on where it was, also after a restart. What it has read
-once is not read again until the file changes. It goes through every file of the extension, and in
-the Python packages through the places where something stands out.
+or in the review before an installation. You can pause it, and it goes on where it was, also after a
+restart. What it has read once is not read again until the file changes. It goes through every file
+of the extension, and in the Python packages through the places where something stands out.
 
 Its notes appear in three places: in a list of their own, at the permission that they are about, and
 at the line in the source. What they are worth:
@@ -536,6 +536,40 @@ commit.
 An update means a different commit: a second tag on the commit you already run is not an
 update, and if you installed something newer by hand (a prerelease, or a release let in
 early, see below), the older newest stable release is not offered as one.
+
+## New versions of Home Assistant
+
+When a new version of Home Assistant or of Home Assistant OS is offered, PSM looks through it, so that
+you have something to begin with when you decide whether to install it. The **Home Assistant** tab
+shows what came of it, and a notification tells you when it is done.
+
+First the code of the new version is compared with the one that you have. That is done without an AI,
+and the list is complete:
+
+- **For Home Assistant:** functions that extensions can reach, its own files, those of the
+  integrations that you use, and the versions of the packages that it brings along. A function that
+  somebody has been through for this version of PSM is in there as well, and marked as reviewed.
+- **For Home Assistant OS:** settings of the Linux kernel, services, scripts and patches for your kind
+  of device, and which programs and which Linux come in another version. The code of those programs is
+  not looked at, for that is millions of lines by others.
+
+Then the AI that you have set up reads each change, the riskiest first, and notes what you may have to
+do something about, which checks are gone or weaker, and what can be reached that could not be before.
+What is said [above](#an-ai-that-reads-the-code) about its notes goes for these as well: they are
+guesses, and only change the order. New risks that the comparison has found are listed whatever it
+says. **Copy what stands out for an AI** gives you all of that as one text, for a person or for a more
+capable AI to go on from.
+
+- **It works at night,** between 1 and 6 o'clock unless you choose other hours, for a new month's
+  version is some hours of reading. What is not done by then goes on in the next night. You can also
+  start or pause it yourself. In between, extensions get their turn.
+- **It installs nothing and holds nothing back.** Home Assistant updates itself or not, as you have set
+  it up there. What is new in it stays out of reach for extensions, until a later version of PSM has it
+  on its list or you allow it.
+- **It gets the code** from Home Assistant's repositories on GitHub, about 50 MB for Home Assistant,
+  and removes it when it is done. For the comparison it takes about 300 MB of memory for some minutes,
+  and does not begin unless there are 700 MB free.
+- Without an AI nothing of this happens by itself. You can start it, and get the list.
 
 ## Pins
 

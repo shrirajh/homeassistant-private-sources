@@ -219,6 +219,55 @@ export interface AiReview {
   looked_at: number;
 }
 
+/** A version of Home Assistant or its system, and how far it is with looking through the next one. */
+export interface Ahead {
+  what: "core" | "os";
+  name: string;
+  installed: string | null;
+  newest: string | null;
+  /** None if there is nothing new. */
+  state: "open" | "comparing" | "reading" | "paused" | "done" | null;
+  before?: string;
+  after?: string;
+  /** What went wrong the last time. */
+  why?: string | null;
+  compared?: boolean;
+  at_once?: boolean;
+  links?: { text: string; url: string }[];
+  units?: number;
+  done?: number;
+  now?: string[];
+}
+
+export interface AheadSettings {
+  on: boolean;
+  from: number;
+  to: number;
+  /** Whether a server is set up, and what time it is there. */
+  ai: boolean;
+  clock: string;
+}
+
+/** Something that is different in a new version. */
+export interface Change {
+  name: string;
+  kind: "new" | "changed" | "new file";
+  part: "function" | "file";
+  file: string;
+  lines: [number, number];
+  items: string[];
+  risks: string[];
+  findings: Diagnostic[];
+  summary: string;
+  unsure: string;
+  doubts: string[];
+  missed: string | null;
+  listed: boolean;
+  group: "risks" | "noted" | "missed" | "plain";
+  todo: boolean;
+  has_diff: boolean;
+}
+
 export interface AiSettings {
   url: string | null;
   model: string | null;
@@ -673,6 +722,20 @@ export const api = {
     save: (payload: Record<string, unknown>) => request<AiSettings>("api/ai", "PUT", payload),
     models: (url: string, key: string) =>
       request<{ url: string; models: string[] }>("api/ai/models", "POST", { url, key }),
+  },
+
+  ahead: {
+    about: () => request<{ settings: AheadSettings; versions: Ahead[] }>("api/ahead"),
+    save: (payload: Pick<AheadSettings, "on" | "from" | "to">) =>
+      request<AheadSettings>("api/ahead", "PUT", payload),
+    go: (what: string, how: "now" | "pause" | "on") =>
+      request<Ahead[]>(`api/ahead/${what}`, "POST", { do: how }),
+    details: (what: string) =>
+      request<{ entries: Change[]; rest: Record<string, string[]> }>(`api/ahead/${what}`),
+    difference: (what: string, name: string) =>
+      request<{ diff: string }>(`api/ahead/${what}/difference?${query({ name })}`),
+    report: (what: string, all = false) =>
+      request<{ text: string }>(`api/ahead/${what}/report?${query({ all: all ? "1" : undefined })}`),
   },
 
   machines: {

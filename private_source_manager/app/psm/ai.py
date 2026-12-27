@@ -56,7 +56,7 @@ _WIDE: Final = 1500  # characters in a line, past which nobody can read it
 #: Of packages only the places where something stands out are looked at, the worst first.
 _PACKAGE_UNITS: Final = 40
 _AROUND: Final = 40
-_AT_ONCE: Final = 3
+AT_ONCE: Final = 3
 _KIND: Final = {
     Category.INTEGRATION.value: "an integration, which connects Home Assistant with a device or a "
     "service",
@@ -197,9 +197,10 @@ class Reviews:
     ) -> None:  # fmt: skip
         self._db, self._vault, self._store = db, vault, store
         self._folder = cache / "ai"
-        self._authorities = authorities
+        self.authorities = authorities
         self._running: dict[str, Running] = {}
-        self._one = asyncio.Lock()  # it is somebody's own server, and has other things to do
+        #: Whoever asks it something holds this.
+        self.one = asyncio.Lock()  # it is somebody's own server, and has other things to do
         #: What there is to look at, for as long as the page asks how far it is.
         self._plans: dict[tuple, tuple[list[Unit], list[str]]] = {}
 
@@ -261,7 +262,7 @@ class Reviews:
         return self.settings()
 
     async def models(self, url: str, key: str | None = None) -> dict[str, int | None]:
-        return await harness.models(url, key, self._authorities())
+        return await harness.models(url, key, self.authorities())
 
     # --- reviews ---------------------------------------------------------------------------
 
@@ -331,7 +332,7 @@ class Reviews:
 
     async def _run(self, run: Running, repo: Repo, review: Review, server: Server) -> None:
         try:
-            async with self._one:
+            async with self.one:
                 if not run.stop.is_set():
                     await self._look(run, repo, review, server)
         except HarnessError as err:
@@ -361,7 +362,7 @@ class Reviews:
             "instructions": harness.INSTRUCTIONS, "probe": harness.probe(),
             "categories": [{"id": n, "means": m} for n, m in CATEGORIES.items()],
             "units": [{"id": i, **u.job} for i, u in open_.items()],
-            "limits": {"turns": 24, "looks": 10, "at_once": _AT_ONCE, "findings": 25},
+            "limits": {"turns": 24, "looks": 10, "at_once": AT_ONCE, "findings": 25},
         }  # fmt: skip
         results: dict[str, dict[str, Any]] = {
             i: {"findings": {}, "seen": [], "rejected": 0} for i in open_
@@ -397,7 +398,7 @@ class Reviews:
                     self._keep(repo.id, unit, result, event)
                     (state / f"{unit.ident}.sqlite").unlink(missing_ok=True)
 
-        whole = await harness.run(job, told, run.stop, self._authorities())
+        whole = await harness.run(job, told, run.stop, self.authorities())
         run.now.clear()
         if whole:
             shutil.rmtree(folder, ignore_errors=True)
@@ -530,7 +531,9 @@ def _uncounted(text: str) -> str:
     return re.sub(r"^\d+ ", "", text)
 
 
-def as_diagnostic(finding: dict[str, Any], doubts: list[str], model: str) -> dict[str, Any]:
+def as_diagnostic(
+    finding: dict[str, Any], doubts: list[str], model: str, means: dict[str, str] = CATEGORIES
+) -> dict[str, Any]:
     """In the form in which editors get what a language server has to say. Lines count from 0."""
     package, file = None, finding["file"]
     if file.startswith("packages/"):
@@ -544,7 +547,7 @@ def as_diagnostic(finding: dict[str, Any], doubts: list[str], model: str) -> dic
         "message": finding["title"],
         "data": {
             "file": file, "package": package, "quote": finding["quote"], "sure": finding["sure"],
-            "details": finding["message"], "means": CATEGORIES.get(finding["category"], ""),
+            "details": finding["message"], "means": means.get(finding["category"], ""),
             "about": finding.get("about"),
             "about_means": FLAGS.get(finding.get("about") or ""), "doubts": doubts, "model": model,
         },

@@ -164,6 +164,14 @@ model that goes on from the report. It accepts nothing. An interrupted run goes 
 without `PSM_AI_URL` there is the list without notes. Keep the reports out of the repository: they
 have what a model has said about Home Assistant's code, and nobody has checked it.
 
+The app does something like it for its users, for each new version of Home Assistant and its system
+(`ahead.py`). `compare.py` finds what is different, for both, and `triage.py` puts it into an order and
+asks the model. The difference is that the app compares what somebody has with what they are offered,
+whatever the reviewed list says, and looks at more than what extensions can reach. `compare.py` runs as
+a program of its own and must not need more than the standard library. It reads the source of each
+module when it needs it and keeps only the last ones (`_KEPT` in `trace.py`), for all of them would be
+gigabytes on a device that has two.
+
 ### What stands out in the code of extensions
 
 `scan.py`, `scan_js.py` and `suspicions.py` read code, `depends.py` finds all packages that come along
