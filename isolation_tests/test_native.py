@@ -155,13 +155,15 @@ def brought(shelf: Path, tmp_path: Path) -> Path:  # noqa: F811
     return shelf
 
 
-def put_compiled(config: Path, brought: Path, native: list[str], **more: Any) -> None:
+def put_compiled(
+    config: Path, brought: Path, native: list[str], machine: str | None = None
+) -> None:  # fmt: skip
     program = Path(shutil.which("true") or "/bin/true").read_bytes()
     its = {"fast.so": LIBRARY.read_bytes(), "tool": program,
            "bare.pyc": compiled_python(config, "WHO = 'its own'\n")}  # fmt: skip
-    access = {"network": OPEN["network"], "shares": {"native": native, **more}}
+    access = {"network": OPEN["network"], "shares": {"native": native}}
     wheels = [f"{w.name.split('-')[0].replace('_', '-')} @ {w.as_uri()}" for w in brought.iterdir()]
-    put(config, "first", access, requirements=wheels, also=its)
+    put(config, "first", access, requirements=wheels, also=its, machine=machine)
 
 
 @as_root
@@ -234,6 +236,22 @@ for name, do in {"write": lambda: open(own + "/fast.so", "ab").close(), "remove"
     except OSError: said[name] = "refused"
 """
     assert set((await tell(hass, "first", change)).values()) == {"refused"}
+
+
+@as_root
+@asyncio_only
+async def test_so_it_is_on_another_machine(hass, tmp_path, base, brought, paired) -> None:  # noqa: F811
+    put_compiled(tmp_path, brought, [], machine="Garage")
+    await add_entry(hass, "first")
+    found = await tell(hass, "first", WAYS)
+    assert {k for k, v in found.items() if v != "refused"} == set()
+    refused = {json.dumps(r["allowed_by"]) for r in extension_of(hass, "first").refusals.all()}
+    assert {'{"native": "its own files"}', '{"native": "nice-lib"}'} <= refused
+    put_compiled(tmp_path, brought, ["its own files"], machine="Garage")
+    await helper().async_reload_integration(hass, "first")
+    found = await tell(hass, "first", WAYS)
+    ran = {k for k, v in found.items() if v != "refused"}
+    assert {"its own", "a program", "compiled Python"} <= ran and "of a package" not in ran
 
 
 @asyncio_only

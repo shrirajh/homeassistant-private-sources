@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from . import confine
 from .compared import version
+from .rooms import furnish
 
 #: Seconds. Some are large, and some are made on the spot.
 PATIENCE: Final = 900.0
@@ -246,7 +247,7 @@ def install_apart(
     if packages.ready():
         return None
     packages.begin()
-    room.mkdir(parents=True, exist_ok=True)
+    furnish(str(room))
     listed = str(constraints())
     told = room / "installing"
     if (child := os.fork()) == 0:
