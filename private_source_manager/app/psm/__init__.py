@@ -1,3 +1,3 @@
 """Private Source Manager add-on."""
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"

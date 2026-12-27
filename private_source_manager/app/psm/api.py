@@ -54,6 +54,7 @@ from .sshkeys import InvalidKeyMaterial
 from .usage import RANGES
 from .vault import (
     InvalidPassphrase,
+    InvalidRecoveryCode,
     PassphraseAlreadySet,
     PassphraseNotSet,
     Tier,
@@ -69,6 +70,7 @@ Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 _STATUS_BY_ERROR: tuple[tuple[type[VaultError], int], ...] = (
     (VaultLocked, 423),
     (InvalidPassphrase, 401),
+    (InvalidRecoveryCode, 401),
     (TooManyAttempts, 429),
     (PassphraseNotSet, 409),
     (PassphraseAlreadySet, 409),
@@ -163,6 +165,8 @@ def _status_payload(request: web.Request) -> dict[str, Any]:
         "retry_after": round(status.retry_after, 1),
         "kdf_n": status.kdf_n,
         "auto_lock_minutes": settings.auto_lock_minutes,
+        "recovery_made_at": status.recovery_made_at,
+        "lost": status.lost,
     }
 
 
@@ -193,6 +197,19 @@ async def unlock(request: web.Request) -> web.Response:
     payload = await body(request)
     await request.app[VAULT].unlock(field(payload, "passphrase"))
     return web.json_response(_status_payload(request))
+
+
+async def make_recovery_code(request: web.Request) -> web.Response:
+    code = request.app[VAULT].make_recovery_code()
+    return web.json_response(
+        {**_status_payload(request), "code": code}, headers={"Cache-Control": "no-store"}
+    )
+
+
+async def recover(request: web.Request) -> web.Response:
+    payload = await body(request)
+    count = request.app[VAULT].recover(field(payload, "code"))
+    return web.json_response({**_status_payload(request), "recovered": count})
 
 
 async def lock(request: web.Request) -> web.Response:
@@ -986,6 +1003,8 @@ def register(app: web.Application) -> None:
     app.router.add_delete("/api/vault/passphrase", remove_passphrase)
     app.router.add_post("/api/vault/unlock", unlock)
     app.router.add_post("/api/vault/lock", lock)
+    app.router.add_post("/api/vault/recovery-code", make_recovery_code)
+    app.router.add_post("/api/vault/recover", recover)
 
     app.router.add_get("/api/credentials", list_credentials)
     app.router.add_post("/api/credentials", create_credential)

@@ -17,6 +17,7 @@ export class CredentialsView extends LitElement {
   @state() private kind: "ssh" | "token" = "ssh";
   @state() private importing = false;
   @state() private copied = "";
+  @state() private code = "";
 
   connectedCallback() {
     super.connectedCallback();
@@ -50,11 +51,76 @@ export class CredentialsView extends LitElement {
         </div>
       </div>
 
+      ${this.renderRecovery()}
       ${this.adding ? this.renderForm() : nothing}
       ${this.items.length === 0 && !this.adding
         ? html`<div class="card"><div class="empty">No credentials yet.</div></div>`
         : this.items.map((item) => this.renderCredential(item))}
     `;
+  }
+
+  /** What the key file is for, and the backup has not got. */
+  private renderRecovery() {
+    const { recovery_made_at: made, lost } = this.status;
+    const count = this.items.filter((item) => item.tier === "unattended").length;
+    if (this.code) {
+      return html`<div class="card">
+        <h3>Your recovery code</h3>
+        <p>
+          Keep it where you keep your passwords, and not only on this device. It is not shown again,
+          and one that was made before does not work any more.
+        </p>
+        <p class="mono" style="font-size:1.1em;user-select:all">${this.code}</p>
+        <div class="actions">
+          <button @click=${() => this.copyText("code", this.code)}>${this.copied === "code" ? "Copied" : "Copy"}</button>
+          <button class="primary" @click=${() => (this.code = "")}>I have saved it</button>
+        </div>
+      </div>`;
+    }
+    if (lost) {
+      return html`<div class="card">
+        <h3>${lost} ${lost === 1 ? "credential cannot" : "credentials cannot"} be read</h3>
+        <p>
+          This add-on was restored from a backup, and what it encrypts with is no part of one.
+          ${made ? `Enter the recovery code that was made on ${made}.` : "There is no recovery code, so each of them has to be renewed below."}
+        </p>
+        ${made
+          ? html`<form @submit=${this.onRecover}>
+              <label><span>Recovery code</span><input name="code" required autocomplete="off" spellcheck="false" class="mono" /></label>
+              <div class="actions"><button class="primary" type="submit" ?disabled=${this.busy}>Recover</button></div>
+            </form>`
+          : nothing}
+      </div>`;
+    }
+    if (!count) return nothing;
+    return html`<div class="card">
+      <div class="row">
+        <div class="grow">
+          <h3>Recovery code</h3>
+          <p class="hint" style="margin:0">
+            ${made
+              ? `Made on ${made}. After a backup is restored, your credentials can be read again with it.`
+              : "A backup does not contain what your credentials are encrypted with. With a recovery code they can be read again after one is restored. Without it, each of them has to be renewed."}
+          </p>
+        </div>
+        ${made ? nothing : html`<span class="pill warn">none yet</span>`}
+        <button class=${made ? "" : "primary"} ?disabled=${this.busy} @click=${this.makeCode}>
+          ${made ? "Make a new one" : "Make a recovery code"}
+        </button>
+      </div>
+    </div>`;
+  }
+
+  private makeCode() {
+    void this.act(async () => {
+      this.code = (await api.vault.recoveryCode()).code;
+    }, "");
+  }
+
+  private onRecover(event: SubmitEvent) {
+    event.preventDefault();
+    const code = String(new FormData(event.target as HTMLFormElement).get("code") ?? "");
+    void this.act(() => api.vault.recover(code), "Your credentials can be read again");
   }
 
   private renderForm() {
@@ -151,8 +217,7 @@ export class CredentialsView extends LitElement {
         </div>
         ${item.lost
           ? html`<p>
-              This add-on was restored from a backup, and what it encrypts with is no part of one.
-              ${item.kind === "ssh"
+              ${this.status.recovery_made_at ? "If you have no recovery code: " : ""}${item.kind === "ssh"
                 ? "Rotate the key, and put the new one in place of the old one in the deploy keys of the repository."
                 : "Add the token once more, choose it for the repositories that use this one, and delete this one."}
             </p>`
@@ -201,10 +266,14 @@ export class CredentialsView extends LitElement {
     `;
   }
 
-  private async copy(item: Credential) {
+  private copy(item: Credential) {
+    return this.copyText(item.id, item.public_key ?? "");
+  }
+
+  private async copyText(what: string, text: string) {
     try {
-      await navigator.clipboard.writeText(item.public_key ?? "");
-      this.copied = item.id;
+      await navigator.clipboard.writeText(text);
+      this.copied = what;
       setTimeout(() => (this.copied = ""), 2000);
     } catch {
       this.error = "Clipboard access was refused, select the text manually";

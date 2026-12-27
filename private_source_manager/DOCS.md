@@ -545,7 +545,8 @@ Worth being precise about, because "encrypted at rest" is often oversold.
 
 **Unattended tier** stops credentials appearing in a `grep` of `/data`, in the SQLite file,
 in logs, and in Home Assistant backups. The key file is excluded from backups, so a backup
-archive on its own contains nothing usable. It does **not** protect against an attacker who
+archive on its own contains nothing usable. With the recovery code it does, so do not keep the two
+together. It does **not** protect against an attacker who
 already has root on the device, because the key file is sitting right there next to the
 ciphertext.
 
@@ -730,8 +731,11 @@ Unattended-tier credentials do not, because the key file is deliberately exclude
 backups. Restoring the add-on replaces its data folder, so this is the same on the device that the
 backup is from.
 
-The Credentials tab marks what is affected. Rotate a key and replace the old one in the deploy keys of
-its repository, or enter a token again. Everything that is installed stays as it is.
+**Make a recovery code** on the Credentials tab, and keep it with your passwords. After restoring, enter
+it there, and all of them can be read again. It is shown once. A new one replaces it.
+
+Without a code, the Credentials tab marks what is affected. Rotate a key and replace the old one in the
+deploy keys of its repository, or enter a token again. Everything that is installed stays as it is.
 
 ## Permissions
 

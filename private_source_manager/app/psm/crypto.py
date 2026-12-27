@@ -6,6 +6,7 @@ secrets, and that DEK is itself wrapped either by a key file or by a passphrase.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import time
@@ -27,6 +28,9 @@ SCRYPT_MAX_N = 1 << 17
 CALIBRATION_TARGET_SECONDS = 0.75
 
 UNATTENDED_WRAP_INFO = b"psm-unattended-wrap-v1"
+RECOVERY_WRAP_INFO = b"psm-recovery-wrap-v1"
+#: 160 bits, which nobody guesses. So nothing has to be slow about it, as it is with a passphrase.
+RECOVERY_BYTES = 20
 
 
 class DecryptionError(Exception):
@@ -52,6 +56,21 @@ def random_key() -> bytes:
 
 def random_salt() -> bytes:
     return os.urandom(SALT_BYTES)
+
+
+def recovery_code() -> str:
+    """For somebody to write down: eight groups of four, without anything that looks alike."""
+    text = base64.b32encode(os.urandom(RECOVERY_BYTES)).decode()
+    return "-".join(text[i : i + 4] for i in range(0, len(text), 4))
+
+
+def read_recovery_code(text: str) -> bytes:
+    """However it was typed. ValueError if it cannot be one."""
+    plain = "".join(text.split()).replace("-", "").upper().translate(str.maketrans("018", "OIB"))
+    raw = base64.b32decode(plain)
+    if len(raw) != RECOVERY_BYTES:
+        raise ValueError("not as long as a recovery code")
+    return raw
 
 
 def wrap_aad(tier: str) -> bytes:

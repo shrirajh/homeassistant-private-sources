@@ -101,3 +101,18 @@ async def test_malformed_body(client: TestClient) -> None:
         "/api/vault/passphrase", data="not json", headers={"Content-Type": "application/json"}
     )
     assert res.status == 400
+
+
+async def test_a_recovery_code_is_shown_once(client: TestClient) -> None:
+    before = await (await client.get("/api/vault")).json()
+    assert (before["recovery_made_at"], before["lost"]) == (None, 0)
+    made = await client.post("/api/vault/recovery-code")
+    assert made.headers["Cache-Control"] == "no-store"
+    code = (await made.json())["code"]
+    after = await (await client.get("/api/vault")).json()
+    assert after["recovery_made_at"] and code not in str(after)
+    assert (await (await client.post("/api/vault/recover", json={"code": code})).json())[
+        "recovered"
+    ] == 0
+    wrong = await client.post("/api/vault/recover", json={"code": "ABCD"})
+    assert (wrong.status, (await wrong.json())["code"]) == (401, "InvalidRecoveryCode")

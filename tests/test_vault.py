@@ -15,6 +15,7 @@ from psm.db import Database
 from psm.keystore import LocalKeystore
 from psm.vault import (
     InvalidPassphrase,
+    InvalidRecoveryCode,
     PassphraseAlreadySet,
     PassphraseNotSet,
     SecretLost,
@@ -365,3 +366,63 @@ async def test_it_starts_and_what_was_encrypted_is_lost(
     assert CredentialStore(db, again).secret(key.id) == store.secret(key.id)
     [(before,)] = db.all("SELECT value FROM meta WHERE key LIKE 'vault before %'")
     assert json.loads(before) == [was["wrap_nonce"].hex(), was["wrap_blob"].hex()]
+
+
+def _after_a_restore(db: Database, keystore: LocalKeystore) -> tuple[Vault, CredentialStore]:
+    keystore.destroy()
+    vault = Vault(db, keystore)
+    vault.start()
+    return vault, CredentialStore(db, vault)
+
+
+def test_a_recovery_code_brings_all_of_it_back(vault: Vault, parts) -> None:
+    db, keystore = parts
+    store = CredentialStore(db, vault)
+    key = store.create_ssh("a key", Tier.UNATTENDED)
+    secret = store.secret(key.id)
+    code = vault.make_recovery_code()
+    later = store.create_token("made later", Tier.UNATTENDED, "ghp_later")
+    sealed = vault.encrypt(Tier.UNATTENDED, "ai", "token", b"sk-1")
+    ai = json.dumps({"url": "https://ai.example.com/v1",
+                     "key": [sealed.nonce.hex(), sealed.ciphertext.hex()]})  # fmt: skip
+    db.execute("INSERT INTO meta (key, value) VALUES ('ai', ?)", (ai,))
+    plain = code.replace("-", "")
+    assert not any(plain in str(tuple(row)) for row in db.all("SELECT value FROM meta"))
+
+    for _ in range(2):  # and it is good for the next time as well
+        vault, store = _after_a_restore(db, keystore)
+        assert vault.status().lost == 3 and vault.status().recovery_made_at
+        fresh = store.create_token("made since", Tier.UNATTENDED, "ghp_since")
+        with pytest.raises(InvalidRecoveryCode):
+            vault.recover(crypto.recovery_code())
+        assert vault.recover(f" {code.lower().replace('-', ' ')} ") == 3
+        assert vault.status().lost == 0
+        assert store.secret(key.id) == secret and store.secret(later.id) == b"ghp_later"
+        assert store.secret(fresh.id) == b"ghp_since"
+        store.delete(fresh.id)
+        about = json.loads(db.one("SELECT value FROM meta WHERE key = 'ai'")["value"])
+        assert vault.decrypt(
+            Tier.UNATTENDED, "ai", "token", Sealed(*map(bytes.fromhex, about["key"]))
+        ) == b"sk-1"  # fmt: skip
+
+
+def test_a_new_code_takes_the_place_of_the_one_before(vault: Vault, parts) -> None:
+    db, keystore = parts
+    key = CredentialStore(db, vault).create_ssh("a key", Tier.UNATTENDED)
+    first, second = vault.make_recovery_code(), vault.make_recovery_code()
+    vault, _store = _after_a_restore(db, keystore)
+    with pytest.raises(InvalidRecoveryCode, match="not the recovery code"):
+        vault.recover(first)
+    # Unless something can be had back with that one only.
+    third = vault.make_recovery_code()
+    assert vault.recover(second) == 1
+    assert CredentialStore(db, vault).get(key.id).lost is False
+    with pytest.raises(InvalidRecoveryCode):
+        vault.recover(third)
+
+
+@pytest.mark.parametrize("nonsense", ["", "x", "ABCD-EFGH", "ä" * 32, "A" * 33, "A" * 40])
+def test_what_is_no_code_is_none(vault: Vault, nonsense: str) -> None:
+    vault.make_recovery_code()
+    with pytest.raises(InvalidRecoveryCode, match="no recovery code"):
+        vault.recover(nonsense)

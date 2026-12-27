@@ -105,7 +105,10 @@ export class App extends LitElement {
       window.scrollTo(0, 0);
     });
     this.addEventListener("vault-refresh", () => void this.loadStatus());
-    this.addEventListener("credentials-changed", () => void this.loadCredentials());
+    this.addEventListener("credentials-changed", () => {
+      void this.loadCredentials();
+      void this.loadStatus();
+    });
   }
 
   render() {
@@ -130,6 +133,9 @@ export class App extends LitElement {
                 ${label}
                 ${id === "vault" && this.status?.passphrase_set
                   ? html`<span class="dot ${this.status.unlocked ? "ok" : "warn"}"></span>`
+                  : nothing}
+                ${id === "credentials" && this.wantsRecovery()
+                  ? html`<span class="dot warn"></span>`
                   : nothing}
               </button>
             `,
@@ -210,6 +216,13 @@ export class App extends LitElement {
     } catch {
       /* the built in palette already matches Home Assistant's defaults */
     }
+  }
+
+  /** Something cannot be read, or could not be after a backup is restored. */
+  private wantsRecovery(): boolean {
+    const status = this.status!;
+    return status.lost > 0 ||
+      (!status.recovery_made_at && this.credentials.some((c) => c.tier === "unattended"));
   }
 
   private async loadStatus() {

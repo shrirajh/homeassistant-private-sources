@@ -9,9 +9,11 @@ somebody unlocks the vault.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -48,6 +50,10 @@ class InvalidPassphrase(VaultError):
     """The supplied passphrase did not unwrap the protected DEK."""
 
 
+class InvalidRecoveryCode(VaultError):
+    """This is not the code that was made for these credentials."""
+
+
 class PassphraseNotSet(VaultError):
     """No protected tier exists."""
 
@@ -69,6 +75,9 @@ class VaultStatus:
     failed_attempts: int
     retry_after: float
     kdf_n: int | None
+    #: When a recovery code was made, and how many credentials cannot be read without it.
+    recovery_made_at: str | None = None
+    lost: int = 0
 
 
 def _validate(passphrase: str) -> None:
@@ -154,6 +163,8 @@ class Vault:
             failed_attempts=state["failed_attempts"] if state else 0,
             retry_after=max(0.0, locked_until - time.time()),
             kdf_n=protected["kdf_n"] if protected else None,
+            recovery_made_at=kept[-1]["made_at"] if (kept := self._recovery()) else None,
+            lost=sum(1 for _ in self._lost()),
         )
 
     def encrypt(self, tier: Tier, credential_id: str, kind: str, secret: bytes) -> Sealed:
@@ -164,10 +175,96 @@ class Vault:
             return crypto.unseal(self._dek(tier), sealed, crypto.secret_aad(credential_id, kind))
         except DecryptionError as err:
             raise SecretLost(
-                "This credential cannot be decrypted, which is so after restoring a backup. "
-                "On the Credentials tab, rotate it if it is a key, and give the new one to the git "
-                "host, or enter it again if it is a token"
+                "This credential cannot be decrypted, which is so after restoring a backup. On the "
+                "Credentials tab, enter the recovery code. Without one, rotate it if it is a key, "
+                "and give the new one to the git host, or enter it again if it is a token"
             ) from err
+
+    # --- a recovery code, for after a backup was restored ----------------------------------
+
+    def make_recovery_code(self) -> str:
+        """Shown once, and kept nowhere. The one before is good for nothing from then on, unless
+        there still is something that only that one can bring back."""
+        code = crypto.recovery_code()
+        before = self._recovery() if any(self._lost()) else []
+        self._set_recovery([*before, self._for_recovery(crypto.read_recovery_code(code))])
+        _LOGGER.info("Created a recovery code")
+        return code
+
+    def recover(self, code: str) -> int:
+        """Make readable again what was encrypted before. Answers with how much that was."""
+        try:
+            secret = crypto.read_recovery_code(code)
+        except ValueError as err:
+            raise InvalidRecoveryCode("That is no recovery code") from err
+        key = crypto.derive_wrap_key(secret, crypto.RECOVERY_WRAP_INFO)
+        count = 0
+        for kept in self._recovery():
+            sealed = Sealed(bytes.fromhex(kept["nonce"]), bytes.fromhex(kept["blob"]))
+            try:
+                before = crypto.unseal(key, sealed, crypto.wrap_aad("recovery"))
+            except DecryptionError:
+                continue
+            for ident, kind, thing, keep in list(self._lost()):
+                with contextlib.suppress(DecryptionError):
+                    plain = crypto.unseal(before, thing, crypto.secret_aad(ident, kind))
+                    keep(self.encrypt(Tier.UNATTENDED, ident, kind, plain))
+                    count += 1
+            # What is encrypted from now on is for the same code.
+            self._set_recovery([self._for_recovery(secret)])
+            _LOGGER.info("Recovered %d credentials", count)
+            return count
+        raise InvalidRecoveryCode("That is not the recovery code for these credentials")
+
+    def _for_recovery(self, secret: bytes) -> dict[str, str]:
+        key = crypto.derive_wrap_key(secret, crypto.RECOVERY_WRAP_INFO)
+        sealed = crypto.seal(key, self._dek(Tier.UNATTENDED), crypto.wrap_aad("recovery"))
+        return {"nonce": sealed.nonce.hex(), "blob": sealed.ciphertext.hex(),
+                "made_at": time.strftime("%Y-%m-%d", time.gmtime())}  # fmt: skip
+
+    def _recovery(self) -> list[dict[str, str]]:
+        row = self._db.one("SELECT value FROM meta WHERE key = 'recovery'")
+        return json.loads(row["value"]) if row else []
+
+    def _set_recovery(self, kept: list[dict[str, str]]) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('recovery', ?)", (json.dumps(kept),)
+        )
+
+    def _lost(self) -> Iterator[tuple[str, str, Sealed, Callable[[Sealed], None]]]:
+        """What of the unattended tier cannot be read: which it is, and how to put it back."""
+        for ident, kind, sealed, keep in self._unattended():
+            try:
+                crypto.unseal(
+                    bytes(self._deks[Tier.UNATTENDED]), sealed, crypto.secret_aad(ident, kind)
+                )
+            except DecryptionError:
+                yield ident, kind, sealed, keep
+
+    def _unattended(self) -> Iterator[tuple[str, str, Sealed, Callable[[Sealed], None]]]:
+        for row in self._db.all(
+            "SELECT id, kind, nonce, ciphertext FROM credentials WHERE tier = 'unattended'"
+        ):
+
+            def keep(new: Sealed, ident: str = row["id"]) -> None:
+                self._db.execute(
+                    "UPDATE credentials SET nonce = ?, ciphertext = ? WHERE id = ?",
+                    (new.nonce, new.ciphertext, ident),
+                )
+
+            yield row["id"], row["kind"], Sealed(row["nonce"], row["ciphertext"]), keep
+        # And the key for the server that a language model is on.
+        row = self._db.one("SELECT value FROM meta WHERE key = 'ai'")
+        about = json.loads(row["value"]) if row else {}
+        if key := about.get("key"):
+
+            def keep_that(new: Sealed) -> None:
+                about["key"] = [new.nonce.hex(), new.ciphertext.hex()]
+                self._db.execute("UPDATE meta SET value = ? WHERE key = 'ai'", (json.dumps(about),))
+
+            yield "ai", "token", Sealed(*map(bytes.fromhex, key)), keep_that
+
+    # --- the protected tier ---------------------------------------------------------------
 
     async def set_passphrase(self, passphrase: str) -> ScryptParams:
         if self.passphrase_set:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- **Recovery code**, on the Credentials tab: with it, credentials can be read again after a backup is
+  restored. It is shown once and is not part of the backup.
+
 ## 0.6.2
 
 - Fixes the start of the add-on on Home Assistant OS.

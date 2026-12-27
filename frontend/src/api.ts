@@ -5,6 +5,8 @@ export interface VaultStatus {
   retry_after: number;
   kdf_n: number | null;
   auto_lock_minutes: number;
+  recovery_made_at: string | null;
+  lost: number;
 }
 
 export type Tier = "unattended" | "protected";
@@ -688,6 +690,9 @@ export const api = {
       request<VaultStatus & { migrated: number }>("api/vault/passphrase", "DELETE", { passphrase }),
     unlock: (passphrase: string) => request<VaultStatus>("api/vault/unlock", "POST", { passphrase }),
     lock: () => request<VaultStatus>("api/vault/lock", "POST"),
+    recoveryCode: () => request<VaultStatus & { code: string }>("api/vault/recovery-code", "POST"),
+    recover: (code: string) =>
+      request<VaultStatus & { recovered: number }>("api/vault/recover", "POST", { code }),
   },
 
   credentials: {
