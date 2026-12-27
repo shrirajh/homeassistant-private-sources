@@ -17,6 +17,7 @@ jobs:
   helper:
     name: Helper in Home Assistant ${{ matrix.ha }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Reload tests
         run: |
-          docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
+          docker run --rm --init --entrypoint sh -v "$PWD:/repo:ro" \
             ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
             pip install -q --root-user-action=ignore pytest pytest-asyncio &&
             cp -r /repo /tmp/repo && cd /tmp/repo &&
@@ -33,14 +34,15 @@ jobs:
       - name: Isolation tests
         if: ${{ !cancelled() }}
         run: |
-          docker run --rm --privileged --entrypoint sh -v "$PWD:/repo:ro" \
+          docker run --rm --init --privileged --entrypoint sh -v "$PWD:/repo:ro" \
             ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
             pip install -q --root-user-action=ignore pytest pytest-asyncio msgpack &&
             cp -r /repo /tmp/repo && cd /tmp/repo &&
-            python3 -m pytest -q -p no:cacheprovider -o asyncio_mode=auto \
-              --rootdir=isolation_tests isolation_tests'
+            python3 -m pytest -v -p no:cacheprovider -o asyncio_mode=auto \
+              -o faulthandler_timeout=120 --rootdir=isolation_tests isolation_tests'
 
-  # Apart from the tests, for it fails for another reason: somebody has to look at something.
+  # Apart from the tests, for it fails for another reason: somebody has to look at something. That is
+  # so before a release. In the development version there always is something, so there it only says so.
   review:
     name: What extensions reach in Home Assistant ${{ matrix.ha }}
     runs-on: ubuntu-latest
@@ -56,7 +58,7 @@ jobs:
           version=$(python3 -c "import json, pathlib; print(json.loads(pathlib.Path(
             'private_source_manager/app/psm/companion/psm_reloader/isolation/reviewed.json'
           ).read_text())['home_assistant'][-1])")
-          pip download -q --no-deps --only-binary :all: --python-version 3.14 -d /tmp/wheel \
+          pip download -q --no-deps --only-binary :all: --ignore-requires-python -d /tmp/wheel \
             "homeassistant==$version"
           mkdir -p /tmp/before && unzip -q /tmp/wheel/homeassistant-*.whl -d /tmp/before
       - name: Compare
@@ -70,4 +72,8 @@ jobs:
           # A summary has room for a megabyte.
           head -c 900000 /tmp/report/review.md >> "$GITHUB_STEP_SUMMARY"
           grep -E '^## |^### New risks|^The changes are' /tmp/report/review.md
+          if [ "$code" = 3 ] && [ "${{ matrix.ha }}" = dev ]; then
+            echo "::notice::There is something to look at before this is released. See the summary."
+            exit 0
+          fi
           exit $code

@@ -28,7 +28,7 @@ import json
 import sys
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "private_source_manager/app"))
@@ -49,6 +49,10 @@ from psm.compare import (  # noqa: E402
 
 #: What was there when somebody last looked, and is not on the list.
 REFUSED = ROOT / "tools/refused.json"
+
+
+#: What this ends with if there is something new or changed. Any other number is a mistake in here.
+TO_LOOK_AT: Final = 3
 
 
 def compare(root: Path, before: Path | None) -> tuple[bool, str]:
@@ -245,7 +249,7 @@ def main() -> int:
     if said.what == "compare":
         fine, report = compare(said.root, said.before)
         (said.report.write_text(report, "utf-8") if said.report else print(report))
-        return 0 if fine else 1
+        return 0 if fine else TO_LOOK_AT
     if said.what == "accept":
         accept(said.root, said.items, said.changed, said.added, said.also)
     elif said.what == "refuse":

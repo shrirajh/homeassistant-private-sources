@@ -718,5 +718,6 @@ def main() -> None:
     data.mkdir(parents=True, exist_ok=True)
     gc.disable()
     guest.prepare(list(nursery.COMMON))
+    nursery.load_the_rest()
     nursery.become_a_nursery()
     Agent(data, port).run()

@@ -114,7 +114,9 @@ and annotations. A call that cannot be followed is listed as that. It does not c
 What implements a method in some other integration is not followed either.
 
 `.github/workflows/ahead.yml` does the comparison every week with the beta and the development version
-of Home Assistant, along with the tests. From what there was in 2026, a month brings about 100 new
+of Home Assistant, along with the tests. It fails if there is something to look at in the beta, for
+that is about to be released. For the development version it only says so in its summary. From what
+there was in 2026, a month brings about 100 new
 names, and changes behind a sixth to a third of the entries, in 250 to 800 functions. Most of those
 are behind actions of single integrations. The new risks, 25 to 50 of them, come first in the
 report.

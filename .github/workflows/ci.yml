@@ -43,6 +43,7 @@ jobs:
   companion:
     name: Helper integration in Home Assistant
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -51,21 +52,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Reload tests in ghcr.io/home-assistant/home-assistant:${{ matrix.ha }}
         run: |
-          docker run --rm --entrypoint sh -v "$PWD:/repo:ro" \
+          docker run --rm --init --entrypoint sh -v "$PWD:/repo:ro" \
             ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
             pip install -q --root-user-action=ignore pytest pytest-asyncio &&
             cp -r /repo /tmp/repo && cd /tmp/repo &&
             python3 -m pytest -q -p no:cacheprovider companion_tests'
       # Privileged, as Home Assistant is on Home Assistant OS: without that, there is nothing to
       # confine an extension with, and the test that it cannot get out would be skipped.
+      # And with an init, or the tests would be the first process themselves, which is a special one.
       - name: Isolation tests
         run: |
-          docker run --rm --privileged --entrypoint sh -v "$PWD:/repo:ro" \
+          docker run --rm --init --privileged --entrypoint sh -v "$PWD:/repo:ro" \
             ghcr.io/home-assistant/home-assistant:${{ matrix.ha }} -c '
             pip install -q --root-user-action=ignore pytest pytest-asyncio msgpack &&
             cp -r /repo /tmp/repo && cd /tmp/repo &&
-            python3 -m pytest -q -p no:cacheprovider -o asyncio_mode=auto \
-              --rootdir=isolation_tests isolation_tests'
+            python3 -m pytest -v -p no:cacheprovider -o asyncio_mode=auto \
+              -o faulthandler_timeout=120 --rootdir=isolation_tests isolation_tests'
 
   frontend:
     runs-on: ubuntu-latest

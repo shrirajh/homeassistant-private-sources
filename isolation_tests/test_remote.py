@@ -22,6 +22,7 @@ from homeassistant.config_entries import ConfigEntryState
 from isolation import agent
 from isolation.machines import MachineError, Machines
 from test_manager import GRANTED, about, add_entry, add_on, hass, helper  # noqa: F401
+from test_packages import aside, shelf  # noqa: F401
 
 from conftest import HELPER, certificate, until
 
@@ -262,12 +263,13 @@ async def test_one_of_another_version_is_not_used(there, paired, tmp_path) -> No
         await asyncio.to_thread(garage.ask, what, b"")
 
 
-async def test_its_packages_are_installed_there(hass, add_on, paired, there, tmp_path) -> None:  # noqa: F811
-    """A package from a file, so that nobody has to be reached for it."""
+async def test_its_packages_are_installed_there(hass, add_on, paired, there, shelf) -> None:  # noqa: F811
+    """A package from a file, so that nobody has to be reached for it. It is not in ``/tmp``, for of
+    that the process which installs it has one of its own."""
     pytest.importorskip("uv")
     import zipfile
 
-    wheel = tmp_path / "onlythere-1.0-py3-none-any.whl"
+    wheel = shelf / "onlythere-1.0-py3-none-any.whl"
     about_it = "onlythere-1.0.dist-info"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("onlythere.py", "WORD = 'hello'")

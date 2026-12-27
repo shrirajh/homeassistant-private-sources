@@ -78,6 +78,13 @@ _LOADED: Final = _files()
 # ------------------------------------------------------------------ in that process --
 
 
+def load_the_rest() -> None:
+    """What else the copies want of ours, for where it is may be out of their sight. Not earlier:
+    this loads Home Assistant's code, in which what goes across has to be replaced first."""
+    with parts.part("web"):
+        from . import rules, web  # noqa: F401
+
+
 def become_a_nursery() -> None:
     """Everything is loaded, and from here on there are only copies."""
     import ctypes
@@ -108,10 +115,7 @@ def run() -> None:
     control = socket.socket(fileno=int(sys.argv[1]))
     gc.disable()
     guest.prepare(list(COMMON))
-    # What else the copies want of ours. Not earlier: this loads Home Assistant's code, in which
-    # what goes across has to be replaced first.
-    with parts.part("web"):
-        from . import rules, web  # noqa: F401
+    load_the_rest()
     become_a_nursery()
     # Afterwards, so that it is not the same if they were replaced in the meantime.
     control.send(json.dumps({"missing": parts.missing, "files": _files()}).encode())
