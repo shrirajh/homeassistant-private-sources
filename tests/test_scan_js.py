@@ -117,3 +117,14 @@ def test_a_large_one_takes_no_time() -> None:
 )
 def test_nonsense_is_read_to_the_end(bad: str) -> None:
     flags(bad), flags(f"{bad}\neval(x)"), flags(f"<script>{bad}", is_page=True)
+
+
+def test_a_program_that_no_browser_can_run_signs_in_to_something_else() -> None:
+    code = "import * as fs from 'node:fs';\nlogin(creds.access_token, 'refresh_token');\n"
+    assert "sign-in" not in flags(code, "engine.mjs")
+    # That it only speaks of one of these, or may ask for one later, says nothing.
+    for other in ("const a = 'node:fs';", "import('node:fs').then(go);", "// from 'node:fs'"):
+        assert "sign-in" in flags(f"{other}\nsend(t.access_token)", "card.js"), other
+    # And what only Home Assistant calls it is that wherever it is.
+    for its in ("localStorage.getItem('hassTokens')", "fetch('/auth/token')", "x.hassTokens"):
+        assert "sign-in" in flags(f"import 'node:fs';\n{its}", "engine.mjs"), its

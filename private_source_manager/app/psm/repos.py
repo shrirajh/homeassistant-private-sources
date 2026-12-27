@@ -282,6 +282,8 @@ class Repo:
     follows: str | None = None
     #: What its commits are called: installed, on offer and held back. See RepositoryStore.called.
     names: dict[str, Any] = field(default_factory=dict)
+    #: Two commits, ``installed..available``, that are the same in all that is installed here.
+    same: str | None = None
     age_exceptions: tuple[AgeException, ...] = ()
 
     @property
@@ -297,6 +299,11 @@ class Repo:
         """Held at one tag or commit. A branch name in pinned_ref is the branch a rolling
         repository follows, which moves, so that is not a pin."""
         return self.ref_kind == "tag" and bool(self.pinned_ref)
+
+    @property
+    def changes_nothing(self) -> bool:
+        """Whether the update is all about other parts of the repository."""
+        return self.update_available and self.same == f"{self.installed_ref}..{self.available_ref}"
 
     @property
     def update_available(self) -> bool:
@@ -328,6 +335,7 @@ class Repo:
             "hot_reload": self.hot_reload,
             "installed": self.installed,
             "update_available": self.update_available,
+            "changes_nothing": self.changes_nothing,
             "min_age_days": self.min_age_days,
             "age_exceptions": [e.as_dict() for e in self.age_exceptions],
             "held_back": (
@@ -357,7 +365,7 @@ SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref
        installed_ref, installed_version, available_version, available_ref, pinned_label,
        auto_update, hot_reload, min_age_days, held_back_version, held_back_ref,
        held_back_until, last_observed, hacs_json, last_checked, last_error, isolated,
-       isolation_active, isolation_note, access, machine, own, follows, names
+       isolation_active, isolation_note, access, machine, own, follows, names, same
   FROM repos
 """
 
@@ -396,6 +404,7 @@ def _to_repo(row, exceptions: tuple[AgeException, ...] = ()) -> Repo:
         own=None if row["own"] is None else bool(row["own"]),
         follows=row["follows"],
         names=json.loads(row["names"]) if row["names"] else {},
+        same=row["same"],
         age_exceptions=exceptions,
     )
 
@@ -902,11 +911,18 @@ class RepositoryStore:
                     layout = isolate.apart(layout, self._targets, Path(tmp) / "stand-ins")
                 else:
                     layout = isolate.together(layout, self._targets)
-            result = self._installer.apply(repo_id, layout)
-            self._settle(repo, layout, apart, review)
+            unchanged = (
+                category is Category.INTEGRATION and not apart and not repo.isolation_active
+                and self._installer.is_whole(repo_id) and await self._changes_nothing(repo, sha)
+            )  # fmt: skip
+            if unchanged:
+                result = InstallResult(len(layout.files), domain=layout.domain, unchanged=True)
+            else:
+                result = self._installer.apply(repo_id, layout)
+                self._settle(repo, layout, apart, review)
 
         await self._after_install(layout.resource_url, layout.addon_slug, version)
-        if category is Category.INTEGRATION:
+        if category is Category.INTEGRATION and not unchanged:
             reloaded, note = await self._hot_reload(repo, layout, sha, apart=apart)
             result = dataclasses.replace(result, reloaded=reloaded, reload_note=note)
 
@@ -921,6 +937,32 @@ class RepositoryStore:
         await self.refresh_available(repo_id, fetch_releases=False)
         _LOGGER.info("Installed %s at %s", repo.slug, version)
         return result
+
+    async def _changes_nothing(self, repo: Repo, sha: str | None) -> bool:
+        """Whether all that would be installed of this commit is installed already. So it is if the
+        changes are about something else that is in the same repository."""
+        if sha is None or repo.installed_ref in (None, sha):
+            return False
+        try:
+            now = await self._would_install(repo, sha)
+            return now is not None and now == await self._would_install(repo, repo.installed_ref)
+        except (GitError, HostError, RepositoryError, ContentError, OSError) as err:
+            _LOGGER.info("Could not compare %s with what is installed: %s", repo.slug, err)
+            return False
+
+    async def _would_install(self, repo: Repo, sha: str) -> dict[str, str] | None:
+        """Each file by where it goes, with its hash. None if what is in it is not in the commit."""
+        manifest = await self._manifest(repo.id, sha)
+        if manifest.zip_release:
+            return None
+        with tempfile.TemporaryDirectory(prefix="psm-compare-") as tmp:
+            await self._git.export(repo.id, sha, staging := Path(tmp) / "tree")
+            layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
+
+            def look() -> dict[str, str]:
+                return {str(dest): sha256_file(source) for source, dest in layout.files}
+
+            return await asyncio.to_thread(look)
 
     async def adopt(
         self, repo_id: str, versions: list[str], *, follow: str | None = None
@@ -1634,12 +1676,15 @@ class RepositoryStore:
         names = await self.called(
             repo, repo.installed_ref, available_ref, held.sha if held else None, refs=refs
         )
+        same = f"{repo.installed_ref}..{available_ref}"
+        if repo.same != same and not await self._changes_nothing(repo, available_ref):
+            same = None
 
         self._db.execute(
             """UPDATE repos
                   SET available_version = ?, available_ref = ?, pinned_label = ?,
                       held_back_version = ?, held_back_ref = ?, held_back_until = ?,
-                      follows = ?, names = ?,
+                      follows = ?, names = ?, same = ?,
                       last_checked = datetime('now'), last_error = NULL
                 WHERE id = ?""",
             (
@@ -1651,6 +1696,7 @@ class RepositoryStore:
                 stamp(held_until) if held and held_until else None,
                 await self._followed(repo),
                 json.dumps(names),
+                same,
                 repo_id,
             ),
         )

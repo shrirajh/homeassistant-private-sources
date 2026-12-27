@@ -13,9 +13,14 @@ export function installed(repo: Repo, result: InstallResult): string {
   if (result.reloaded) {
     return `Installed ${repo.slug} and loaded it, no restart needed${result.reload_note ? `. ${result.reload_note}` : ""}`;
   }
+  if (result.unchanged) return `Installed ${repo.slug}. Nothing that runs here has changed, so it needs no restart.`;
   if (repo.category !== "integration") return `Installed ${repo.slug}`;
   return `Installed ${repo.slug}. ${result.reload_note ?? "Restart Home Assistant to load it."}`;
 }
+
+/** Of an update that is all about other parts of its repository. */
+export const SAME =
+  "The newer version is the same in everything that is installed here. What has changed is in other parts of the repository.";
 
 export function when(iso: string | null | undefined): string {
   if (!iso) return "unknown";
@@ -73,8 +78,9 @@ export abstract class Acting extends LitElement {
     }
   }
 
-  protected go(to: Going) {
-    this.dispatchEvent(new CustomEvent("go", { detail: to, bubbles: true, composed: true }));
+  /** ``replace``: there is no use in coming back to this page. */
+  protected go(to: Going, replace = false) {
+    this.dispatchEvent(new CustomEvent("go", { detail: { ...to, replace }, bubbles: true, composed: true }));
   }
 
   protected async act<T>(

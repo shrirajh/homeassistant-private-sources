@@ -633,6 +633,11 @@ An update means a different commit: a second tag on the commit you already run i
 update, and if you installed something newer by hand (a prerelease, or a release let in
 early, see below), the older newest stable release is not offered as one.
 
+A repository can have more in it than what is installed here, such as the program for a server. If a newer
+version is the same in everything that is installed, the list says **Nothing here changes**. Installing it
+only changes which version is shown: nothing is loaded anew, no restart is needed, and no notification
+comes for it. Release archives are not compared.
+
 ## New versions of Home Assistant
 
 When a new version of Home Assistant or of Home Assistant OS is offered, PSM looks through it, so that

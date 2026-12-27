@@ -33,7 +33,7 @@ import {
 } from "../permissions";
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
-import { Acting, checked, installed, renderReading, when } from "./acting";
+import { SAME, Acting, checked, installed, renderReading, when } from "./acting";
 import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
@@ -68,7 +68,7 @@ export class ExtensionView extends Acting {
   protected async load() {
     const repos = await api.repos.list();
     this.repo = repos.find((r) => r.id === this.rid);
-    if (!this.repo) return this.go({ page: "list" });
+    if (!this.repo) return this.go({ page: "list" }, true);
     this.options ??= await api.access();
     if (!this.repo.installed) return;
     // Each is shown as soon as it is there. Without the helper there are none of some.
@@ -130,7 +130,7 @@ export class ExtensionView extends Acting {
                 role="tab"
                 aria-selected=${this.tab === id ? "true" : "false"}
                 style="border:0; border-radius:0; border-bottom:2px solid ${this.tab === id ? "var(--psm-accent)" : "transparent"}"
-                @click=${() => (this.tab = id)}
+                @click=${() => this.go({ page: "extension", id: this.rid, tab: id })}
               >${name}</button>`,
             )}
           </div>`
@@ -158,8 +158,9 @@ export class ExtensionView extends Acting {
           </button>
         </header>
         <p class="hint">
-          ${many ? "These are" : "This is"} from Home Assistant's log, and ${many ? "were" : "was"} not there before. Not
-          each of them means that something does not work.
+          ${many
+            ? "These are from Home Assistant's log, and were not there before. Not each of them means that something does not work."
+            : "This is from Home Assistant's log, and was not there before. It need not mean that something does not work."}
         </p>
         ${found.errors.map(
           (e) => html`<div style="margin-top:10px; overflow-wrap:anywhere">
@@ -223,11 +224,12 @@ export class ExtensionView extends Acting {
         ${this.busy === repo.id && this.reading
           ? html`<div style="margin-top:12px">${renderReading(this.reading)}</div>`
           : repo.installed && repo.update_available
-            ? html`<div class="banner ok row" style="margin:12px 0 0">
+            ? html`<div class="banner ${repo.changes_nothing ? "" : "ok"} row" style="margin:12px 0 0">
                 <span class="grow">
-                  <b>Update available: ${renderVersion(repo, repo.available_ref, repo.available_version)}</b>${repo.pinned
+                  <b>${repo.changes_nothing ? "Nothing here changes with" : "Update available:"}
+                    ${renderVersion(repo, repo.available_ref, repo.available_version)}</b>${repo.pinned
                     ? `, and it is pinned to ${repo.pinned_label ?? repo.pinned_ref}`
-                    : ""}
+                    : ""}${repo.changes_nothing ? html`<br />${SAME}` : nothing}
                   ${this.renderChangesLink(repo)}
                 </span>
                 ${this.renderDo(repo)}

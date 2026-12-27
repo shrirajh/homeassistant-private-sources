@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import functools
@@ -277,7 +278,7 @@ class Extension:
                 self.hass,
                 self.hass.config.config_dir,
                 *self._web(web_at),
-                _logged_by(self.domain),
+                _logged_by(self.domain, self.hass.config.config_dir),
                 self._signals,
                 Files(self.hass, self.domain, self.access, self.refusals),
                 Radio(self.hass),
@@ -1140,15 +1141,44 @@ class _Signals:
             self.disconnect(one)
 
 
-def _logged_by(domain: str) -> Callable[..., None]:
+@functools.lru_cache(256)
+def _at(path: str, line: int) -> Callable[[Callable, Any], Any]:
+    """Something that calls a function, and does so in this line of this file for whoever looks at
+    the stack. Home Assistant's list of errors does, and has all from one place as the same one."""
+    tree = ast.parse("lambda call, what: call(what)", mode="eval")
+    return eval(compile(ast.increment_lineno(tree, line - 1), path, "eval"))  # noqa: S307
+
+
+def _raise(what: str) -> None:
+    raise RuntimeError(what)
+
+
+def _logged_by(domain: str, config: str) -> Callable[..., None]:
+    its = f"{config}/custom_components/{domain}/"
+
     def logged(name: str, level: int, message: str, trouble: str | None, where: tuple) -> None:
         """Something an extension has logged, as if it had done so in here."""
         logger = logging.getLogger(name)
-        if logger.isEnabledFor(level):
-            path, line, function, created = where
-            record = logger.makeRecord(name, level, path, line, message, (), None, function)
-            record.created, record.exc_text, record.psm_domain = created, trouble, domain
-            logger.handle(record)
+        if not logger.isEnabledFor(level):
+            return
+        path, line, function, created = where
+        for before in (f"/custom_components/{domain}/", "/site-packages/"):
+            if before in path:
+                # Where its code would be, and what it has brought along is a part of that.
+                path = its + ("" if domain in before else before[1:]) + path.rpartition(before)[2]
+                break
+        record = logger.makeRecord(name, level, path, line, message, (), None, function)
+        record.created, record.exc_text, record.psm_domain = created, trouble, domain
+        try:
+            call = _at(path, line)
+            if trouble:
+                try:
+                    call(_raise, trouble.strip().rpartition("\n")[2])
+                except RuntimeError as err:
+                    record.exc_info = RuntimeError, err, err.__traceback__
+        except (TypeError, ValueError, OverflowError, SyntaxError):  # it may say anything
+            return logger.handle(record)
+        call(logger.handle, record)
 
     logged._hass_callback = True
     return logged

@@ -141,6 +141,18 @@ def test_what_is_new_is_what_has_to_be_decided() -> None:
     assert [w.name for w in open_ones(locks, blinds)] == ["control:type:lock"]
 
 
+def test_whoever_has_chosen_some_is_not_asked_about_all() -> None:
+    review = Review({"see": {"*": []}})
+    asks = of(look({"see": {"ha": "none"}}, review=review), "see")["asking"]
+    assert [a["name"] for a in asks] == ["see:*"]
+    some = {"see": {"ha": "list", "rules": [["allow", "type", "light"]]}}
+    assert of(look(some, review=review), "see")["asking"] == []
+    tried = [{"name": "see:lock.front", "allowed_by": {"see": "lock.front"}, "settled": False}]
+    asks = of(look(some, review=review, asked=tried), "see")["asking"]
+    assert [a["name"] for a in asks] == ["see:lock.front"], "unless it tries to see another one"
+    assert open_ones(review, some), "nor of an update that wants all from now on"
+
+
 def test_a_no_to_all_is_none_if_there_are_some() -> None:
     assert refuse({}, "see:*")["refused"] == ["see:*"]
     some = {"see": {"rules": [["allow", "entity", "light.a"]]}, "refused": ["pages"]}

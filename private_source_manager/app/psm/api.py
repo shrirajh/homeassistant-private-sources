@@ -856,6 +856,7 @@ async def install_repo(request: web.Request) -> web.Response:
             "addon_slug": result.addon_slug,
             "reloaded": result.reloaded,
             "reload_note": result.reload_note,
+            "unchanged": result.unchanged,
             "repo": store.get(request.match_info["rid"]).as_dict(),
         }
     )

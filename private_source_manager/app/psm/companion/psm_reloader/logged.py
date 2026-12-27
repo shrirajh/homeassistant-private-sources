@@ -47,7 +47,7 @@ def _whose(record: logging.LogRecord) -> tuple[str, str] | None:
 
 def _last_line(record: logging.LogRecord) -> str:
     """Of a traceback that is what went wrong."""
-    if record.exc_info and record.exc_info[1] is not None:
+    if record.exc_info and record.exc_info[1] is not None and not hasattr(record, "psm_domain"):
         said = traceback.format_exception_only(record.exc_info[1])[-1]
     else:
         said = (record.exc_text or "").strip().rpartition("\n")[2]

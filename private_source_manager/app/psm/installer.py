@@ -37,6 +37,7 @@ class InstallResult:
     addon_slug: str | None = None
     reloaded: bool = False  # loaded into Home Assistant in place, no restart needed
     reload_note: str | None = None  # why it wasn't, when it was attempted
+    unchanged: bool = False  # all of it was there already, so there is nothing to load
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,11 @@ class Installer:
         )
         there = [(r["path"], r["sha256"]) for r in rows if Path(r["path"]).is_file()]
         return [path for path, sha256 in there if sha256_file(Path(path)) != sha256]
+
+    def is_whole(self, repo_id: str) -> bool:
+        """Whether every file is there, as it was installed."""
+        there = self.tracked(repo_id)
+        return all(Path(p).is_file() for p in there) and not self.modified(repo_id)
 
     def compiled(self, repo_id: str, code: Path) -> dict[str, str]:
         """The files in there that were compiled, with the hash that each had when it was installed.

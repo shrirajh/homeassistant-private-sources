@@ -218,6 +218,7 @@ _ADDED_REPO_COLUMNS: tuple[tuple[str, str], ...] = (
     ("own", "INTEGER"),
     ("follows", "TEXT"),
     ("names", "TEXT"),
+    ("same", "TEXT"),
 )
 
 

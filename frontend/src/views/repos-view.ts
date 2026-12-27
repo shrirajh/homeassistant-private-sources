@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { api, type Credential, type HacsRepository, type HelperStatus, type NewErrors, type Overview, type Repo, type Uses } from "../api";
 import { OWN, summary, undecided } from "../permissions";
 import { base, permission, tokens } from "../styles";
-import { Acting, checked, renderReading, said } from "./acting";
+import { SAME, Acting, checked, renderReading, said } from "./acting";
 import "./usage-view";
 import { renderTracking, renderVersion, version } from "./version";
 
@@ -89,7 +89,7 @@ export class ReposView extends Acting {
   }
 
   render() {
-    const updates = this.items.filter((r) => r.update_available).length;
+    const updates = this.items.filter((r) => r.update_available && !r.changes_nothing).length;
     const mine = this.items.filter((r) => r.own && r.update_available && !r.pinned);
     const last = this.items.filter((r) => r.last_checked).sort((a, b) => (a.last_checked! < b.last_checked! ? 1 : -1))[0];
     const asking = this.all.filter(undecided).length;
@@ -204,6 +204,12 @@ export class ReposView extends Acting {
         : html`<button class="small" @click=${review}>Review and install</button>`;
     }
     if (!repo.update_available) return html`<span class="hint">Up to date</span>`;
+    if (repo.changes_nothing) {
+      return html`<span class="hint" title=${SAME}>Nothing here changes</span>
+        <button class="small" ?disabled=${this.busy !== ""} @click=${repo.own ? () => this.updateNow(repo) : review}>
+          ${repo.own ? "Update" : "Review update"}
+        </button>`;
+    }
     return repo.own
       ? html`<button class="small primary" ?disabled=${this.busy !== ""} @click=${() => this.updateNow(repo)}>Update</button>`
       : html`<button class="small" @click=${review}>Review update</button>`;

@@ -386,7 +386,7 @@ export class SourceView extends Acting {
           throw new ApiError(409, "Modified", `Locally modified files were left alone: ${modified.join(", ")}`);
         }
         this.leaving = undefined;
-        if (forget) this.go({ page: "list" });
+        if (forget) this.go({ page: "list" }, true);
       },
       `${forget ? "Removed" : "Uninstalled"} ${repo.slug}`,
     );

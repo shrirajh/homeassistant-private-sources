@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 import { ApiError, api, type Credential, type HelperStatus, type Info, type VaultStatus } from "./api";
 import { base, tokens } from "./styles";
 import type { Going } from "./views/acting";
@@ -22,6 +23,41 @@ const TABS: [Tab, string][] = [
   ["vault", "Vault"],
   ["settings", "Settings"],
 ];
+
+/** One of the tabs, or an extension or the review of one in place of the list. */
+interface Where {
+  tab: Tab;
+  at?: Going;
+}
+
+/** What is behind the # of the address, for the browser's history. */
+function addressOf({ tab, at }: Where): string {
+  const parts: string[] =
+    at?.page === "extension"
+      ? ["extension", at.id, at.tab ?? "permissions"]
+      : at?.page === "review"
+        ? ["review", at.id, at.ref ?? "", at.inside ? "inside" : ""]
+        : [tab];
+  return `#${parts.map(encodeURIComponent).join("/")}`;
+}
+
+function whereIs(address: string): Where {
+  let parts: string[] = [];
+  try {
+    parts = address.replace(/^#/, "").split("/").map(decodeURIComponent);
+  } catch {
+    /* somebody has typed it */
+  }
+  const [page, id, more, inside] = parts;
+  if (page === "extension" && id) {
+    const tab = (["permissions", "source", "usage"] as const).find((t) => t === more);
+    return { tab: "repos", at: { page, id, tab } };
+  }
+  if (page === "review" && id) {
+    return { tab: "repos", at: { page, id, ref: more || undefined, inside: inside === "inside" } };
+  }
+  return { tab: TABS.find(([tab]) => tab === page)?.[0] ?? "repos" };
+}
 
 const shell = css`
   :host {
@@ -106,16 +142,61 @@ export class App extends LitElement {
       void this.loadCredentials();
     });
     this.addEventListener("go", (event) => {
-      const to = (event as CustomEvent<Going>).detail;
-      this.tab = to.page === "permissions" ? "permissions" : "repos";
-      this.at = to.page === "extension" || to.page === "review" ? to : undefined;
-      window.scrollTo(0, 0);
+      const { replace, ...to } = (event as CustomEvent<Going & { replace?: boolean }>).detail;
+      this.move(
+        {
+          tab: to.page === "permissions" ? "permissions" : "repos",
+          at: to.page === "extension" || to.page === "review" ? to : undefined,
+        },
+        replace,
+      );
+    });
+    // Each page is a step in the browser's history, so that it can go back.
+    history.scrollRestoration = "manual";
+    this.show(whereIs(location.hash));
+    window.addEventListener("popstate", (event) => {
+      this.show(whereIs(location.hash));
+      void this.scrollBack(Number(event.state?.y) || 0);
     });
     this.addEventListener("vault-refresh", () => void this.loadStatus());
     this.addEventListener("credentials-changed", () => {
       void this.loadCredentials();
       void this.loadStatus();
     });
+  }
+
+  private get address() {
+    return addressOf({ tab: this.tab, at: this.at });
+  }
+
+  private show({ tab, at }: Where) {
+    this.tab = tab;
+    this.at = at;
+  }
+
+  private move(to: Where, replace = false) {
+    // The <base> of this page is not where it is, so the address is written out.
+    const [from, address] = [this.address, addressOf(to)];
+    const whole = location.pathname + location.search + address;
+    if (replace || address === from) {
+      history.replaceState(null, "", whole);
+    } else {
+      history.replaceState({ y: window.scrollY }, "");
+      history.pushState(null, "", whole);
+    }
+    const same = to.at?.page === "extension" && this.at?.page === "extension" && to.at.id === this.at.id;
+    this.show(to);
+    if (!same) window.scrollTo(0, 0); // between the tabs of one it stays where it is
+  }
+
+  /** To where somebody was on that page, once enough of it is there again. */
+  private async scrollBack(y: number) {
+    const here = location.hash;
+    window.scrollTo(0, 0);
+    for (let tries = 0; y && tries < 40 && location.hash === here && window.scrollY < 1; tries++) {
+      if (document.documentElement.scrollHeight - window.innerHeight >= y || tries === 39) window.scrollTo(0, y);
+      await new Promise((done) => setTimeout(done, 50));
+    }
   }
 
   render() {
@@ -135,10 +216,7 @@ export class App extends LitElement {
         <nav>
           ${TABS.map(
             ([id, label]) => html`
-              <button class="tab ${this.tab === id ? "active" : ""}" @click=${() => {
-                this.tab = id;
-                this.at = undefined;
-              }}>
+              <button class="tab ${this.tab === id ? "active" : ""}" @click=${() => this.move({ tab: id })}>
                 ${label}
                 ${id === "vault" && this.status?.passphrase_set
                   ? html`<span class="dot ${this.status.unlocked ? "ok" : "warn"}"></span>`
@@ -245,15 +323,21 @@ export class App extends LitElement {
   private renderExtensions() {
     const at = this.at;
     if (at?.page === "extension") {
-      return html`<psm-extension-view
-        .rid=${at.id}
-        .tab=${at.tab ?? "permissions"}
-        .said=${at.notice ?? ""}
-        .credentials=${this.credentials}
-      ></psm-extension-view>`;
+      return keyed(
+        at.id,
+        html`<psm-extension-view
+          .rid=${at.id}
+          .tab=${at.tab ?? "permissions"}
+          .said=${at.notice ?? ""}
+          .credentials=${this.credentials}
+        ></psm-extension-view>`,
+      );
     }
     if (at?.page === "review") {
-      return html`<psm-review-view .rid=${at.id} .ref=${at.ref} .inside=${at.inside ?? false} .said=${at.notice ?? ""}></psm-review-view>`;
+      return keyed(
+        this.address,
+        html`<psm-review-view .rid=${at.id} .ref=${at.ref} .inside=${at.inside ?? false} .said=${at.notice ?? ""}></psm-review-view>`,
+      );
     }
     return html`<psm-repos-view .credentials=${this.credentials}></psm-repos-view>`;
   }

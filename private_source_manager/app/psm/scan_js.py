@@ -54,6 +54,8 @@ _SIGN_IN = re.compile(
 _SIGN_IN_NAMES: Final = frozenset(
     {"hassTokens", "refresh_token", "refreshToken", "accessToken", "access_token"}
 )
+#: Of these, what every service calls it that one can sign in to.
+_ANY_SIGN_IN: Final = _SIGN_IN_NAMES - {"hassTokens"}
 _PSM = re.compile(r"private_source_manager|psm_reloader|psm_isolated|hassio_ingress|api/hassio\b")
 _ADMIN = re.compile(
     r"^(?:/?api/)?(?:config/(?:auth|core|automation/config|script/config|scene/config|"
@@ -185,20 +187,29 @@ def _read_script(text: str, name: str, tell: Tell, first_line: int) -> None:
     def text_at(at: int) -> str | None:
         return found[at][1] if at < size and found[at][0] == "text" else None
 
+    # A page that asks for one of Node's own modules does not even begin in a browser. So this is no
+    # part of one, and nobody's sign-in to Home Assistant is anywhere near.
+    is_program = any(
+        kind == "text"
+        and what.startswith("node:")
+        and at
+        and found[at - 1][1] in ("from", "import")
+        for at, (kind, what, _where) in enumerate(found)
+    )
     reads: dict[str, int] = {}
     told: list[bool] = []
     _how_readable(text, found, flag)
     for at, (kind, what, where) in enumerate(found):
         if kind == "text":
-            _of_text(what, where, flag)
+            _of_text(what, where, flag, is_program)
             server = _OUTSIDE.match(what) if at and found[at - 1][1] in ("from", "import") else None
             if server and not _NO_SERVER.search(server[1].lower()):
                 flag("loads-code", where, what)
         elif kind == "name":
             before = found[at - 1][1] if at else ""
-            if what in _SIGN_IN_NAMES and not (is_sign(at + 1, "=") and before in (
-                "const", "let", "var"
-            )):  # fmt: skip
+            if what in _SIGN_IN_NAMES and not (is_program and what in _ANY_SIGN_IN) and not (
+                is_sign(at + 1, "=") and before in ("const", "let", "var")
+            ):  # fmt: skip
                 flag("sign-in", where, what)
             elif what == "cookie" and before == "." and found[at - 2][1] == "document":
                 flag("sign-in", where, "document.cookie")
@@ -255,11 +266,14 @@ def _read_script(text: str, name: str, tell: Tell, first_line: int) -> None:
             flag("tells-others", where, f"reads {what} and sends in the same file")
 
 
-def _of_text(what: str, where: int, flag: Callable[[str, int, str], None]) -> None:
+def _of_text(
+    what: str, where: int, flag: Callable[[str, int, str], None], is_program: bool = False
+) -> None:
     if len(what) > 4000:
         return  # a picture, or a style
-    if _SIGN_IN.search(what):
-        flag("sign-in", where, _SIGN_IN.search(what)[0])
+    signs = [m[0] for m in _SIGN_IN.finditer(what)]
+    if signs := [s for s in signs if not (is_program and s in _ANY_SIGN_IN)]:
+        flag("sign-in", where, signs[0])
     if _PSM.search(what):
         flag("psm", where, _PSM.search(what)[0])
     elif _ADMIN.match(what):

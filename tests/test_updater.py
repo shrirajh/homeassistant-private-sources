@@ -283,3 +283,21 @@ async def test_auto_update_never_moves_a_pin(harness: Harness, source: Path) -> 
     assert installed.read_text(encoding="utf-8") == "VERSION = '1.0.0'"
     assert "psm_auto_updated" not in harness.hass.ids()
     assert harness.repos.get(repo.id).installed_version == "v1.0.0"
+
+
+async def test_nobody_is_told_of_an_update_that_changes_nothing_here(
+    harness: Harness, source: Path
+) -> None:
+    repo = await harness.repos.add(source.as_uri())
+    await harness.repos.install(repo.id)
+    (source / "server.sh").write_text("run", encoding="utf-8")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-q", "-m", "server")
+    _git(source, "tag", "v1.1.0")
+    assert (await harness.updater.run_once()).updates == []
+    assert harness.repos.get(repo.id).changes_nothing and harness.hass.ids() == []
+    # If it is to be kept up to date by itself, it is, and nobody has to restart for that.
+    harness.repos.update_settings(repo.id, auto_update=True)
+    summary = await harness.updater.run_once()
+    assert summary.upgraded == summary.loaded == [repo.slug]
+    assert "They are running already" in harness.hass.notifications[-1][2]

@@ -209,3 +209,52 @@ async def test_outdated_helper(tmp_path: Path, targets: Targets, version: str) -
     data["version"] = version  # an older copy left from a previous add-on version
     manifest.write_text(json.dumps(data), encoding="utf-8")
     assert (await helper.status())["state"] == "outdated"
+
+
+def _commit(repo: Path, path: str, text: str) -> None:
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", path)
+
+
+async def test_an_update_of_something_else_needs_nothing(
+    tmp_path: Path, targets: Targets, integration_repo: Path
+) -> None:
+    """A repository can have more in it than what is installed here."""
+    _opt_in(integration_repo)
+    _commit(integration_repo, "server/run.sh", "one")
+    hass = FakeHass()
+    store = _store(tmp_path, targets, hass)
+    repo = await store.add(integration_repo.as_uri(), ref_kind="branch")
+    store.update_settings(repo.id, isolated=False)
+    assert not (await store.install(repo.id)).unchanged, "nothing was there"
+    assert not store.get(repo.id).changes_nothing, "nor is there an update"
+    init = targets.ha_config_dir / "custom_components/demo/__init__.py"
+    hass.reloads.clear()
+
+    _commit(integration_repo, "server/run.sh", "two")
+    now = await store.refresh(repo.id)
+    assert now.update_available and now.changes_nothing and now.as_dict()["changes_nothing"]
+    was = init.stat().st_mtime_ns
+    result = await store.install(repo.id)
+    assert result.unchanged and hass.reloads == [] and init.stat().st_mtime_ns == was
+    now = store.get(repo.id)
+    assert not now.update_available and now.installed_ref == now.available_ref
+
+    # One that does change it, along with something else.
+    _commit(integration_repo, "server/run.sh", "three")
+    assert (await store.refresh(repo.id)).changes_nothing
+    _commit(integration_repo, "custom_components/demo/__init__.py", "VERSION = '2.0.0'")
+    now = await store.refresh(repo.id)
+    assert now.update_available and not now.changes_nothing
+    assert not (await store.install(repo.id)).unchanged and hass.reloads == ["demo"]
+    assert "2.0.0" in init.read_text()
+
+    # Not if it is no longer as it was installed.
+    _commit(integration_repo, "server/run.sh", "four")
+    init.write_text("VERSION = 'mine'")
+    assert not (await store.install(repo.id)).unchanged and "2.0.0" in init.read_text()
+    _commit(integration_repo, "server/run.sh", "five")
+    init.unlink()
+    assert not (await store.install(repo.id)).unchanged and init.is_file()

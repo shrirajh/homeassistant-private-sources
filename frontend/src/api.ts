@@ -81,6 +81,8 @@ export interface Repo {
   hot_reload: boolean;
   installed: boolean;
   update_available: boolean;
+  /** Whether that is all about other parts of the repository. */
+  changes_nothing: boolean;
   /** Minimum release age in days, null when off. */
   min_age_days: number | null;
   age_exceptions: AgeException[];
@@ -627,6 +629,8 @@ export interface InstallResult {
   domain: string | null;
   reloaded: boolean;
   reload_note: string | null;
+  /** All of it was there already. */
+  unchanged: boolean;
   repo: Repo;
 }
 

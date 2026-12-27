@@ -118,6 +118,8 @@ class Updater:
                     young.append(refreshed)
             if not refreshed.update_available:
                 continue
+            if refreshed.changes_nothing and (refreshed.pinned or not refreshed.auto_update):
+                continue  # nobody has to hear of that
 
             if refreshed.pinned:
                 # Reported, never installed: a pin only moves when someone moves it.
@@ -236,7 +238,7 @@ class Updater:
             summary.failed[repo.slug] = str(err)
             return
         summary.upgraded.append(repo.slug)
-        if result.reloaded:
+        if result.reloaded or result.unchanged:
             summary.loaded.append(repo.slug)
         summary.updates.remove(what)
 

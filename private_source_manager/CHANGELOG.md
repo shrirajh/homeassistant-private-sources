@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.17
+
+- If a newer version changes nothing of what is installed here, but only other parts of its repository, it
+  says so. Installing it needs no restart, and nobody is notified of it.
+- An error of an integration in a process of its own is in Home Assistant's log with the file and line that
+  it comes from and with its details, and each by itself.
+- The browser's back button goes back to the page and the place that you came from.
+- Whoever has chosen which entities an integration sees is not asked any more whether it may see all.
+- Programs that no browser can run are no longer taken for pages that touch a sign-in, for using words like
+  `access_token`.
+- Helper 1.4.9, which takes over by itself.
+
 ## 0.6.16
 
 - Your own extensions are no longer marked "Suspicious code" for what is in your own files. Their page shows

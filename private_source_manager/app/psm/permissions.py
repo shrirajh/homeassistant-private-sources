@@ -487,6 +487,10 @@ def look(
     guesses = wants(review) if review is not None else []
     if how == ENFORCED:
         known = {one["name"] for one in tried} | set(access.get("seen") or ())
+        # Whoever has chosen some of the entities has said what it gets instead of all of them. If
+        # it tries to see another one, that is a question of its own.
+        some = {n.partition(":")[0] for n in given(access)} & {"see", "control"}
+        known |= {f"{does}:*" for does in some}
         guesses = [w for w in guesses
                    if not _has(access, w) and w.name not in refused | known]  # fmt: skip
     found = []

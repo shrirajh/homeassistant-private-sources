@@ -51,7 +51,7 @@ export class ReviewView extends Acting {
 
   protected async load() {
     this.repo = (await api.repos.list()).find((r) => r.id === this.rid);
-    if (!this.repo) return this.go({ page: "list" });
+    if (!this.repo) return this.go({ page: "list" }, true);
     this.options ??= await api.access();
     this.helper = await api.helper.status();
     if (this.review) return;
@@ -201,7 +201,7 @@ export class ReviewView extends Acting {
   }
 
   private leave() {
-    this.go(this.repo?.installed ? { page: "extension", id: this.rid } : { page: "list" });
+    this.go(this.repo?.installed ? { page: "extension", id: this.rid } : { page: "list" }, true);
   }
 
   private needsTrust(repo: Repo) {
@@ -443,7 +443,7 @@ export class ReviewView extends Acting {
       const access: Access | undefined = this.held ? this.draft : undefined;
       if (this.inside && repo.isolated) await api.repos.patch(repo.id, { isolated: false });
       const result = await api.repos.install(repo.id, this.ref, access);
-      this.go({ page: "extension", id: repo.id, notice: installed(repo, result) });
+      this.go({ page: "extension", id: repo.id, notice: installed(repo, result) }, true);
     } catch (err) {
       this.error = said(err);
       if (err instanceof ApiError && err.code === "AsksForMore") {
