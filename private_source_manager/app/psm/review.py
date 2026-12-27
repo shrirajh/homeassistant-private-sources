@@ -41,7 +41,7 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
-_VERSION: Final = 5  # of what is found; reviews by an older one are made again
+_VERSION: Final = 6  # of what is found; reviews by an older one are made again
 
 #: All that can stand out, with the worst first.
 FLAGS: Final = {
@@ -50,8 +50,8 @@ FLAGS: Final = {
         "sign-in", "psm", "hidden-text", "talks-to-ai", "obfuscated", "starts-with-python",
         "past-its-permissions", "changes-code", "runs-text", "loads-code", "runs-on-install",
         "opens-doors", "listens-in", "tells-others", "steers-by-mqtt", "native-code",
-        "loads-objects", "reaches-around", "searches-network", "sends-out", "admin", "own-page",
-        "chosen-while-running", "only-sometimes", "minified",
+        "loads-objects", "reaches-around", "talks-aside", "searches-network", "sends-out", "admin",
+        "own-page", "chosen-while-running", "only-sometimes", "minified",
     )
 }  # fmt: skip
 #: What is said of a package that comes along. The rest is about Home Assistant, or no ground for a

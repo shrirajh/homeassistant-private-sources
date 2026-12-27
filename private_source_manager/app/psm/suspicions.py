@@ -34,6 +34,7 @@ FLAGS: Final[dict[str, str]] = {
     "past-its-permissions": "Talks to Home Assistant over the network, past its permissions",
     "steers-by-mqtt": "Switches devices or adds entities by MQTT, past the lists of entities",
     "searches-network": "Goes through your home network to see what is there",
+    "talks-aside": "Talks to other programs on this machine in a way that no permission holds",
     "changes-code": "Writes program files, its own or those of others",
     "only-sometimes": "Does something only on certain dates, or on certain machines",
     "chosen-while-running": "Starts something whose name is only put together while it runs",
@@ -77,6 +78,10 @@ _ORDERS_BY_MQTT = re.compile(
     r"/(?:set|command|cmd|cmnd|rpc|action|get)$|^cmnd/|/bridge/(?:request|config)|"
     r"^homeassistant/.+/config$|^shellies/.+/command$"
 )
+_SOCKETS: Final = frozenset(
+    {"bind", "connect", "connect_ex", "sendto", "open_unix_connection", "start_unix_server",
+     "create_unix_connection", "create_unix_server"}
+)  # fmt: skip
 _OPENS: Final = {
     ("lock", "unlock"), ("lock", "open"), ("alarm_control_panel", "alarm_disarm"),
     ("cover", "open_cover"), ("cover", "toggle"), ("valve", "open_valve"),
@@ -246,6 +251,8 @@ class Python(ast.NodeVisitor):
         elif last in ("async_publish", "publish"):
             for topic in args[:2]:
                 self._topic(topic, node)
+        if last in _SOCKETS and any(map(_has_no_file, (*args, *(k.value for k in node.keywords)))):
+            self._flag("talks-aside", node, "a socket without a file")
         elif last == "connect_ex":
             self._flag("searches-network", node, last)
         elif last == "hosts" and isinstance(node.func, ast.Attribute) and not args:
@@ -366,6 +373,16 @@ class Python(ast.NodeVisitor):
 
 
 _SYSTEMS: Final = frozenset({"linux", "darwin", "windows", "aarch64", "x86_64", "armv7l", "amd64"})
+
+
+def _has_no_file(node: ast.AST) -> bool:
+    """The address of a socket that is only a name, for whoever knows it: it begins with a zero."""
+    if isinstance(node, ast.JoinedStr) and node.values:
+        node = node.values[0]
+    if isinstance(node, ast.BinOp):
+        return _has_no_file(node.left)
+    first = node.value if isinstance(node, ast.Constant) else None
+    return isinstance(first, (str, bytes)) and first[:1] in ("\0", b"\0")
 
 
 def _with_holes(node: ast.AST) -> str | None:

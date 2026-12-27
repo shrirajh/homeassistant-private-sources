@@ -138,6 +138,7 @@ What it does not do, and what is done about it. Where the right side says "nothi
 | Airlock knows what an integration may do, and not why it does it. One that may see your entities and reach the internet can send the one to the other. | The two are permissions of their own, and the internet can be a list of names. The code is searched for files that do both before it is installed. |
 | Some permissions are as good as all of them: changing the configuration, commands, the Supervisor, replacing parts of Home Assistant. | They are at the top, marked as that, and never suggested. |
 | By MQTT one can switch devices without Home Assistant, past the lists of entities. | It is a permission of its own, with single topics if you like. |
+| Two extensions that are in on it together can talk to each other within the machine, by sockets that have a name and no file. So one without internet can hand something to one that has it. | It takes two that were made for that. The code is searched for such sockets. Linux could close them, but not in the way that Home Assistant OS sets it up now. |
 | Two services behind the same address of a large provider cannot be told apart. | Only addresses that an allowed name has just led to are open. |
 | If all of the home network is allowed, a name that is not listed is asked for at your name server, to see whether it is in the house. A little can be told to the outside by such questions. | It takes that permission. With a list, only names on it are asked for. |
 

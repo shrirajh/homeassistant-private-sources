@@ -293,7 +293,8 @@ def open_ones(
 #: Seldom there for a good reason, and no permission holds it.
 _ODD: Final = frozenset(
     {"changes-code", "hidden-text", "listens-in", "loads-code", "obfuscated", "opens-doors",
-     "past-its-permissions", "psm", "runs-text", "sign-in", "starts-with-python", "talks-to-ai"}
+     "past-its-permissions", "psm", "runs-text", "sign-in", "starts-with-python", "talks-aside",
+     "talks-to-ai"}
 )  # fmt: skip
 #: Libraries have reasons for most of that.
 _ODD_IN_PACKAGES: Final = frozenset({"starts-with-python"})

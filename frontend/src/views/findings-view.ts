@@ -270,7 +270,7 @@ export class CodeDialog extends LitElement {
 const RISKY = new Set([
   "sign-in", "psm", "hidden-text", "talks-to-ai", "obfuscated", "starts-with-python",
   "past-its-permissions", "changes-code", "runs-text", "loads-code", "opens-doors", "listens-in",
-  "tried-protected",
+  "tried-protected", "talks-aside",
 ]);
 
 /** What stands out in its code, and in what it has tried. */
