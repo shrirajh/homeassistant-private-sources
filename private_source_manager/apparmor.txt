@@ -39,6 +39,7 @@ profile private_source_manager flags=(attach_disconnected,mediate_deleted) {
   /homeassistant/** rwkl,
   /addons/** rwkl,
   /tmp/** rwkl,
+  /run/ rw,
   /run/** rwkl,
   /var/** rwkl,
   /dev/** rwk,
@@ -81,7 +82,8 @@ profile private_source_manager flags=(attach_disconnected,mediate_deleted) {
     deny capability,
   }
 
-  # Nothing here should ever rewrite the container's own configuration.
+  # Nothing here should ever rewrite the add-on itself, or the container's own configuration.
+  deny /opt/psm/** wl,
   deny /etc/passwd w,
   deny /etc/shadow rw,
   deny /etc/ssh/** w,

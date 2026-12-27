@@ -9,10 +9,12 @@ somebody unlocks the vault.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from . import crypto
 from .crypto import DecryptionError, ScryptParams, Sealed
@@ -36,6 +38,10 @@ class VaultError(Exception):
 
 class VaultLocked(VaultError):
     """A protected tier secret was needed while the vault was locked."""
+
+
+class SecretLost(VaultError, DecryptionError):
+    """This was encrypted with something that is not there any more."""
 
 
 class InvalidPassphrase(VaultError):
@@ -78,25 +84,47 @@ class Vault:
         self._last_use = time.monotonic()
 
     def start(self) -> None:
-        """Load the unattended DEK, creating the tier and its key file on first run."""
+        """Load the unattended DEK, creating the tier and its key file on first run.
+
+        The key file is no part of a backup, so after restoring one there is none, or another. What
+        was encrypted with it is lost then, and everything else goes on."""
         wrap_key = crypto.derive_wrap_key(
             self._keystore.load_or_create(), crypto.UNATTENDED_WRAP_INFO
         )
         aad = crypto.wrap_aad(Tier.UNATTENDED.value)
         row = self._db.one("SELECT * FROM vault WHERE tier = ?", (Tier.UNATTENDED.value,))
 
-        if row is None:
+        dek = None
+        if row is not None:
+            try:
+                dek = crypto.unseal(wrap_key, Sealed(row["wrap_nonce"], row["wrap_blob"]), aad)
+            except DecryptionError:
+                _LOGGER.warning(
+                    "The key file is not the one that the credentials were encrypted with, as "
+                    "after restoring a backup, which has none. Those of the unattended tier have "
+                    "to be made or entered anew"
+                )
+                self._remember(row)
+        if dek is None:
             dek = crypto.random_key()
             sealed = crypto.seal(wrap_key, dek, aad)
             self._db.execute(
-                "INSERT INTO vault (tier, wrap_nonce, wrap_blob) VALUES (?, ?, ?)",
+                """INSERT INTO vault (tier, wrap_nonce, wrap_blob) VALUES (?, ?, ?)
+                   ON CONFLICT (tier) DO UPDATE SET wrap_nonce = excluded.wrap_nonce,
+                       wrap_blob = excluded.wrap_blob, updated_at = datetime('now')""",
                 (Tier.UNATTENDED.value, sealed.nonce, sealed.ciphertext),
             )
             _LOGGER.info("Created unattended vault tier")
-        else:
-            dek = crypto.unseal(wrap_key, Sealed(row["wrap_nonce"], row["wrap_blob"]), aad)
 
         self._deks[Tier.UNATTENDED] = bytearray(dek)
+
+    def _remember(self, row: Any) -> None:
+        """Worth nothing without the key file. With it, somebody could still get everything back."""
+        was = json.dumps([row["wrap_nonce"].hex(), row["wrap_blob"].hex()])
+        self._db.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (f"vault before {time.time():.0f}", was),
+        )
 
     def shutdown(self) -> None:
         for buffer in self._deks.values():
@@ -132,7 +160,14 @@ class Vault:
         return crypto.seal(self._dek(tier), secret, crypto.secret_aad(credential_id, kind))
 
     def decrypt(self, tier: Tier, credential_id: str, kind: str, sealed: Sealed) -> bytes:
-        return crypto.unseal(self._dek(tier), sealed, crypto.secret_aad(credential_id, kind))
+        try:
+            return crypto.unseal(self._dek(tier), sealed, crypto.secret_aad(credential_id, kind))
+        except DecryptionError as err:
+            raise SecretLost(
+                "This credential cannot be decrypted, which is so after restoring a backup. "
+                "On the Credentials tab, rotate it if it is a key, and give the new one to the git "
+                "host, or enter it again if it is a token"
+            ) from err
 
     async def set_passphrase(self, passphrase: str) -> ScryptParams:
         if self.passphrase_set:

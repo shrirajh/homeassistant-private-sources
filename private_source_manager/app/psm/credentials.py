@@ -7,14 +7,14 @@ deploy key can still be copied out of the UI while the vault is locked.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from uuid import uuid4
 
 from . import sshkeys
 from .crypto import Sealed
 from .db import Database
-from .vault import Tier, Vault, VaultError
+from .vault import SecretLost, Tier, Vault, VaultError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +43,8 @@ class Credential:
     fingerprint: str | None
     created_at: str
     repo_count: int
+    #: Nobody can decrypt it any more, so there has to be another one.
+    lost: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -55,6 +57,7 @@ class Credential:
             "fingerprint": self.fingerprint,
             "created_at": self.created_at,
             "repo_count": self.repo_count,
+            "lost": self.lost,
         }
 
 
@@ -86,14 +89,23 @@ class CredentialStore:
 
     def list(self) -> list[Credential]:
         return [
-            _row_to_credential(row) for row in self._db.all(f"{_SELECT} ORDER BY c.created_at DESC")
+            self._looked_at(row) for row in self._db.all(f"{_SELECT} ORDER BY c.created_at DESC")
         ]
 
     def get(self, credential_id: str) -> Credential:
         row = self._db.one(f"{_SELECT} WHERE c.id = ?", (credential_id,))
         if row is None:
             raise UnknownCredential(f"no credential {credential_id}")
-        return _row_to_credential(row)
+        return self._looked_at(row)
+
+    def _looked_at(self, row) -> Credential:
+        found = _row_to_credential(row)
+        if self._vault.available(found.tier):
+            try:
+                self.secret(found.id)
+            except SecretLost:
+                return replace(found, lost=True)
+        return found
 
     def create_ssh(self, label: str, tier: Tier, material: bytes | None = None) -> Credential:
         pair = (

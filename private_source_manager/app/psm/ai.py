@@ -33,7 +33,7 @@ from .hosts import HostError
 from .repos import BeingRead, Repo, RepositoryError, RepositoryStore
 from .review import FLAGS, Review
 from .sources import MADE_OF, Place, Sources
-from .vault import Tier, Vault
+from .vault import SecretLost, Tier, Vault
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -283,7 +283,10 @@ class Reviews:
         if url != kept.get("url") or not (sealed := kept.get("key")):
             return None
         nonce, blob = (bytes.fromhex(part) for part in sealed)
-        return self._vault.decrypt(Tier.UNATTENDED, "ai", "token", Sealed(nonce, blob)).decode()
+        try:
+            return self._vault.decrypt(Tier.UNATTENDED, "ai", "token", Sealed(nonce, blob)).decode()
+        except SecretLost:
+            return None  # and the server will say that it wants one
 
     async def set_server(self, said: dict[str, Any]) -> dict[str, Any]:
         """Asks it what it serves, so that a mistake shows here and not in the next review."""

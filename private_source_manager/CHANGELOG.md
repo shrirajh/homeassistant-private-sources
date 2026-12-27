@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- Fixes the start of the add-on on Home Assistant OS.
+- After a backup is restored, the Credentials tab marks what has to be renewed.
+
 ## 0.6.1
 
 - An integration that ran on another machine and was lost, by a power cut for example, could now and

@@ -100,7 +100,6 @@ and is only sent to the server that it was entered for.
 | **The hidden test** shows that it is awake, and not that it is right. | The page says no more than that. |
 | **The code goes to the server** that you name, also that of private repositories. The names of changed files tell it which integrations you use. | Nothing is sent without a server, and it can be one in your own house. Its key goes nowhere else. |
 | **How good it is depends on the model.** A small one overlooks more and is wrong more often. | The report can be copied, for a more capable model or a person to go on from. |
-| **The AppArmor profile** has been compared with every file that the program opens. The automated tests have no system on which it is enforced. | Node's permission model holds the program to its files as well. |
 
 ## Changing it
 

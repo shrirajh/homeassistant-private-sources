@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
 import pytest
 
 from psm import crypto
+from psm.credentials import CredentialStore
 from psm.crypto import DecryptionError, ScryptParams, Sealed
 from psm.db import Database
 from psm.keystore import LocalKeystore
@@ -15,6 +17,7 @@ from psm.vault import (
     InvalidPassphrase,
     PassphraseAlreadySet,
     PassphraseNotSet,
+    SecretLost,
     Tier,
     TooManyAttempts,
     Vault,
@@ -76,18 +79,6 @@ def test_unattended_secret_survives_restart(parts: tuple[Database, LocalKeystore
     second = Vault(db, keystore)
     second.start()
     assert second.decrypt(Tier.UNATTENDED, "cred-1", "token", sealed) == b"ghp_secret"
-
-
-def test_losing_the_key_file_makes_the_tier_unrecoverable(
-    parts: tuple[Database, LocalKeystore],
-) -> None:
-    db, keystore = parts
-    first = Vault(db, keystore)
-    first.start()
-    keystore.destroy()
-
-    with pytest.raises(DecryptionError):
-        Vault(db, keystore).start()
 
 
 async def test_protected_tier_round_trip(vault: Vault) -> None:
@@ -181,8 +172,13 @@ async def test_wrap_aad_prevents_swapping_tier_rows(
         (protected["wrap_nonce"], protected["wrap_blob"]),
     )
 
-    with pytest.raises(DecryptionError):
-        Vault(db, keystore).start()
+    swapped = Vault(db, keystore)
+    swapped.start()
+    assert swapped._deks[Tier.UNATTENDED] != vault._deks[Tier.PROTECTED], "it is not taken for that"
+    with pytest.raises(SecretLost):
+        swapped.decrypt(
+            Tier.UNATTENDED, "cred", "token", vault.encrypt(Tier.PROTECTED, "cred", "token", b"x")
+        )
 
 
 async def test_change_passphrase_keeps_secrets_readable(vault: Vault) -> None:
@@ -325,3 +321,47 @@ def test_derive_works_at_maximum_cost() -> None:
     params = ScryptParams(crypto.SCRYPT_MAX_N)
     key = crypto.derive_passphrase_key(PASSPHRASE, crypto.random_salt(), params)
     assert len(key) == crypto.KEY_BYTES
+
+
+# --- after a backup was restored, in which there is no key file ------------------------------
+
+
+@pytest.mark.parametrize("there_is", ["none", "another"])
+async def test_it_starts_and_what_was_encrypted_is_lost(
+    parts: tuple[Database, LocalKeystore], caplog: pytest.LogCaptureFixture, there_is: str
+) -> None:
+    db, keystore = parts
+    first = Vault(db, keystore)
+    first.start()
+    await first.set_passphrase(PASSPHRASE)
+    store = CredentialStore(db, first)
+    key, token = (
+        store.create_ssh("a key", Tier.UNATTENDED),
+        store.create_token("a token", Tier.UNATTENDED, "ghp_secret"),
+    )
+    kept = store.create_token("kept", Tier.PROTECTED, "ghp_other")
+    was = db.one("SELECT * FROM vault WHERE tier = 'unattended'")
+    keystore.destroy()
+    if there_is == "another":
+        keystore.create()
+
+    vault = Vault(db, keystore)
+    vault.start()
+    store = CredentialStore(db, vault)
+    assert "restoring a backup" in caplog.text
+    assert {c.id: c.lost for c in store.list()} == {key.id: True, token.id: True, kept.id: False}
+    with pytest.raises(SecretLost, match="rotate it if it is a key"):
+        store.secret(key.id)
+    await vault.unlock(PASSPHRASE)
+    assert store.secret(kept.id) == b"ghp_other" and not store.get(kept.id).lost
+
+    renewed = store.rotate_ssh(key.id)
+    assert not renewed.lost and renewed.public_key != key.public_key
+    assert store.secret(key.id).startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
+
+    # And from then on as ever.
+    again = Vault(db, keystore)
+    again.start()
+    assert CredentialStore(db, again).secret(key.id) == store.secret(key.id)
+    [(before,)] = db.all("SELECT value FROM meta WHERE key LIKE 'vault before %'")
+    assert json.loads(before) == [was["wrap_nonce"].hex(), was["wrap_blob"].hex()]

@@ -727,7 +727,11 @@ them.
 
 Protected-tier credentials restore normally, because their key is your passphrase.
 Unattended-tier credentials do not, because the key file is deliberately excluded from
-backups. After restoring to new hardware you will need to re-enter those credentials.
+backups. Restoring the add-on replaces its data folder, so this is the same on the device that the
+backup is from.
+
+The Credentials tab marks what is affected. Rotate a key and replace the old one in the deploy keys of
+its repository, or enter a token again. Everything that is installed stays as it is.
 
 ## Permissions
 

@@ -147,7 +147,16 @@ export class CredentialsView extends LitElement {
           <span class="pill plain">${item.kind}</span>
           <span class="pill ${item.tier === "protected" ? "warn" : "plain"}">${item.tier}</span>
           ${locked ? html`<span class="pill bad">locked</span>` : nothing}
+          ${item.lost ? html`<span class="pill bad">lost</span>` : nothing}
         </div>
+        ${item.lost
+          ? html`<p>
+              This add-on was restored from a backup, and what it encrypts with is no part of one.
+              ${item.kind === "ssh"
+                ? "Rotate the key, and put the new one in place of the old one in the deploy keys of the repository."
+                : "Add the token once more, choose it for the repositories that use this one, and delete this one."}
+            </p>`
+          : nothing}
 
         <dl style="margin-top:10px">
           ${item.fingerprint

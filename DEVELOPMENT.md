@@ -239,9 +239,12 @@ whenever the base image or dependencies change:
 uv run python tools/check_apparmor.py --from-image psm-test:local
 ```
 
-Enforcement itself cannot be tested here: the WSL2 kernel Docker Desktop runs has no
-AppArmor, so `docker run --security-opt apparmor=...` is a no-op. Syntax and coverage are
-checked instead, and the profile only truly runs on Home Assistant OS.
+Whether it works is a question for a kernel that enforces it. CI builds the image, starts it as the
+Supervisor would, and runs the add-on's tests inside of it. Anything that is denied fails the job:
+
+```bash
+bash tools/try_confined.sh      # needs Docker, sudo, and a kernel with AppArmor, so not WSL2
+```
 
 ## Icon and logo
 

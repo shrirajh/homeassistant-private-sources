@@ -19,6 +19,7 @@ export interface Credential {
   fingerprint: string | null;
   created_at: string;
   repo_count: number;
+  lost: boolean;
 }
 
 export interface AgeException {
