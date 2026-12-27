@@ -271,7 +271,8 @@ async def test_an_update_needs_no_permission_and_no_restart(hass, add_on, caplog
     assert hass.states.get("sensor.tryout_version").state == "1.0.0"
     add_on.install("2.0.0")
     result = await helper().async_reload_integration(hass, "tryout")
-    assert result == {"domain": "tryout", "version": "2.0.0", "entries": 1, "isolated": True}
+    said = {"domain": "tryout", "version": "2.0.0", "entries": 1, "isolated": True, "stays": []}
+    assert result == said
     assert entry.state is ConfigEntryState.LOADED
     found = await about(hass)
     assert (found["version"], found["setups"]) == ("2.0.0", 1), "nothing is left of the first"
