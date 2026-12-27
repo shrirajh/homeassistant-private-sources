@@ -41,3 +41,12 @@ def make_settings(tmp_path: Path, *, dev_mode: bool = True, auto_lock_minutes: i
         notify_on_update=True,
         supervisor_token=None,
     )
+
+
+@pytest.fixture(autouse=True)
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """How long something takes to be read says something about the computer, and most tests are not
+    about what is said until then."""
+    from psm import api
+
+    monkeypatch.setattr(api, "_SOON", 60.0)

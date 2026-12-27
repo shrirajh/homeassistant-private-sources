@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Final
 
 from aiohttp import web
 
@@ -41,13 +41,23 @@ from .permissions import (
     ENFORCED,
     GROUPS,
     NOTHING,
+    TRIED,
     asks_for_more,
     look,
     open_ones,
     what_changed,
 )
+from .reading import Reading
 from .report import findings, write
-from .repos import AsksForMore, Repo, RepositoryError, RepositoryStore, TooYoung, UnknownRepository
+from .repos import (
+    AsksForMore,
+    Repo,
+    RepositoryError,
+    RepositoryStore,
+    TooYoung,
+    UnknownRepository,
+    may,
+)
 from .review import FLAGS, Review
 from .sources import Place
 from .sshkeys import InvalidKeyMaterial
@@ -402,6 +412,7 @@ async def add_repo(request: web.Request) -> web.Response:
         pinned_ref=payload.get("pinned_ref") or None,
         auto_update=bool(payload.get("auto_update", False)),
         min_age_days=payload.get("min_age_days"),
+        own=_optional_bool(payload, "own"),
     )
     return web.json_response(repo.as_dict(), status=201)
 
@@ -524,6 +535,10 @@ async def access_history(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HASS].access_history())
 
 
+#: Seconds that somebody waits for an answer before there is one about how far it is.
+_SOON: Final = 0.7
+
+
 def _how(repo: Repo) -> str:
     """What holds it to its permissions."""
     if repo.category == Category.ADDON.value:
@@ -541,7 +556,7 @@ def _overview(
     for process in processes.values():
         for name, when in (process.get("uses") or {}).items():
             uses[name] = max(when, uses.get(name, 0))
-    entries = look(repo.access, asked=tried, review=review, uses=uses, how=how)
+    entries = look(may(repo, review), asked=tried, review=review, uses=uses, how=how)
     if how == DECLARED:
         declared = review.of("declared") if review is not None else {}
         for one in entries:
@@ -552,7 +567,11 @@ def _overview(
         for one in entries:
             one |= {"state": "allowed" if one["id"] == "pages" else "never",
                     "wide": one["id"] == "pages", "items": []}  # fmt: skip
+    if repo.own:
+        # There is nothing to decide, but for what of the machine it has tried and does not have.
+        entries = [{**e, "asking": [a for a in e["asking"] if a["how"] == TRIED]} for e in entries]
     return {
+        "own": bool(repo.own), "reading": None,
         "id": repo.id, "slug": repo.slug, "name": store.title(repo), "category": repo.category,
         "version": repo.installed_version, "how": how, "note": repo.isolation_note,
         "domains": store.domains(repo.id),
@@ -579,23 +598,38 @@ async def all_permissions(request: web.Request) -> web.Response:
 
 
 async def repo_permissions(request: web.Request) -> web.Response:
-    """Of one. Its code is read now, if that has not happened yet."""
+    """Of one. Its code is read now, if that has not happened yet, and until then there is what is
+    known so far."""
     store, rid = request.app[REPOS], request.match_info["rid"]
     running = (await request.app[HASS].helper_info() or {}).get("isolated") or {}
-    review = await store.reviewed_now(rid)
     installed = {
         name: version for domain in store.domains(rid)
         for name, version in ((running.get(domain) or {}).get("packages") or {}).items()
     }  # fmt: skip
-    if review is not None and await store.read_installed(rid, installed):
-        review = store.known_review(rid)
-    return web.json_response(_overview(store, store.get(rid), running, review))
+    review, reading = await store.look(rid, installed, _SOON)
+    found = _overview(store, store.get(rid), running, review)
+    return web.json_response({**found, "reading": reading.as_dict() if reading else None})
+
+
+async def put_own(request: web.Request) -> web.Response:
+    """Whether an extension is somebody's own."""
+    store, rid = request.app[REPOS], request.match_info["rid"]
+    own = (await body(request)).get("own")
+    if not isinstance(own, bool):
+        raise ApiError(400, "own must be true or false")
+    note = await store.set_own(rid, own)
+    with contextlib.suppress(GitError):
+        await store.refresh_available(rid)  # its age does not hold it back any more
+    return web.json_response({"repo": store.get(rid).as_dict(), "note": note})
 
 
 async def review_repo(request: web.Request) -> web.Response:
     store = request.app[REPOS]
     rid = request.match_info["rid"]
-    target, review = await store.review(rid, request.query.get("ref") or None)
+    found = await store.look_at(rid, request.query.get("ref") or None, _SOON)
+    if isinstance(found, Reading):
+        return web.json_response({"reading": found.as_dict()}, status=202)
+    target, review = found
     repo = store.get(rid)
     access, before = repo.access, await store.reviewed_now(rid)
     is_update = before is not None and repo.installed_ref != target.sha
@@ -603,9 +637,10 @@ async def review_repo(request: web.Request) -> web.Response:
         {
             "version": target.version, "sha": target.sha, **review.as_dict(),
             "installed": repo.installed_version if is_update else None,
-            "asks_for_more": asks_for_more(review, access, before) if access is not None else [],
-            "decisions": [w.as_dict() for w in
-                          open_ones(review, access, before if is_update else None)],
+            "asks_for_more": asks_for_more(review, access, before)
+                             if access is not None and not repo.own else [],
+            "decisions": [] if repo.own else [
+                w.as_dict() for w in open_ones(review, access, before if is_update else None)],
             "changed": what_changed(before, review) if is_update else None,
             "changed_files": await store.changed_files(rid, target.sha) if is_update else [],
             "source_files": _files_of(store, rid, target.sha),
@@ -798,8 +833,9 @@ async def install_repo(request: web.Request) -> web.Response:
     payload = await body(request) if request.can_read_body else {}
     store = request.app[REPOS]
     result = await store.install(
-        request.match_info["rid"], payload.get("ref") or None, access=_access(payload)
-    )
+        request.match_info["rid"], payload.get("ref") or None, access=_access(payload),
+        quick=bool(payload.get("quick", False)),
+    )  # fmt: skip
     return web.json_response(
         {
             "files": result.files,
@@ -1040,6 +1076,7 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/repos/{rid}/uninstall", uninstall_repo)
     app.router.add_get("/api/repos/{rid}/review", review_repo)
     app.router.add_put("/api/repos/{rid}/access", put_access)
+    app.router.add_put("/api/repos/{rid}/own", put_own)
     app.router.add_post("/api/repos/{rid}/allow", allow_one)
     app.router.add_post("/api/repos/{rid}/refuse", refuse_one)
     app.router.add_get("/api/repos/{rid}/entries", repo_entries)

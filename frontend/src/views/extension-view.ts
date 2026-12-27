@@ -26,12 +26,13 @@ import {
   scopeChip,
   stateChip,
   summary,
+  OWN,
   undecided,
   withThese,
 } from "../permissions";
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
-import { Acting, installed, when } from "./acting";
+import { Acting, checked, installed, renderReading, when } from "./acting";
 import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
@@ -57,6 +58,8 @@ export class ExtensionView extends Acting {
   @state() private helper?: HelperStatus;
   @state() private events: HistoryEvent[] = [];
   @query("psm-access-dialog") private editor!: AccessDialog;
+  /** What somebody has just said about whose it is. */
+  @state() private claim?: boolean;
   @query("psm-code") private code!: CodeDialog;
 
   protected async load() {
@@ -65,13 +68,24 @@ export class ExtensionView extends Acting {
     if (!this.repo) return this.go({ page: "list" });
     this.options ??= await api.access();
     if (!this.repo.installed) return;
-    [this.one, this.helper] = await Promise.all([api.repos.permissions(this.rid), api.helper.status()]);
-    // Without the helper there are none of these.
-    [this.processes, this.machines, this.events] = await Promise.all([
-      api.repos.process(this.rid).catch(() => ({})),
-      api.machines.list().then((m) => m.machines).catch(() => []),
-      api.history().catch(() => []),
+    // Each is shown as soon as it is there. Without the helper there are none of some.
+    await Promise.all([
+      this.loadPermissions(),
+      api.helper.status().then((h) => (this.helper = h)),
+      api.repos.process(this.rid).then((p) => (this.processes = p), () => (this.processes = {})),
+      api.machines.list().then((m) => (this.machines = m.machines), () => (this.machines = [])),
+      api.history().then((e) => (this.events = e), () => (this.events = [])),
     ]);
+  }
+
+  private async loadPermissions() {
+    this.one = await api.repos.permissions(this.rid);
+    // It goes on by itself, and this looks how far it is for as long as somebody is here.
+    if (this.one.reading) {
+      setTimeout(() => {
+        if (this.isConnected) this.loadPermissions().catch(() => undefined);
+      }, 500);
+    }
   }
 
   connectedCallback() {
@@ -151,16 +165,26 @@ export class ExtensionView extends Acting {
               ${repo.slug} · ${repo.installed_version ?? "not installed"}${where ? ` · ${where}` : ""}
             </p>
           </div>
-          ${repo.installed && !repo.update_available
-            ? nothing
-            : html`<button
-                class="primary"
-                ?disabled=${busy}
-                @click=${() => this.go({ page: "review", id: repo.id })}
-              >
-                ${repo.installed ? `Review update ${repo.available_version}` : "Review and install"}
-              </button>`}
+          ${repo.installed
+            ? html`<span class="hint">
+                  ${repo.update_available ? nothing : html`<b>Up to date</b>, `}${checked(repo)}
+                </span>
+                <button ?disabled=${busy} @click=${this.checkAgain}>
+                  ${this.busy === "check" ? "Checking…" : "Check again"}
+                </button>`
+            : this.renderDo(repo)}
         </div>
+        ${this.busy === repo.id && this.reading
+          ? html`<div style="margin-top:12px">${renderReading(this.reading)}</div>`
+          : repo.installed && repo.update_available
+            ? html`<div class="banner ok row" style="margin:12px 0 0">
+                <span class="grow">
+                  <b>Update available: ${repo.available_version}</b>${repo.pinned ? `, and it is pinned to ${repo.pinned_label ?? repo.pinned_ref}` : ""}
+                  ${this.renderChangesLink(repo)}
+                </span>
+                ${this.renderDo(repo)}
+              </div>`
+            : nothing}
         ${one ? html`<p style="margin:10px 0 0">${summary(one)}</p>` : nothing}
         ${repo.held_back
           ? html`<p class="hint" style="margin:8px 0 0">
@@ -176,19 +200,83 @@ export class ExtensionView extends Acting {
             </p>`
           : nothing}
         ${repo.last_error ? html`<div class="banner bad" style="margin:10px 0 0">${repo.last_error}</div>` : nothing}
+        <label class="inline" style="margin:12px 0 0" title=${OWN}>
+          <input
+            type="checkbox"
+            ?disabled=${busy}
+            .checked=${live(this.claim ?? !!repo.own)}
+            @change=${(e: Event) => this.setOwn(repo, (e.target as HTMLInputElement).checked)}
+          />
+          This is my own extension
+        </label>
+        <p class="hint" style="margin:2px 0 0 26px">
+          ${repo.own
+            ? "Its updates install with one click. Nothing is asked, and it may do everything. The packages it brings along are still looked at."
+            : "Then its updates install with one click, nothing is asked, and it may do everything."}
+        </p>
       </div>
     `;
+  }
+
+  private renderDo(repo: Repo) {
+    const busy = this.busy !== "";
+    if (repo.own) {
+      return html`<button class="primary" ?disabled=${busy} @click=${() => this.updateNow(repo)}>
+        ${repo.installed ? "Update" : "Install"}
+      </button>`;
+    }
+    return html`<button
+      class="primary"
+      ?disabled=${busy}
+      @click=${() => this.go({ page: "review", id: repo.id, ref: repo.available_ref ?? undefined })}
+    >
+      ${repo.installed ? "Review update" : "Review and install"}
+    </button>`;
+  }
+
+  /** What has changed, where the code is kept, if that has a page for it. */
+  private renderChangesLink(repo: Repo) {
+    if (repo.host !== "github.com" || !repo.installed_ref || !repo.available_ref) return nothing;
+    const url = `https://github.com/${repo.owner}/${repo.name}/compare/${repo.installed_ref}...${repo.available_ref}`;
+    return html`<a href=${url} target="_blank" rel="noreferrer noopener">What has changed</a>`;
+  }
+
+  private checkAgain() {
+    void this.act("check", () => api.repos.refresh(this.rid), (repo) =>
+      repo.update_available ? `There is an update: ${repo.available_version}` : "There is nothing newer",
+    );
+  }
+
+  private async setOwn(repo: Repo, own: boolean) {
+    this.claim = own;
+    await this.act(
+      "own",
+      () => api.repos.setOwn(repo.id, own),
+      ({ note }) =>
+        note ??
+        (own ? "It is yours: updates install with one click" : "It is treated like one of somebody else's again"),
+    );
+    this.claim = undefined;
   }
 
   // --- permissions ------------------------------------------------------------------------
 
   private renderPermissions(repo: Repo) {
     const one = this.one;
-    if (!one) return html`<div class="card"><div class="empty">Reading its code…</div></div>`;
+    if (!one) return html`<div class="card"><div class="empty">Loading…</div></div>`;
+    if (one.own) return this.renderOwn(repo, one);
     const known = one.permissions.filter((e) => e.state !== "never" || e.asking.length);
     const rest = one.permissions.filter((e) => !known.includes(e));
     const open = undecided(one);
     return html`
+      ${one.reading
+        ? html`<div class="card">
+            ${renderReading(one.reading)}
+            <p class="hint" style="margin:6px 0 0">
+              ${one.read ? "Below is what is known so far." : "Nothing is known yet."} This is done once for each version.
+            </p>
+          </div>`
+        : nothing}
       ${one.how === "none" ? this.renderInside(repo, one) : nothing}
       ${open
         ? html`<div class="banner" style="background:color-mix(in srgb, var(--psm-accent) 12%, transparent)">
@@ -249,6 +337,38 @@ export class ExtensionView extends Acting {
           )}
         </dl>
       </div>
+    `;
+  }
+
+  /** There is nothing to decide, and what others have made is all there is to look at. */
+  private renderOwn(repo: Repo, one: Overview) {
+    const others = one.flags
+      .map((f) => ({ ...f, places: f.places.filter((p) => p.package) }))
+      .filter((f) => f.places.length);
+    return html`
+      <div class="card">
+        <h3>It is yours</h3>
+        <p>
+          It may do everything that Home Assistant can${one.how === "enforced"
+            ? ", in a process of its own: it can neither hold up nor bring down Home Assistant, and other extensions in processes of their own cannot get at it"
+            : ", and runs inside it"}.
+        </p>
+        ${one.reading ? renderReading(one.reading) : nothing}
+      </div>
+      ${others.length
+        ? html`<section class="card group">
+            <header><h2>What stands out in the packages that it brings along</h2></header>
+            <psm-flags .flags=${others}></psm-flags>
+          </section>`
+        : nothing}
+      ${undecided(one)
+        ? html`<section class="card group">
+            <header><h2>It has tried this, which is the machine's and not Home Assistant's</h2></header>
+            ${one.permissions.filter((e) => e.asking.length).map((e) => this.renderEntry(one, e))}
+          </section>`
+        : nothing}
+      ${this.renderBlocked(one)} ${repo.category === "integration" ? this.renderProcess(repo) : nothing}
+      ${this.renderHistory(one)}
     `;
   }
 
@@ -511,11 +631,13 @@ export class ExtensionView extends Acting {
 
   /** In or out, which takes the version that is there to be installed again. */
   private async isolate(repo: Repo, isolated: boolean) {
-    if (isolated && !repo.access) {
+    if (isolated && !repo.access && !repo.own) {
       await this.act(repo.id, () => api.repos.patch(repo.id, { isolated }), "");
       return this.go({ page: "review", id: repo.id, ref: repo.installed_ref ?? undefined });
     }
-    if (!isolated) return this.go({ page: "review", id: repo.id, ref: repo.installed_ref ?? undefined, inside: true });
+    if (!isolated && !repo.own) {
+      return this.go({ page: "review", id: repo.id, ref: repo.installed_ref ?? undefined, inside: true });
+    }
     await this.act(
       repo.id,
       async () => {

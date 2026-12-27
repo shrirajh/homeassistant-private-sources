@@ -157,8 +157,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class AddOn:
     """What it does with files, without the repositories."""
 
-    def __init__(self, config: Path) -> None:
-        self.targets = Targets(config, config / "addons")
+    def __init__(self, config: Path, domain: str = "tryout") -> None:
+        self.targets, self.domain = Targets(config, config / "addons"), domain
         self.config = config
         self.code, self.more = CODE, {}
 
@@ -170,7 +170,7 @@ class AddOn:
         shutil.rmtree(source, ignore_errors=True)
         source.mkdir()
         (source / "manifest.json").write_text(
-            json.dumps({"domain": "tryout", "name": "Tryout", "version": version, "codeowners": [],
+            json.dumps({"domain": self.domain, "name": "Tryout", "version": version, "codeowners": [],
                         "config_flow": True, "documentation": "https://example.invalid",
                         "iot_class": "local_push", "requirements": requirements or []}))  # fmt: skip
         text = self.code.format(version=version)
@@ -181,11 +181,11 @@ class AddOn:
         (source / "scene.py").write_text(SCENE)
         (source / "config_flow.py").write_text(
             "from homeassistant.config_entries import ConfigFlow\n\n\n"
-            "class TryoutFlow(ConfigFlow, domain='tryout'):\n    VERSION = 1\n"
+            f"class TryoutFlow(ConfigFlow, domain='{self.domain}'):\n    VERSION = 1\n"
         )
-        root = self.config / "custom_components" / "tryout"
+        root = self.config / "custom_components" / self.domain
         files = [(p, root / p.name) for p in source.iterdir()]
-        plan = Plan(Category.INTEGRATION, files, swap_roots=(root,), domains=("tryout",))
+        plan = Plan(Category.INTEGRATION, files, swap_roots=(root,), domains=(self.domain,))
         scratch = self.config / "scratch"
         shutil.rmtree(scratch, ignore_errors=True)
         plan = apart(plan, self.targets, scratch) if isolated else together(plan, self.targets)
@@ -199,9 +199,9 @@ class AddOn:
             may = opened(access) if open_ else {"network": OPEN["network"], **(access or {})}
             if os.geteuid() != 0:  # nor can anything else be held, and nothing starts then either
                 may["permissions"] = [*may.get("permissions", ()), "unheld"]
-            write_settings(self.targets, "tryout", may, machine)
+            write_settings(self.targets, self.domain, may, machine)
         else:
-            shutil.rmtree(self.config / "psm_isolated" / "tryout", ignore_errors=True)
+            shutil.rmtree(self.config / "psm_isolated" / self.domain, ignore_errors=True)
 
 
 @pytest.fixture

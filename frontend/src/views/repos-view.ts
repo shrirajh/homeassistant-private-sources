@@ -1,9 +1,9 @@
 import { css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { api, type Credential, type HacsRepository, type HelperStatus, type Overview, type Repo, type Uses } from "../api";
-import { summary, undecided } from "../permissions";
+import { OWN, summary, undecided } from "../permissions";
 import { base, permission, tokens } from "../styles";
-import { Acting, said } from "./acting";
+import { Acting, checked, renderReading, said } from "./acting";
 import "./usage-view";
 
 const CATEGORIES = [
@@ -24,18 +24,41 @@ export class ReposView extends Acting {
     base,
     permission,
     css`
+      .row.ext {
+        margin-bottom: 8px;
+        padding: 0 18px 0 0;
+        border: 1px solid var(--psm-line);
+        border-radius: var(--psm-radius);
+        background: var(--psm-card);
+        flex-wrap: nowrap;
+      }
       button.ext {
         display: flex;
+        flex: 1;
         flex-wrap: wrap;
         gap: 8px 14px;
         align-items: center;
-        width: 100%;
-        margin-bottom: 8px;
-        padding: 13px 18px;
-        border-radius: var(--psm-radius);
-        background: var(--psm-card);
+        min-width: 0;
+        padding: 13px 0 13px 18px;
+        border: 0;
+        background: none;
         text-align: left;
         font-size: 14px;
+      }
+      .does {
+        flex: none;
+        text-align: right;
+      }
+      @media (max-width: 560px) {
+        .row.ext {
+          flex-wrap: wrap;
+          padding: 0;
+        }
+        .does {
+          flex: 1 1 100%;
+          padding: 0 18px 13px;
+          text-align: left;
+        }
       }
     `,
   ];
@@ -53,14 +76,19 @@ export class ReposView extends Acting {
   protected async load() {
     this.items = await api.repos.list();
     this.loaded = true;
-    this.helper = await api.helper.status();
-    this.uses = await api.usage.about().catch(() => undefined);
-    this.all = await api.permissions();
-    this.hacs = (await api.hacs.list()).repositories.filter((r) => r.supported && !r.ours);
+    // Each is shown as soon as it is there.
+    await Promise.all([
+      api.helper.status().then((h) => (this.helper = h)),
+      api.usage.about().then((u) => (this.uses = u), () => undefined),
+      api.permissions().then((all) => (this.all = all)),
+      api.hacs.list().then((h) => (this.hacs = h.repositories.filter((r) => r.supported && !r.ours))),
+    ]);
   }
 
   render() {
     const updates = this.items.filter((r) => r.update_available).length;
+    const mine = this.items.filter((r) => r.own && r.update_available && !r.pinned);
+    const last = this.items.filter((r) => r.last_checked).sort((a, b) => (a.last_checked! < b.last_checked! ? 1 : -1))[0];
     const asking = this.all.filter(undecided).length;
     const free = this.all.filter((o) => this.isFree(o)).length;
     const facts = [
@@ -77,14 +105,22 @@ export class ReposView extends Acting {
             <h2>Extensions</h2>
             <p class="hint" style="margin:0">${facts.filter(Boolean).join(", ")}</p>
           </div>
-          <button ?disabled=${this.busy !== ""} @click=${this.checkAll}>Check for updates</button>
+          ${mine.length > 1
+            ? html`<button ?disabled=${this.busy !== ""} @click=${() => this.updateMine(mine)}>
+                Update my ${mine.length}
+              </button>`
+            : nothing}
+          <span class="hint">${last ? checked(last) : ""}</span>
+          <button ?disabled=${this.busy !== ""} @click=${this.checkAll}>
+            ${this.busy === "all" ? "Checking…" : "Check for updates"}
+          </button>
           <button class="primary" @click=${() => (this.adding = !this.adding)}>
             ${this.adding ? "Cancel" : "Add extension"}
           </button>
         </div>
       </div>
 
-      ${this.adding ? this.renderAdd() : nothing}
+      ${this.adding ? this.renderAdd() : nothing} ${this.renderWhose()}
       ${this.items.length === 0 && !this.adding && this.loaded
         ? html`<div class="card"><div class="empty">Nothing here yet.</div></div>`
         : [...this.items].sort((a, b) => this.weight(b) - this.weight(a)).map((repo) => this.renderRow(repo))}
@@ -99,7 +135,7 @@ export class ReposView extends Acting {
   }
 
   private isFree(one?: Overview) {
-    return one?.how === "none" && ["integration", "plugin", "python_script", "appdaemon"].includes(one.category);
+    return one?.how === "none" && !one.own && ["integration", "plugin", "python_script", "appdaemon"].includes(one.category);
   }
 
   /** What wants something of somebody comes first. */
@@ -112,9 +148,12 @@ export class ReposView extends Acting {
     const one = this.all.find((o) => o.id === repo.id);
     const open = one ? undecided(one) : 0;
     const risky = one?.flags.some((f) => ["sign-in", "psm", "obfuscated"].includes(f.name));
-    return html`<button class="ext" @click=${() => this.go({ page: "extension", id: repo.id })}>
+    return html`<div class="row ext"><button class="ext" @click=${() => this.go({ page: "extension", id: repo.id })}>
       <span class="grow" style="flex-basis:320px">
-        <b>${one?.name ?? repo.name}</b> <span class="hint">${repo.installed_version ?? ""}</span><br />
+        <b>${one?.name ?? repo.name}</b>
+        <span class="hint">
+          ${repo.installed_version ?? ""}${repo.update_available ? html` → <b>${repo.available_version}</b>` : nothing}
+        </span><br />
         <span class="hint">${one ? summary(one) : repo.installed ? repo.slug : `${repo.slug}, not installed`}</span>
         ${repo.last_error ? html`<br /><span style="color:var(--psm-bad); font-size:13px">${repo.last_error}</span>` : nothing}
       </span>
@@ -128,17 +167,75 @@ export class ReposView extends Acting {
         ? html`<span class="pill warn">Uses more than usual</span>`
         : nothing}
       ${open ? html`<span class="pill ask">${open} to decide</span>` : nothing}
-      ${repo.update_available
-        ? html`<span class="pill ok">${repo.pinned ? "Pinned, " : ""}Update ${repo.available_version}</span>`
-        : nothing}
+      ${repo.own ? html`<span class="pill plain">Yours</span>` : nothing}
+      ${repo.update_available && repo.pinned ? html`<span class="pill plain">Pinned</span>` : nothing}
       ${repo.held_back
         ? html`<span class="pill ${repo.held_back.stands_out?.length ? "warn" : "plain"}">
             ${repo.held_back.version} held back${repo.held_back.stands_out?.length ? ", something stands out" : ""}
           </span>`
         : nothing}
       ${repo.category === "addon" ? html`<span class="pill plain">Add-on</span>` : nothing}
-      ${repo.installed ? nothing : html`<span class="pill plain">Not installed</span>`}
-    </button>`;
+    </button>
+    <div class="does">${this.renderDoes(repo)}</div></div>`;
+  }
+
+  /** What there is to do about it, right here. */
+  private renderDoes(repo: Repo) {
+    const review = () => this.go({ page: "review", id: repo.id, ref: repo.available_ref ?? undefined });
+    if (this.busy === repo.id) {
+      return html`<div style="width:240px; max-width:100%">
+        ${renderReading(this.reading ?? { doing: "Getting its code", done: 0, of: 0 })}
+      </div>`;
+    }
+    if (!repo.installed) {
+      return repo.own
+        ? html`<button class="small primary" ?disabled=${this.busy !== ""} @click=${() => this.updateNow(repo)}>Install</button>`
+        : html`<button class="small" @click=${review}>Review and install</button>`;
+    }
+    if (!repo.update_available) return html`<span class="hint">Up to date</span>`;
+    return repo.own
+      ? html`<button class="small primary" ?disabled=${this.busy !== ""} @click=${() => this.updateNow(repo)}>Update</button>`
+      : html`<button class="small" @click=${review}>Review update</button>`;
+  }
+
+  /** Those from private repositories probably are. Asked once. */
+  private renderWhose() {
+    const some = this.items.filter((r) => r.own === null && r.credential_id);
+    if (!some.length) return nothing;
+    const say = (own: boolean) =>
+      this.act(
+        "whose",
+        async () => {
+          const notes: string[] = [];
+          for (const repo of some) {
+            const { note } = await api.repos.setOwn(repo.id, own);
+            if (note) notes.push(`${repo.name}: ${note}`);
+          }
+          return notes;
+        },
+        (notes) => notes.join(". ") || (own ? "They update with one click from now on, and nothing is asked." : "They stay as they are."),
+      );
+    return html`<div class="card">
+      <h3>${some.length === 1 ? "Is this your own extension?" : "Are these your own extensions?"}</h3>
+      <p>${some.map((r) => r.name).join(", ")}</p>
+      <p class="hint">
+        ${OWN}
+      </p>
+      <div class="actions">
+        <button ?disabled=${this.busy !== ""} @click=${() => say(false)}>No</button>
+        <button class="primary" ?disabled=${this.busy !== ""} @click=${() => say(true)}>
+          ${this.busy === "whose" ? "Working…" : some.length === 1 ? "Yes, it is mine" : "Yes, they are mine"}
+        </button>
+      </div>
+    </div>`;
+  }
+
+  private async updateMine(some: Repo[]) {
+    for (const repo of some) {
+      await this.updateNow(repo);
+      if (this.error) return;
+    }
+    this.notice = `Updated ${some.map((r) => r.name).join(", ")}`;
   }
 
   /** Before somebody updates Home Assistant, for afterwards it is too late to wait. */
@@ -197,6 +294,10 @@ export class ReposView extends Acting {
               <input name="pinned_ref" placeholder="leave empty for newest tag or default branch" />
             </label>
           </div>
+          <label class="inline" style="margin-bottom:6px">
+            <input type="checkbox" name="own" />
+            It is my own: its updates install with one click, and it may do everything
+          </label>
           <label class="inline" style="margin-bottom:12px">
             <input type="checkbox" name="auto_update" />
             Install updates automatically
@@ -256,11 +357,12 @@ export class ReposView extends Acting {
       ref_kind: String(data.get("ref_kind") ?? "tag"),
       pinned_ref: String(data.get("pinned_ref") ?? "").trim() || null,
       auto_update: data.get("auto_update") === "on",
+      own: data.get("own") === "on" ? true : null,
     };
     void this.act("add", async () => {
-      const { id } = await api.repos.add(payload);
+      const { id, own } = await api.repos.add(payload);
       this.adding = false;
-      this.go({ page: "review", id });
+      if (!own) this.go({ page: "review", id });
     }, "Added");
   }
 

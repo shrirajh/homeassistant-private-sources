@@ -131,7 +131,7 @@ class Manager:
         if not apart:
             return None
 
-        entries = self._set_up(domain)
+        entries = self.set_up(domain)
         for entry in entries:
             if entry.state is not ConfigEntryState.NOT_LOADED:
                 await self._hass.config_entries.async_unload(entry.entry_id)
@@ -147,7 +147,7 @@ class Manager:
                 await self._hass.config_entries.async_setup(entry.entry_id)
         return Renewed(entries)
 
-    def _set_up(self, domain: str) -> list[ConfigEntry]:
+    def set_up(self, domain: str) -> list[ConfigEntry]:
         """Also those that failed: the new code may be there to mend that."""
         up = [ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR]
         if domain not in self._hass.config.components:
@@ -161,7 +161,7 @@ class Manager:
         """Out of Home Assistant into a process of its own, or back into it."""
         hass, entries, ran = (
             self._hass,
-            self._set_up(domain),
+            self.set_up(domain),
             domain in self._hass.config.components,
         )
         why = "this version of Home Assistant is too new for the helper"
@@ -218,6 +218,15 @@ class Manager:
         for left in Path(self._hass.config.path(".storage")).glob(f"{files.UNFINISHED}*"):
             with contextlib.suppress(OSError):
                 left.unlink()
+
+    async def async_end(self) -> None:
+        """All of them, while Home Assistant goes on."""
+        host._find_extension = None
+        while self.extensions:
+            with contextlib.suppress(Exception):
+                await self.extensions.popitem()[1].async_stop()
+        if self.history is not None:
+            await self.history.async_save()
 
     async def _async_stop(self, _event: Any) -> None:
         # They have been told of this as well, and may still be closing what they have open.

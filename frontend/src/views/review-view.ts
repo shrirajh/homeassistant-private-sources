@@ -15,7 +15,7 @@ import {
 import { type Draft, ONE, draftOf, infoOf, itemText, mark, withThese } from "../permissions";
 import "./access-dialog";
 import type { AccessDialog } from "./access-dialog";
-import { Acting, installed, said, when } from "./acting";
+import { Acting, installed, renderReading, said, when } from "./acting";
 import { renderAiAbout } from "./ai-view";
 import "./findings-view";
 import { type CodeDialog, renderPlaces } from "./findings-view";
@@ -34,6 +34,8 @@ export class ReviewView extends Acting {
   @state() private ai: Diagnostic[] = [];
   /** To run it inside Home Assistant, where nothing would hold it to any of this. */
   @property({ type: Boolean }) inside = false;
+  /** Why somebody has come here, if they did not mean to. */
+  @property() said = "";
 
   @state() private repo?: Repo;
   @state() private review?: Review;
@@ -52,7 +54,7 @@ export class ReviewView extends Acting {
     this.options ??= await api.access();
     this.helper = await api.helper.status();
     if (this.review) return;
-    this.review = await api.repos.review(this.rid, this.ref);
+    this.review = await api.repos.review(this.rid, this.ref, (reading) => (this.reading = reading));
     this.draft = draftOf(this.repo.access);
   }
 
@@ -92,7 +94,12 @@ export class ReviewView extends Acting {
     </p>`;
     if (!repo || !review || !options) {
       return html`${back}${this.renderSaid()}
-        ${this.error ? nothing : html`<div class="card"><div class="empty">Reading its code, without running any of it…</div></div>`}`;
+        ${this.error
+          ? nothing
+          : html`<div class="card">
+              <p>Reading its code, without running any of it. This is done once for each version.</p>
+              ${renderReading(this.reading ?? { doing: "Getting its code", done: 0, of: 0 })}
+            </div>`}`;
     }
     const groups = this.held ? this.groups() : [];
     const open = groups.filter((g) => !this.choice[g.id]).length;
@@ -102,6 +109,7 @@ export class ReviewView extends Acting {
     const does = moves ? (this.inside ? "Run it inside" : "Move it") : repo.installed ? "Update" : "Install";
     return html`
       ${back} ${this.renderSaid()}
+      ${this.said ? html`<div class="banner warn">${this.said}</div>` : nothing}
       <div class="card">
         <div class="row">
           <div class="grow">
@@ -127,7 +135,9 @@ export class ReviewView extends Acting {
             </p>`
           : this.held
           ? html`<p style="margin:10px 0 0">
-              ${groups.length
+              ${repo.own
+                ? "It is your own, so there is nothing to decide."
+                : groups.length
                 ? repo.access
                   ? `${groups.length === 1 ? "One thing is new and needs" : `${groups.length} things are new and need`} a decision. The rest stays as you have it.`
                   : "It gets a process of its own. It always has its own entities, and has nothing else until you allow it."
@@ -172,7 +182,7 @@ export class ReviewView extends Acting {
           <button ?disabled=${this.busy !== ""} @click=${() => this.leave()}>Not now</button>
           <button
             class="primary"
-            ?disabled=${this.busy !== "" || open > 0 || (!this.held && this.needsTrust(repo) && !this.sure)}
+            ?disabled=${this.busy !== "" || open > 0 || (!this.held && this.needsTrust(repo) && !this.sure && !repo.own)}
             @click=${() => this.install(repo)}
           >
             ${this.busy ? "Working…" : does}
@@ -192,7 +202,7 @@ export class ReviewView extends Acting {
   }
 
   private renderNoLimits(repo: Repo, review: Review) {
-    if (!this.needsTrust(repo)) return nothing;
+    if (!this.needsTrust(repo) || repo.own) return nothing;
     const isCard = repo.category === "plugin";
     const could = repo.category === "integration" && !this.helper?.isolates;
     return html`<div class="danger-box">

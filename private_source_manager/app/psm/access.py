@@ -15,6 +15,7 @@ import ipaddress
 import json
 import posixpath
 import re
+from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Final
@@ -310,6 +311,34 @@ def opens(by: dict[str, Any]) -> str | None:
     if host := by.get("host"):
         return f"Connections to {host}"
     return None
+
+
+#: What reaches past Home Assistant into the machine, and what only its code can say it needs.
+_OF_THE_MACHINE: Final = frozenset({"bluetooth_adapter", "dbus", "raw_network"})
+
+
+def whole(
+    more: Iterable[dict[str, Any]] = (), besides: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """For an extension of somebody's own: whatever Home Assistant can do. ``more`` is what else its
+    code points to, such as a serial port, and ``besides`` has what it was allowed one by one."""
+    every = {"ha": "all", "ext": "all", "rules": [], "sens": list(SENSITIVE)}
+    access = check_access({
+        "permissions": [p for p in PERMISSIONS if p not in _OF_THE_MACHINE],
+        "network": {"internet": "all", "lan": "all"}, "see": every, "control": every,
+        "shares": {"files": [{"path": path, "write": True} for path in _FOLDERS]},
+    })  # fmt: skip
+    has = given(access)
+    for by in more:
+        if name_of(by, "") not in has and by.get("secret") != "*":
+            access = allow(access, by)
+    for name, some in ((besides or {}).get("shares") or {}).items():
+        there = access["shares"].setdefault(name, [])
+        there += [one for one in some if one not in there]
+    for name in ("permissions", "devices"):
+        some = (besides or {}).get(name) or ()
+        access[name] = list(dict.fromkeys((*access.get(name, ()), *some)))
+    return access
 
 
 def allow(access: dict[str, Any], by: dict[str, Any]) -> dict[str, Any]:

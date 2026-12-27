@@ -11,7 +11,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from .access import DEVICES, allows_host, given, name_of, opens, takes_orders
+from .access import (
+    DEVICES,
+    IN_MEMORY,
+    ITSELF,
+    allows_host,
+    given,
+    name_of,
+    opens,
+    takes_orders,
+)
 from .review import Review
 from .sources import MADE_OF, Place
 
@@ -370,15 +379,18 @@ def _new_flags(before: Review, after: Review) -> dict[str, list[str]]:
     }  # fmt: skip
 
 
-def alarms(before: Review | None, after: Review) -> list[str]:
+def alarms(before: Review | None, after: Review, *, own: bool = False) -> list[str]:
     """What is new in the code of a version, and so odd that nobody should get it without having
-    seen it. Somebody who has taken over a repository begins with something like that."""
+    seen it. Somebody who has taken over a repository begins with something like that. Of one's
+    ``own``, only what comes with it from others counts."""
     new = _new_flags(before or Review(), after)
     found = []
     for flag in Review({"flags": new}).as_dict()["flags"]:
         for place in flag["places"]:
             if place["file"].startswith(f"{MADE_OF}/"):
                 continue  # what counts is what the compiled file says
+            if own and not place["package"]:
+                continue
             if flag["name"] in (_ODD_IN_PACKAGES if place["package"] else _ODD):
                 where = " ".join(filter(None, (place["package"], place["file"])))
                 found.append(f"New in its code: {flag['means']} ({where})")
@@ -387,7 +399,7 @@ def alarms(before: Review | None, after: Review) -> list[str]:
     return found + [
         f"New: compiled code of {name}, which nobody can read"
         for name in sorted(after.of("native"))
-        if name not in known
+        if name not in known and not (own and name in (ITSELF, IN_MEMORY))
     ]
 
 

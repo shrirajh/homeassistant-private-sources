@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import isolate
+from .access import whole
 from .age import (
     ASSET,
     MAX_DAYS,
@@ -39,8 +40,9 @@ from .hass import HomeAssistant, HomeAssistantError
 from .hosts import HostError, Hosts, Release, extract_zip
 from .ingress import WHO
 from .installer import Installer, InstallResult, RemovalResult, sha256_file
-from .permissions import alarms, asks_for_more, decided, open_ones
+from .permissions import alarms, asks_for_more, decided, open_ones, wants
 from .permissions import refuse as refuse_in
+from .reading import Reading
 from .review import Review, Reviewer, suggest
 from .sources import Sources, content_of
 from .vault import VaultError
@@ -50,6 +52,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Seconds after which nobody comes back for what was read.
+_FORGET: Final = 600.0
 #: Of an integration in a process of its own that was installed and does not start.
 _WHAT_THEN: Final = (
     "What it was refused is on its page, under Permissions, and it can be moved back into Home "
@@ -226,6 +230,13 @@ class AgeException:
         return {"sha": self.sha, "note": self.note, "added_at": self.added_at}
 
 
+def may(repo: Repo, review: Review | None) -> dict[str, Any]:
+    """What it is given in its process."""
+    if repo.own:
+        return whole((w.by for w in wants(review)) if review is not None else (), repo.access)
+    return repo.access or {}
+
+
 def _compare_versions(left: str, right: str) -> int:
     a, b = version_key(left)[:2], version_key(right)[:2]
     return (a > b) - (a < b)
@@ -265,6 +276,8 @@ class Repo:
     access: dict[str, Any] | None = None
     #: The machine that its process runs on, if that is another one.
     machine: str | None = None
+    #: Whether it is somebody's own, and trusted like themselves. None if nobody has said so.
+    own: bool | None = None
     age_exceptions: tuple[AgeException, ...] = ()
 
     @property
@@ -329,6 +342,7 @@ class Repo:
             "isolation_note": self.isolation_note,
             "access": self.access,
             "machine": self.machine,
+            "own": self.own,
         }
 
 
@@ -337,7 +351,7 @@ SELECT id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref
        installed_ref, installed_version, available_version, available_ref, pinned_label,
        auto_update, hot_reload, min_age_days, held_back_version, held_back_ref,
        held_back_until, last_observed, hacs_json, last_checked, last_error, isolated,
-       isolation_active, isolation_note, access, machine
+       isolation_active, isolation_note, access, machine, own
   FROM repos
 """
 
@@ -373,6 +387,7 @@ def _to_repo(row, exceptions: tuple[AgeException, ...] = ()) -> Repo:
         isolation_note=row["isolation_note"],
         access=json.loads(row["access"]) if row["access"] else None,
         machine=row["machine"],
+        own=None if row["own"] is None else bool(row["own"]),
         age_exceptions=exceptions,
     )
 
@@ -416,6 +431,8 @@ class RepositoryStore:
         self._clock = clock
         self._helper = helper
         self._reviewer = reviewer
+        #: What is being read, by what that is.
+        self._readings: dict[str, Reading] = {}
 
     def list(self) -> list[Repo]:
         exceptions: dict[str, list[AgeException]] = {}
@@ -445,6 +462,7 @@ class RepositoryStore:
         pinned_ref: str | None = None,
         auto_update: bool = False,
         min_age_days: int | None = None,
+        own: bool | None = None,
     ) -> Repo:
         host, owner, name = parse_url(url)
         min_age_days = check_min_age(min_age_days)
@@ -475,8 +493,8 @@ class RepositoryStore:
         self._db.execute(
             """INSERT INTO repos
                    (id, url, host, owner, name, category, credential_id, ref_kind, pinned_ref,
-                    auto_update, min_age_days, hacs_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    auto_update, min_age_days, hacs_json, own)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 repo_id,
                 url,
@@ -490,6 +508,7 @@ class RepositoryStore:
                 int(auto_update),
                 min_age_days,
                 json.dumps(manifest.__dict__, default=str),
+                None if own is None else int(own),
             ),
         )
         await self._observe(repo_id)
@@ -594,7 +613,67 @@ class RepositoryStore:
         extract_zip(archive, staging)
         _LOGGER.info("Installed %s from release archive %s", repo.slug, asset.name)
 
-    async def review(self, repo_id: str, ref: str | None = None) -> tuple[Target, Review]:
+    async def look(
+        self, repo_id: str, installed: dict[str, str], wait: float
+    ) -> tuple[Review | None, Reading | None]:
+        """What is installed, as it was read. If that takes longer than ``wait`` seconds, it goes on
+        by itself, and this answers with what there is until then."""
+        repo = self.get(repo_id)
+        if repo.installed_ref is None:
+            return None, None
+        known = self._reviewed(repo_id, repo.installed_ref)
+        if known is not None and (self._reviewer is None or not known.differs(installed)):
+            return known, None
+
+        async def work(reading: Reading) -> None:
+            if await self.reviewed_now(repo_id, reading) is not None:
+                reading.doing = "Reading the packages as they were installed"
+                await self.read_installed(repo_id, installed)
+
+        reading = await self._read(f"{repo_id} installed", work, wait)
+        if reading.is_done:
+            return self.known_review(repo_id), None
+        old = self._last_review(repo_id, repo.installed_ref, old=True)
+        return known or reading.so_far or old, reading
+
+    async def look_at(
+        self, repo_id: str, ref: str | None, wait: float
+    ) -> tuple[Target, Review] | Reading:
+        """The same of any version, for somebody to decide on. That takes all of it."""
+
+        async def work(reading: Reading) -> tuple[Target, Review]:
+            return await self.review(repo_id, ref, reading)
+
+        reading = await self._read(f"{repo_id} {ref}", work, wait)
+        return reading.task.result() if reading.is_done else reading
+
+    async def _read(
+        self, what: str, work: Callable[[Reading], Awaitable[Any]], wait: float
+    ) -> Reading:
+        """In the background, and once at a time. What came of it is there for whoever asks next,
+        so that this comes to an end however little they wait."""
+        now = self._clock().timestamp()
+        for name, one in list(self._readings.items()):
+            if one.is_done and now - one.began > _FORGET:
+                del self._readings[name]
+        if (reading := self._readings.get(what)) is None:
+            reading = self._readings[what] = Reading(began=now)
+            reading.task = asyncio.create_task(work(reading))
+        await asyncio.wait({reading.task}, timeout=wait)
+        if reading.is_done:
+            self._readings.pop(what, None)
+            reading.task.result()  # which says what went wrong
+        return reading
+
+    async def close(self) -> None:
+        tasks = [r.task for r in self._readings.values() if r.task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def review(
+        self, repo_id: str, ref: str | None = None, reading: Reading | None = None
+    ) -> tuple[Target, Review]:
         """What would be installed now, or what ``ref`` is, and what that wants to do."""
         repo = self.get(repo_id)
         refs = await self._git.local_refs(repo_id)
@@ -615,7 +694,9 @@ class RepositoryStore:
                 await self._git.export(repo_id, target.sha, staging)
             layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
             content = await self._content(manifest, layout, staging)
-            return target, await self._review(repo, target.sha, layout, staging, content, young)
+            return target, await self._review(
+                repo, target.sha, layout, staging, content, young, reading
+            )
 
     def _reviewed(self, repo_id: str, sha: str, *, early: bool = False) -> Review | None:
         """What was found in it, if that still counts. One that was read ``early`` is good for
@@ -627,11 +708,11 @@ class RepositoryStore:
         again = not review.whole and self._clock().timestamp() - review.at > _TRY_AGAIN
         return None if again else review
 
-    def _last_review(self, repo_id: str, sha: str) -> Review | None:
+    def _last_review(self, repo_id: str, sha: str, *, old: bool = False) -> Review | None:
         row = self._db.one(
             "SELECT found FROM reviews WHERE repo_id = ? AND sha = ?", (repo_id, sha)
         )
-        return Review.load(row["found"]) if row else None
+        return Review.load(row["found"], old=old) if row else None
 
     async def _content(self, manifest: HacsManifest, layout: Plan, staging: Path) -> str | None:
         """A commit says itself what is in it. A release archive can be replaced at any time."""
@@ -641,7 +722,7 @@ class RepositoryStore:
 
     async def _review(
         self, repo: Repo, sha: str, layout: Plan, staging: Path, content: str | None,
-        young: Verdict | None = None,
+        young: Verdict | None = None, reading: Reading | None = None,
     ) -> Review:  # fmt: skip
         """``young``: it is not to be installed yet."""
         if self._reviewer is None:
@@ -659,7 +740,7 @@ class RepositoryStore:
                 before = young.since
         folders = _folders(layout, staging)
 
-        async def whole() -> Path:
+        async def everything() -> Path:
             if content is None:
                 return staging  # that is all of it already
             await self._git.export(repo.id, sha, tree := staging.with_name("all"))
@@ -667,7 +748,12 @@ class RepositoryStore:
 
         there = await self._hass.packages() if repo.category == Category.INTEGRATION else {}
         review = await self._reviewer.review(
-            Category(repo.category), folders, before, there=there, made_of=whole
+            Category(repo.category),
+            folders,
+            before,
+            there=there,
+            made_of=everything,
+            reading=reading,
         )
         review.early, review.content = young is not None, content
         review.at = self._clock().timestamp()
@@ -710,7 +796,7 @@ class RepositoryStore:
             self._keep_review(repo, repo.installed_ref, review)
         return others
 
-    async def reviewed_now(self, repo_id: str) -> Review | None:
+    async def reviewed_now(self, repo_id: str, reading: Reading | None = None) -> Review | None:
         """Of what is installed. None if nothing is, or if it cannot be read any more."""
         repo = self.get(repo_id)
         if repo.installed_ref is None:
@@ -718,7 +804,7 @@ class RepositoryStore:
         if (known := self._reviewed(repo_id, repo.installed_ref)) is not None:
             return known
         try:
-            return (await self.review(repo_id, repo.installed_ref))[1]
+            return (await self.review(repo_id, repo.installed_ref, reading))[1]
         except (GitError, HostError, RepositoryError, ContentError) as err:
             _LOGGER.info("Could not read what is installed of %s: %s", repo.slug, err)
             return None
@@ -733,7 +819,7 @@ class RepositoryStore:
         if repo.held_back_ref is None:
             return []
         review = self._last_review(repo.id, repo.held_back_ref)
-        return alarms(self.known_review(repo.id), review) if review is not None else []
+        return alarms(self.known_review(repo.id), review, own=bool(repo.own)) if review else []
 
     @property
     def sources(self) -> Sources | None:
@@ -750,12 +836,13 @@ class RepositoryStore:
 
     async def install(
         self, repo_id: str, ref: str | None = None, *, access: dict[str, Any] | None = None,
-        unattended: bool = False, ask: Ask | None = None,
+        unattended: bool = False, ask: Ask | None = None, quick: bool = False,
     ) -> InstallResult:  # fmt: skip
         """``access`` is what it may do, by somebody who has seen what it wants. Without that, the
         first install gives it what is no danger to others, and an update that wants more waits.
         ``unattended``: nobody is there, so one with something odd in it waits as well, and ``ask``
-        is asked about the very commit that would be installed."""
+        is asked about the very commit that would be installed. ``quick``: somebody is, and has not
+        looked at it. That is for one's own, of which only what others have made can be odd."""
         repo = self.get(repo_id)
         auth = self._auth_for(repo.credential_id)
         await self._git.mirror(repo_id, repo.url, auth)
@@ -766,7 +853,7 @@ class RepositoryStore:
         if repo.min_age_days:
             await self._update_release_dates(repo)
         book = self._book(repo, refs)
-        target = await self._install_target(repo, ref, refs, book)
+        target = await self._install_target(repo, _by_name(repo, ref, refs), refs, book)
         await self._admit(repo, target, book)
         # Everything below reads the resolved commit, so a ref that moves mid-install cannot
         # change what is installed.
@@ -792,8 +879,11 @@ class RepositoryStore:
                 if review is None:
                     await self._review(repo, sha, layout, staging, content)
                 raise AsksForMore(repo.slug, target.version, [_REPLACED])
-            if unattended:
-                odd = alarms(await self.reviewed_now(repo_id), review)
+            if quick and not repo.own:
+                raise AsksForMore(repo.slug, target.version, ["Nobody has looked at it"])
+            if unattended or (quick and review is not None):
+                odd = alarms(await self.reviewed_now(repo_id), review, own=bool(repo.own))
+                ask = None if repo.own else ask
                 if odd or (ask is not None and (odd := await ask(repo_id, sha, review))):
                     raise AsksForMore(repo.slug, target.version, odd)
             if category is Category.INTEGRATION:
@@ -1024,6 +1114,15 @@ class RepositoryStore:
         )
         return await self._apply(repo_id)
 
+    async def set_own(self, repo_id: str, own: bool) -> str | None:
+        """Whether it is somebody's own. What it was allowed one by one is kept for when it is not
+        any more."""
+        self._db.execute(
+            "UPDATE repos SET own = ?, updated_at = datetime('now') WHERE id = ?",
+            (int(own), repo_id),
+        )
+        return await self._apply(repo_id)
+
     async def _apply(self, repo_id: str) -> str | None:
         """What has been set for the process of an integration."""
         repo = self.get(repo_id)
@@ -1032,7 +1131,7 @@ class RepositoryStore:
         review = self.known_review(repo_id)
         for domain in self.domains(repo_id):
             isolate.write_settings(
-                self._targets, domain, repo.access or {}, repo.machine, WHO.get(),
+                self._targets, domain, may(repo, review), repo.machine, WHO.get(),
                 review.versions() if review is not None else None,
                 self._installer.compiled(repo_id, isolate.code_of(self._targets, domain)),
             )  # fmt: skip
@@ -1047,6 +1146,7 @@ class RepositoryStore:
     def _check_packages(self, repo: Repo, target: Target, review: Review, book: AgeBook) -> None:
         """The minimum release age is there because something bad is found out after some days. The
         packages that come along are no different."""
+        book = dataclasses.replace(book, min_age_days=repo.min_age_days)
         if not book.enforced or target.sha == repo.installed_ref:
             return
         for package in review.packages:
@@ -1067,9 +1167,9 @@ class RepositoryStore:
     def _allow(
         self, repo: Repo, target: Target, review: Review, access: dict[str, Any] | None
     ) -> Repo:
-        if self._reviewer is None and access is None:
-            return repo  # nobody has looked, so there is nothing to go by
-        wants = suggest(review)
+        if repo.own or (self._reviewer is None and access is None):
+            return repo  # it may do everything, or nobody has looked and there is nothing to go by
+        ordinary = suggest(review)
         if access is not None:
             # What was there to be seen and was not given has been refused, and is not asked again.
             before = {k: (repo.access or {}).get(k) or () for k in ("refused", "seen")}
@@ -1082,7 +1182,7 @@ class RepositoryStore:
         elif repo.access is None:
             # Nobody is there to be asked. What is ordinary it gets, and the rest shows once it is
             # refused, for somebody to allow it then.
-            access = {**wants, "permissions": [], "shares": {}, "refused": []}
+            access = {**ordinary, "permissions": [], "shares": {}, "refused": []}
             access["seen"] = [w.name for w in open_ones(review, access)]
         elif more := asks_for_more(review, repo.access, self.known_review(repo.id)):
             raise AsksForMore(repo.slug, target.version, more)
@@ -1125,7 +1225,7 @@ class RepositoryStore:
         for domain in layout.domains:
             if apart:
                 isolate.write_settings(
-                    self._targets, domain, repo.access or {}, repo.machine, WHO.get(),
+                    self._targets, domain, may(repo, review), repo.machine, WHO.get(),
                     review.versions() if review is not None else None,
                     self._installer.compiled(repo.id, isolate.code_of(self._targets, domain)),
                 )  # fmt: skip
@@ -1187,6 +1287,8 @@ class RepositoryStore:
         explicit = ref or (repo.pinned_ref if repo.pinned else None)
         if explicit:
             sha = await self._resolve(repo, explicit)
+            if ref == sha == repo.available_ref and repo.available_version:
+                return Target(explicit, sha, repo.available_version)  # as it was offered
             return Target(explicit, sha, version_label(explicit, sha, refs))
 
         availability = await self._availability(repo, refs, book)
@@ -1287,7 +1389,8 @@ class RepositoryStore:
             if (moment := parse(row["published_at"])) is not None
         }
         return AgeBook(
-            min_age_days=repo.min_age_days,
+            # Somebody's own code is no stranger's. What it brings along is (``_check_packages``).
+            min_age_days=None if repo.own else repo.min_age_days,
             sightings=sightings,
             published=published,
             exceptions=frozenset(e.sha for e in repo.age_exceptions),

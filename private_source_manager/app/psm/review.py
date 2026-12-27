@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import functools
 import hashlib
 import json
@@ -33,6 +34,7 @@ from . import compiled, scan_js, suspicions
 from .access import DEVICES, ITSELF, PERMISSIONS
 from .content import Category
 from .depends import Package, Tree, uploaded
+from .reading import Reading
 from .sources import MADE_OF, Place, Sources
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,6 +96,11 @@ class Review:
     def of(self, kind: str) -> dict[str, list[str]]:
         return self.found.get(kind, {})
 
+    def differs(self, installed: dict[str, str]) -> bool:
+        """Whether there are others than those that were read."""
+        read = {canonicalize_name(p.name): p.version for p in self.packages}
+        return any(read.get(n) != v for n, v in installed.items())
+
     def versions(self) -> dict[str, str]:
         """Of the packages that were read."""
         return {canonicalize_name(p.name): p.version for p in self.packages
@@ -135,9 +142,11 @@ class Review:
         )  # fmt: skip
 
     @classmethod
-    def load(cls, text: str) -> Review | None:
+    def load(cls, text: str, *, old: bool = False) -> Review | None:
+        """``old``: also one that was found by an earlier version of this, to have something to show
+        until it has been read again."""
         kept = json.loads(text)
-        if kept.get("v") != _VERSION:
+        if kept.get("v") != _VERSION and not old:
             return None
         packages = [Package.load(p) for p in kept["packages"]]
         return cls(kept["found"], packages, kept["iot_class"], kept["exact"], kept["early"],
@@ -200,16 +209,18 @@ class Reviewer:
     async def review(
         self, category: Category, folders: list[Path], before: datetime | None = None, *,
         there: dict[str, str] | None = None, made_of: Callable[[], Awaitable[Path]] | None = None,
+        reading: Reading | None = None,
     ) -> Review:  # fmt: skip
         """``folders`` hold what would be installed, each a whole integration, card or add-on.
         ``before`` is for the packages that come along: how long they are to have been public. And
         ``there`` are those that Home Assistant has. ``made_of`` gets the whole repository, in which
-        there may be the source of what was compiled."""
+        there may be the source of what was compiled. ``reading`` is told how far this is."""
         if category is Category.THEME:
             return Review()
         if category is Category.ADDON:
             return await asyncio.to_thread(_addon, folders)
-        review = Review()
+        review, reading = Review(), reading or Reading()
+        reading.doing = "Reading its own code"
         for folder in folders:
             found, facts = await _scan(folder, category.value)
             _merge(review.found, found)
@@ -220,11 +231,20 @@ class Reviewer:
             manifests = [_manifest(folder) for folder in folders]
             review.iot_class = next((m["iot_class"] for m in manifests if m.get("iot_class")), None)
             named = [str(r) for m in manifests for r in m.get("requirements") or ()]
+            reading.so_far = Review(copy.deepcopy(review.found), iot_class=review.iot_class)
+            reading.doing = "Finding out which packages it brings along"
             review.packages, abouts = await Tree(self._about, before, there).grow(named)
-            found = await asyncio.gather(
-                *(self._read_package(p, abouts.get(canonicalize_name(p.name)))
-                  for p in review.packages)
-            )  # fmt: skip
+            reading.of = len(review.packages)
+
+            async def read(package: Package) -> dict[str, dict[str, list[str]]]:
+                label = f"{package.name} {package.version or ''}".strip()
+                reading.doing = f"Reading {label}"
+                one = await self._read_package(package, abouts.get(canonicalize_name(package.name)))
+                reading.done += 1
+                _merge(reading.so_far.found, one, label=label)
+                return one
+
+            found = await asyncio.gather(*map(read, review.packages))
             _drop_own(review)
             for package, one in zip(review.packages, found, strict=True):
                 _merge(review.found, one, label=f"{package.name} {package.version}")

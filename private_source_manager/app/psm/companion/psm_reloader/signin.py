@@ -38,11 +38,14 @@ async def async_guard(hass: HomeAssistant) -> None:
 def _guard(provider: Any, own: frozenset[Any]) -> None:
     from homeassistant.auth.providers.trusted_networks import InvalidAuthError
 
+    # Of another helper, which was there before this one.
     before = provider.async_validate_access
+    before = getattr(before, "_psm_before", before)
 
     def async_validate_access(ip_addr: Any) -> None:
         if (ip_addr in own or ip_addr.is_loopback) and _is_passed_on():
             raise InvalidAuthError("This machine has to sign in with a password")
         before(ip_addr)
 
+    async_validate_access._psm_before = before
     provider.async_validate_access = async_validate_access

@@ -158,6 +158,7 @@ async def _lifecycle(app: web.Application) -> AsyncIterator[None]:
         with contextlib.suppress(asyncio.CancelledError):
             await task
     await updater.close()
+    await app[REPOS].close()
     await ai.close()
     await hass.close()
     await hosts.close()

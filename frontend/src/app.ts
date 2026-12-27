@@ -93,11 +93,14 @@ export class App extends LitElement {
   @state() private helper?: HelperStatus;
   /** Of what to do about the helper: asked for, on its way, or put off until the page is opened again. */
   @state() private trouble = "";
+  /** Home Assistant does not answer, and this page is served by it. */
+  @state() private away = false;
   @state() private renewal: "" | "asking" | "restarting" | "later" = "";
 
   connectedCallback() {
     super.connectedCallback();
     void this.bootstrap();
+    window.addEventListener("psm-away", (event) => (this.away = (event as CustomEvent<boolean>).detail));
     this.addEventListener("vault-changed", (event) => {
       this.status = (event as CustomEvent<VaultStatus>).detail;
       void this.loadCredentials();
@@ -120,7 +123,9 @@ export class App extends LitElement {
       return html`<div class="page"><div class="banner bad">${this.fatal}</div></div>`;
     }
     if (!this.status) {
-      return html`<div class="page"><div class="empty">Loading…</div></div>`;
+      return html`<div class="page"><div class="empty">
+        ${this.away ? "Home Assistant does not answer at the moment. It may be starting…" : "Loading…"}
+      </div></div>`;
     }
 
     const locked = this.status.passphrase_set && !this.status.unlocked;
@@ -153,6 +158,12 @@ export class App extends LitElement {
             </div>`
           : nothing}
 
+        ${this.away && this.renewal !== "restarting"
+          ? html`<div class="banner warn" role="status">
+              Home Assistant does not answer at the moment. It may be starting. This page goes on by itself
+              as soon as it does.
+            </div>`
+          : nothing}
         ${this.renderHelper()}
         <main>${this.renderTab()}</main>
       </div>
@@ -242,7 +253,7 @@ export class App extends LitElement {
       ></psm-extension-view>`;
     }
     if (at?.page === "review") {
-      return html`<psm-review-view .rid=${at.id} .ref=${at.ref} .inside=${at.inside ?? false}></psm-review-view>`;
+      return html`<psm-review-view .rid=${at.id} .ref=${at.ref} .inside=${at.inside ?? false} .said=${at.notice ?? ""}></psm-review-view>`;
     }
     return html`<psm-repos-view .credentials=${this.credentials}></psm-repos-view>`;
   }

@@ -151,7 +151,7 @@ class Updater:
         for repo in repos:
             try:
                 target, review = await self._repos.review(repo.id, repo.held_back_ref)
-                odd = alarms(await self._repos.reviewed_now(repo.id), review)
+                odd = alarms(await self._repos.reviewed_now(repo.id), review, own=bool(repo.own))
             except Exception as err:  # noqa: BLE001 - it will be read when it is old enough
                 _LOGGER.info("Could not read %s %s yet: %s", repo.slug, repo.held_back_version, err)
                 continue
@@ -182,6 +182,14 @@ class Updater:
             EARLY_NOTIFICATION,
         )
 
+    async def _read_all(self) -> None:
+        """Another version of this may find other things in the code that is there. So it is read
+        once more before somebody waits for that."""
+        for repo in self._repos.list():
+            if repo.installed:
+                with contextlib.suppress(Exception):
+                    await self._repos.reviewed_now(repo.id)
+
     async def loop(self) -> None:
         interval = self._settings.update_interval_hours
         if interval <= 0:
@@ -189,6 +197,7 @@ class Updater:
             return
 
         await asyncio.sleep(STARTUP_DELAY_SECONDS)
+        await self._read_all()
         while True:
             try:
                 await self.run_once()

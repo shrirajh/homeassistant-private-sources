@@ -39,15 +39,31 @@ HACS work unchanged.
 Cards and themes take effect immediately. So do integrations with the helper, below; without
 it they load after a Home Assistant restart, offered as a button on the Settings tab.
 
+## Your own extensions
+
+What you have written yourself you need not review. Switch on **This is my own extension** on its page
+(or say so when you add it, or when the list asks about those from private repositories):
+
+- Its updates install with one click on **Update**, or by themselves if you want that. Nothing is asked.
+- It may do everything that Home Assistant can. In a process of its own it still can neither hold up nor
+  bring down Home Assistant, and other extensions in processes of their own cannot get at it.
+- A minimum release age does not hold back its code.
+- **The Python packages that it brings along are not yours**, so those are still read, held to a minimum
+  release age if there is one, and shown to you if something about a new one is odd.
+
+Switch it off, and it has again what you had allowed it one by one.
+
 ## The helper
 
 An add-on cannot touch what runs inside Home Assistant. A small integration (`psm_reloader`)
 does that for it: install it from **Settings → Helper** and restart Home Assistant once. The
 add-on then creates its entry by itself. It only answers administrators and the add-on.
 
-A newer helper comes along with an update of the add-on. It is put ready by itself and starts with the
-next restart of Home Assistant, whatever that is for. Nothing restarts Home Assistant without you. If
-something is left for you to do, the top of each tab says so.
+A newer helper comes along with an update of the add-on and takes over by itself, while Home Assistant
+runs. For a few seconds, integrations in processes of their own are away then. If the newer one does
+not begin, the last one comes back, and the newer one starts with the next restart of Home Assistant,
+whatever that is for. Nothing restarts Home Assistant without you. If something is left for you to
+do, the top of each tab says so.
 
 ## Airlock: integrations in processes of their own
 

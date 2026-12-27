@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 from aiohttp.test_utils import TestClient
 
+from psm import api
 from psm.context import HASS, HELPER, SETTINGS
 
 WHO = {"X-Remote-User-Display-Name": "Alex"}
@@ -185,3 +187,53 @@ async def test_a_card_is_read_and_can_be_looked_at(
     one = await get(f"{at}/report?finding=flag:runs-text")
     assert "Runs code" in one["text"] and "Touches the sign-in" not in one["text"]
     await get(f"{at}/report?finding=flag:nothing", 404)
+
+
+async def test_ones_own_is_a_switch_and_updates_with_one_click(
+    client: TestClient, house: House, tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "source"
+    url = release(source, "v1.0.0", code(FIRST))
+    repo = await (await client.post("/api/repos", json={"url": url})).json()
+    at = f"/api/repos/{repo['id']}"
+    assert repo["own"] is None, "nobody has said so"
+    assert (await client.post(f"{at}/install", json={"quick": True})).status == 409
+    assert (await client.put(f"{at}/own", json={"own": "yes"})).status == 400
+
+    said = await (await client.put(f"{at}/own", json={"own": True})).json()
+    assert said["repo"]["own"] is True and said["note"] is None
+    assert (await (await client.get(f"{at}/review")).json())["decisions"] == []
+    answer = await client.post(f"{at}/install", json={"quick": True})
+    assert answer.status == 200, await answer.text()
+    release(source, "v1.1.0", code(FIRST + "\nimport serial\n"))
+    repo = await (await client.post(f"{at}/refresh")).json()
+    assert repo["update_available"]
+    body = {"quick": True, "ref": repo["available_ref"]}
+    done = await (await client.post(f"{at}/install", json=body)).json()
+    assert done["repo"]["installed_version"] == "v1.1.0", "as it was offered, and no commit"
+
+    house.refused = [{"what": "x", "allowed_by": {"permission": "dbus"}, "times": 2}]
+    one = await (await client.get(f"{at}/permissions")).json()
+    assert one["own"] and one["reading"] is None
+    assert [entry["id"] for entry in one["permissions"] if entry["asking"]] == ["dbus"]
+    state = {entry["id"]: entry["state"] for entry in one["permissions"]}
+    assert (state["secrets"], state["devices"]) == ("allowed", "allowed")
+    await client.post(f"{at}/allow", json={"allowed_by": {"permission": "dbus"}})
+    kept = client.app[SETTINGS].ha_config_dir / "psm_isolated/demo/isolation.json"
+    assert {"dbus", "secrets"} <= set(json.loads(kept.read_text())["access"]["permissions"])
+
+
+async def test_until_it_has_been_read_there_is_how_far_it_is(
+    client: TestClient, tmp_path: Path, monkeypatch
+) -> None:
+    url = release(tmp_path / "source", "v1.0.0", code(FIRST))
+    repo = await (await client.post("/api/repos", json={"url": url})).json()
+    at = f"/api/repos/{repo['id']}/review"
+    monkeypatch.setattr(api, "_SOON", 0.0)
+    answer = await client.get(at)
+    assert answer.status == 202
+    assert (await answer.json())["reading"]["doing"] == "Getting its code"
+    async with asyncio.timeout(30):
+        while (answer := await client.get(at)).status == 202:
+            await asyncio.sleep(0.05)
+    assert (await answer.json())["version"] == "v1.0.0"

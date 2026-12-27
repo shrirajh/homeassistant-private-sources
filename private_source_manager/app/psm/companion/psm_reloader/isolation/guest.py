@@ -414,6 +414,15 @@ def _is_asked_for(name: str, base: type) -> bool:
     return not name.startswith("_") or (hasattr(base, name) and not name.startswith("__"))
 
 
+def _is_a_method(value: Any) -> bool:
+    """And not something that says what it is, which can be called as well, as a schema can."""
+    return isinstance(value, (*_METHODS, type)) or hasattr(value, "_psm_link")
+
+
+_METHODS: Final = (types.FunctionType, types.MethodType, types.BuiltinFunctionType, staticmethod,
+                   classmethod, functools.partial, functools.partialmethod)  # fmt: skip
+
+
 def _say_where(entity: Any, name: str) -> None:
     """Home Assistant notes how far an entity has come, and goes by that when it is told of a
     change. Here we are told, so this is only for who looks."""
@@ -638,10 +647,11 @@ class Runtime:
             "methods": {n: _kind_of(v) for n, v in own.items()
                         if isinstance(v, types.FunctionType)},
             "values": {
-                **{n: getattr(provider, n) for n, v in own.items()
-                   if not callable(v) and not isinstance(v, (staticmethod, classmethod))},
+                **{n: getattr(provider, n) for n, v in own.items() if not _is_a_method(v)},
+                # Of what it keeps, what says something about it, and what Home Assistant knows of.
                 **{n: v for n, v in kept.items()
-                   if not n.startswith("_") and isinstance(v, (str, int, float, bool, tuple))},
+                   if not n.startswith("_") and n != "hass" and not _is_a_method(v)
+                   and (hasattr(base, n) or isinstance(v, (str, int, float, bool, tuple)))},
                 **({"hass": None} if "hass" in kept else {}),  # which the other side has
             },
         }  # fmt: skip

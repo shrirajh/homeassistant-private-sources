@@ -12,6 +12,7 @@ import pytest
 
 from psm import helper as helpers
 from psm.content import Targets
+from psm.hass import HomeAssistantError
 from psm.helper import Helper
 
 
@@ -25,6 +26,12 @@ class House:
         self.entries: list[dict[str, Any]] = [{"entry_id": "1"}]
         self.versions: tuple[str | None, str | None] = ("2026.12.2", "2026.12.2")
         self.said: list[str] = []
+        self.renewals, self.refuses = 0, ""
+
+    async def renew_helper(self) -> None:
+        self.renewals += 1
+        if self.refuses:
+            raise HomeAssistantError(self.refuses, code="restart_required")
 
     async def helper_info(self) -> dict[str, Any] | None:
         return self.info
@@ -166,3 +173,29 @@ def test_each_part_that_can_be_missing_is_described() -> None:
         for name in re.findall(r"\b(?:part|lost|works)\(\"([^\"]+)\"", path.read_text("utf-8"))
     }  # fmt: skip
     assert "renewal" in named and named <= MEANS.keys()
+
+
+@pytest.mark.parametrize(
+    ("there", "refuses", "asks", "done"),
+    [("1.4.2", "", 1, True), ("1.4.2", "it refused to unload", 1, False), ("1.4.1", "", 0, False)],
+)
+async def test_a_newer_one_is_asked_to_take_over_once(
+    house: House, helper: Helper, tmp_path: Path, monkeypatch, there, refuses, asks, done
+) -> None:
+    """If the one that is running knows how. If not, or if it cannot, it waits for a restart."""
+    here = tmp_path / "config/custom_components/psm_reloader/manifest.json"
+    here.write_text(json.dumps({"version": there}))
+    house.info, house.refuses = {"version": there, "active": True}, refuses
+    monkeypatch.setattr(Helper, "bundled_version", "1.5.0")
+    monkeypatch.setattr(helpers, "BUNDLED", tmp_path / "bundled")
+    (tmp_path / "bundled").mkdir()
+    (tmp_path / "bundled/manifest.json").write_text(json.dumps({"version": "1.5.0"}))
+    assert await helper.renew() is done
+    assert await helper.renew() is False, "not again and again"
+    assert house.renewals == asks and house.said == []
+    assert (tmp_path / "config/psm_isolated/.helper/psm_reloader/manifest.json").exists()
+
+
+async def test_nothing_is_asked_if_there_is_nothing_newer(house: House, helper: Helper) -> None:
+    house.info = {"version": helper.bundled_version, "active": True}
+    assert await helper.renew() is False and house.renewals == 0

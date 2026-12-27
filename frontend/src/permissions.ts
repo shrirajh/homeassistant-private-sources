@@ -95,12 +95,21 @@ export const undecided = (one: Overview) =>
 
 const words = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
+/** What it means that an extension is somebody's own. */
+export const OWN =
+  "Updates of your own extensions install with one click. Nothing about their code is asked, and they may do everything that Home Assistant can. The Python packages that they bring along are still looked at, for those are not yours.";
+
 /** One sentence about an extension. */
 export function summary(one: Overview): string {
   if (one.category === "plugin") {
     return "A card. It runs in the browser of whoever looks at it, and can do all that they can.";
   }
   if (one.category === "theme") return "Colours and the like. It does nothing by itself.";
+  if (one.own) {
+    return one.how === "enforced"
+      ? "Your own. It may do everything, in a process of its own."
+      : "Your own. It runs inside Home Assistant and may do everything.";
+  }
   const has = one.permissions.filter((e) => e.state === "allowed");
   if (one.how === "declared") {
     return has.length ? "An add-on, held to the rights that it declares." : "An add-on without special rights.";

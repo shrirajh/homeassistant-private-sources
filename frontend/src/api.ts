@@ -85,6 +85,15 @@ export interface Repo {
   access: Access | null;
   /** The other machine that it runs on, if any. */
   machine: string | null;
+  /** Whether it is somebody's own, and trusted like themselves. Null if nobody has said so. */
+  own: boolean | null;
+}
+
+/** How far the reading of some code is. */
+export interface Reading {
+  doing: string;
+  done: number;
+  of: number;
 }
 
 export type Reach = "all" | "listed" | "none";
@@ -345,6 +354,9 @@ export interface Overview {
   inside: string[];
   /** Whether its code has been read. */
   read: boolean;
+  own: boolean;
+  /** It is being read, and this is what is known so far. */
+  reading: Reading | null;
 }
 
 export interface Entity {
@@ -647,14 +659,53 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+let away = false;
 
-  const text = await response.text();
+/** Tells the page that Home Assistant does not answer, or does so again. */
+function setAway(now: boolean) {
+  if (now === away) return;
+  away = now;
+  window.dispatchEvent(new CustomEvent("psm-away", { detail: now }));
+}
+
+/** All of this comes by way of Home Assistant, which is not there while it starts. Whoever only
+ * wants to see something waits for that. */
+async function reach(path: string, method: string, body?: unknown): Promise<[Response, string]> {
+  for (let tries = 0; ; tries++) {
+    let trouble = "";
+    try {
+      const response = await fetch(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const text = await response.text();
+      // From the way here, and not from the add-on, which says it in its own words.
+      if (![502, 503, 504].includes(response.status) || text.startsWith("{")) {
+        setAway(false);
+        return [response, text];
+      }
+      trouble = response.statusText;
+    } catch (err) {
+      trouble = String(err);
+    }
+    setAway(true);
+    if (method !== "GET" || tries > 60) {
+      throw new ApiError(
+        0,
+        "Away",
+        method === "GET"
+          ? "Home Assistant does not answer"
+          : "Home Assistant did not answer, so it is not known whether this was done. Look again in a minute",
+        tries > 60 ? trouble : undefined,
+      );
+    }
+    await new Promise((done) => setTimeout(done, Math.min(500 * (tries + 1), 3000)));
+  }
+}
+
+async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const [response, text] = await reach(path, method, body);
   let payload: Record<string, unknown> = {};
   if (text) {
     try {
@@ -736,10 +787,22 @@ export const api = {
     refs: (id: string) => request<GitRef[]>(`api/repos/${id}/refs`),
     releases: (id: string) => request<Release[]>(`api/repos/${id}/releases`),
     refresh: (id: string) => request<Repo>(`api/repos/${id}/refresh`, "POST"),
-    install: (id: string, ref?: string, access?: Access) =>
-      request<InstallResult>(`api/repos/${id}/install`, "POST", { ref, access }),
-    review: (id: string, ref?: string) =>
-      request<Review>(`api/repos/${id}/review${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`),
+    /** ``quick`` is for one's own: nobody has looked at it. */
+    install: (id: string, ref?: string, access?: Access, quick = false) =>
+      request<InstallResult>(`api/repos/${id}/install`, "POST", { ref, access, quick }),
+    /** Says how far it is for as long as the code is being read. */
+    review: async (id: string, ref?: string, tell?: (reading: Reading) => void): Promise<Review> => {
+      for (;;) {
+        const found = await request<Review | { reading: Reading }>(
+          `api/repos/${id}/review${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`,
+        );
+        if (!("reading" in found)) return found;
+        tell?.(found.reading);
+        await new Promise((done) => setTimeout(done, 300));
+      }
+    },
+    setOwn: (id: string, own: boolean) =>
+      request<{ repo: Repo; note: string | null }>(`api/repos/${id}/own`, "PUT", { own }),
     process: (id: string) => request<Record<string, Process>>(`api/repos/${id}/process`),
     processes: () => request<Record<string, Record<string, Process>>>("api/processes"),
     allow: (id: string, allowed_by: AllowedBy[]) =>

@@ -29,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_info, ws_choices, ws_history, ws_reload, ws_stop, ws_certificates,
+    for command in (ws_info, ws_choices, ws_history, ws_reload, ws_renew, ws_stop, ws_certificates,
                     ws_release_from_hacs, ws_machines, ws_pair, ws_forget_machine,
                     ws_usage, ws_packages):  # fmt: skip
         websocket_api.async_register_command(hass, command)
@@ -131,6 +131,24 @@ async def ws_reload(
             return
     _LOGGER.info("Reloaded %s (%s) without a restart", result["domain"], result["version"])
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "psm_reloader/renew"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_renew(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Have the newer helper that lies ready take over now."""
+    from .renew import RenewError, async_renew
+
+    async with hass.data[DOMAIN]["lock"]:
+        try:
+            await async_renew(hass)
+        except RenewError as err:
+            connection.send_error(msg["id"], "restart_required", str(err))
+            return
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "psm_reloader/choices"})

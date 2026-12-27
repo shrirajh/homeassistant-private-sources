@@ -187,6 +187,7 @@ _ADDED_REPO_COLUMNS: tuple[tuple[str, str], ...] = (
     ("isolation_note", "TEXT"),
     ("access", "TEXT"),
     ("machine", "TEXT"),
+    ("own", "INTEGER"),
 )
 
 

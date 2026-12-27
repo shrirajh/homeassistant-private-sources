@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import os
 import sqlite3
@@ -9,6 +11,7 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -23,8 +26,10 @@ from psm.helper import Helper
 from psm.installer import Installer
 from psm.isolate import write_stand_in
 from psm.keystore import LocalKeystore
+from psm.reading import Reading
 from psm.repos import AsksForMore, RepositoryError, RepositoryStore, TooYoung
 from psm.review import Package, Review, Reviewer
+from psm.sources import Sources
 from psm.vault import Vault
 
 _GIT_ENV = {
@@ -196,6 +201,126 @@ async def test_it_moves_without_a_restart(
     result = await store.install(repo.id, ref="v1.0.0")
     assert result.reloaded and result.reload_note.endswith("old code: a thread (counting)")
     assert hass.reloads == ["demo"] * 3
+
+
+class Finds:
+    """A reviewer that finds what it is told to, once it is let."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.sources, self.found = Sources(tmp_path / "read"), {}
+        self.packages: list[Package] = []
+        self.go_on = asyncio.Event()
+        self.go_on.set()
+        self.times = 0
+
+    async def review(self, *_args, reading=None, **_more) -> Review:
+        self.times += 1
+        reading = reading or Reading()
+        reading.doing, reading.of = "Reading shiny 1.0", 2
+        reading.so_far = Review({"permissions": {"mqtt": ["__init__.py:1"]}})
+        await self.go_on.wait()
+        return Review(copy.deepcopy(self.found), list(self.packages))
+
+    async def read_installed(self, _review, _installed) -> list[str]:
+        return []
+
+
+@pytest.fixture
+def finds(store: RepositoryStore, tmp_path: Path) -> Finds:
+    store._reviewer = Finds(tmp_path)
+    store._hass.packages = AsyncMock(return_value={})
+    return store._reviewer
+
+
+async def test_ones_own_asks_nothing_and_may_do_everything(
+    store: RepositoryStore, targets: Targets, source: Path, hass: FakeHass, finds: Finds
+) -> None:
+    settings = targets.ha_config_dir / "psm_isolated/demo/isolation.json"
+
+    def may() -> dict:
+        return json.loads(settings.read_text())["access"]
+
+    repo = await store.add(source.as_uri(), own=True, min_age_days=None)
+    finds.found = {"permissions": {"secrets": ["a.py:1"]}, "devices": {"serial": ["a.py:2"]}}
+    result = await store.install(repo.id, quick=True)
+    assert result.reloaded and store.get(repo.id).own
+    assert {"core", "secrets", "configuration", "supervisor"} <= set(may()["permissions"])
+    assert may()["network"]["internet"] == "all" and may()["see"]["sens"]
+    assert may()["devices"] == ["serial"], "what its code points to"
+    assert "dbus" not in may()["permissions"], "and not the machine if it does not"
+
+    # Another version wants more. That is no question, and neither is what is odd in it.
+    release(source, "v1.1.0")
+    finds.found |= {"permissions": {"dbus": ["a.py:3"]}, "flags": {"runs-text": ["a.py:4"]}}
+    await store.install(repo.id, quick=True)
+    assert store.get(repo.id).installed_version == "v1.1.0" and "dbus" in may()["permissions"]
+
+    # What others have made is, for that is how somebody else would get in.
+    release(source, "v1.2.0")
+    finds.found = {"flags": {"starts-with-python": ["shiny 1.0: b.pth:1"]}}
+    with pytest.raises(AsksForMore, match=r"shiny 1\.0"):
+        await store.install(repo.id, quick=True)
+    with pytest.raises(AsksForMore):
+        await store.install(repo.id, unattended=True)
+    await store.install(repo.id)  # somebody has looked at it
+    assert store.get(repo.id).installed_version == "v1.2.0"
+
+    # It can be taken back, and then it has what it was given one by one.
+    await store.set_access(repo.id, {"permissions": ["notify"]})
+    assert "core" in may()["permissions"], "not while it is one's own"
+    assert await store.set_own(repo.id, False) is None
+    assert may()["permissions"] == ["notify"]
+    with pytest.raises(AsksForMore, match="Nobody has looked at it"):
+        await store.install(repo.id, quick=True)
+
+
+async def test_ones_own_is_not_too_young_and_its_packages_are(
+    store: RepositoryStore, source: Path, finds: Finds
+) -> None:
+    repo = await store.add(source.as_uri(), min_age_days=7)
+    with pytest.raises(TooYoung):
+        await store.install(repo.id)
+    await store.set_own(repo.id, True)
+    await store.refresh_available(repo.id)
+    assert store.get(repo.id).held_back_version is None
+    finds.packages = [Package("shiny", "1.0", uploaded=datetime.now(UTC))]
+    with pytest.raises(TooYoung, match="needs"):
+        await store.install(repo.id, quick=True)
+    finds.packages[0].uploaded -= timedelta(days=8)
+    store._db.execute("DELETE FROM reviews")
+    assert (await store.install(repo.id, quick=True)).reloaded
+
+
+async def test_whoever_waits_for_it_to_be_read_sees_how_far_it_is(
+    store: RepositoryStore, source: Path, finds: Finds
+) -> None:
+    repo = await store.add(source.as_uri())
+    finds.go_on.clear()
+    first = await store.look_at(repo.id, None, 0.2)
+    assert first.as_dict() == {"doing": "Reading shiny 1.0", "done": 0, "of": 2}
+    assert await store.look_at(repo.id, None, 0.0) is first, "it is read once"
+    finds.go_on.set()
+    target, review = await store.look_at(repo.id, None, 5)
+    assert (target.version, review.found, finds.times) == ("v1.0.0", {}, 1)
+    await store.install(repo.id, access={})
+    assert await store.look(repo.id, {}, 0) == (store.known_review(repo.id), None), "at once"
+
+    # Another version of the add-on finds it again. Meanwhile there is what was found before.
+    store._db.execute("UPDATE reviews SET found = replace(found, '\"v\": ', '\"v\": 1')")
+    finds.go_on.clear()
+    known, reading = await store.look(repo.id, {}, 0.2)
+    assert reading is not None and "mqtt" in known.of("permissions"), "what was found so far"
+    finds.go_on.set()
+    assert await store.look(repo.id, {}, 5) == (store.known_review(repo.id), None)
+
+
+async def test_what_goes_wrong_while_it_is_read_is_said(
+    store: RepositoryStore, source: Path, finds: Finds
+) -> None:
+    repo = await store.add(source.as_uri())
+    with pytest.raises(RepositoryError, match="is not a branch, tag or commit"):
+        await store.look_at(repo.id, "not-there", 5)
+    assert not store._readings
 
 
 async def test_without_a_helper_that_can_it_is_installed_as_ever_and_says_so(

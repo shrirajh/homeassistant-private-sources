@@ -9,6 +9,7 @@ place."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -29,6 +30,8 @@ SILENT_NOTIFICATION = "psm_helper_silent"
 OUTDATED_NOTIFICATION = "psm_helper_outdated"
 #: From this version on, a newer one that is put ready takes its place when Home Assistant stops.
 RENEWS_ITSELF = (1, 4, 0)
+#: And from this one on at once, if it is asked to.
+RENEWS_AT_ONCE = (1, 4, 2)
 _REMINDERS = {
     "outdated": "This version of the Private Source Manager comes with a newer helper. Open "
     "Private Sources to install it, which needs one restart of Home Assistant.",
@@ -77,6 +80,8 @@ class Helper:
         self._target = targets.ha_config_dir / "custom_components" / DOMAIN
         #: See ``renew.py`` in the helper.
         self._ready = targets.ha_config_dir / "psm_isolated" / ".helper" / DOMAIN
+        #: The one that was asked to take over at once. If it did not, it does with a restart.
+        self._asked: str | None = None
 
     @property
     def bundled_version(self) -> str | None:
@@ -190,6 +195,25 @@ class Helper:
         except HomeAssistantError:
             return False  # it is Home Assistant itself that does not answer
 
+    async def renew(self) -> bool:
+        """Have a newer one take over while Home Assistant runs, if the one that is there can make
+        room for it. Integrations in processes of their own are away for a few seconds then."""
+        status = await self.status()
+        wanted = status["bundled_version"]
+        if status["state"] != "ready" or self._asked == wanted or not _since(
+            status["running_version"], RENEWS_AT_ONCE
+        ):  # fmt: skip
+            return False
+        self._asked = wanted
+        try:
+            await self._hass.renew_helper()
+        except HomeAssistantError as err:
+            _LOGGER.warning("The helper %s waits for the next restart of Home Assistant: %s",
+                            wanted, err)  # fmt: skip
+            return False
+        _LOGGER.info("The helper %s has taken over from %s", wanted, status["running_version"])
+        return True
+
     async def _remind(self, told: str) -> str:
         """An update of the add-on brings a newer one along, which needs a restart. Said once, and
         not at all of one that is put ready, for that comes with any restart."""
@@ -212,7 +236,10 @@ class Helper:
         """If it does not work, it cannot say so itself. Twice in a row, for while Home Assistant
         starts there is a moment when it is not there yet."""
         silent, told = 0, ""
+        await asyncio.sleep(min(every, 10.0))  # the page may be open, and is to come up first
         while True:
+            with contextlib.suppress(HomeAssistantError):
+                await self.renew()
             await asyncio.sleep(every)
             told = await self._remind(told)
             before, silent = silent, silent + 1 if await self._is_silent() else 0

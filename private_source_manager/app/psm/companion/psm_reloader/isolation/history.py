@@ -162,6 +162,9 @@ class History:
     def _data(self) -> dict[str, Any]:
         return {"known": self._known, "events": self._events, "uses": self._uses}
 
+    async def async_save(self) -> None:
+        await self._store.async_save(self._data())
+
     def save_soon(self) -> None:
         self._store.async_delay_save(self._data, _SAVE_AFTER)
 

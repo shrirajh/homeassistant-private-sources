@@ -105,8 +105,8 @@ async def async_set_up_again(hass: Any, domain: str) -> bool:
     return await async_setup_component(hass, domain, hass.config_entries._hass_config)
 
 
-async def async_take(hass: Any, its: Its) -> list[str]:
-    """Take all of it away. Answers with what stays until the next restart."""
+async def async_take(hass: Any, its: Its, *, look: bool = True) -> list[str]:
+    """Take all of it away. Answers with what stays until the next restart, if that is wanted."""
     _take_addresses(hass, its)
     for domain, actions in hass.services.async_services().items():
         for name, action in actions.items():
@@ -123,6 +123,8 @@ async def async_take(hass: Any, its: Its) -> list[str]:
         code = getattr(task.get_coro(), "cr_code", None)
         if code is not None and its.below(code.co_filename):
             task.cancel()
+    if not look:
+        return []
     stays = [f"a thread ({t.name})" for t in threading.enumerate()
              if its.of(type(t).__module__) or its(getattr(t, "_target", None))]  # fmt: skip
     return stays + await hass.async_add_executor_job(_replaced, its)

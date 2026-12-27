@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.8
+
+- **Your own extensions**: mark one as yours, and its updates install with one click. Nothing is asked,
+  and it may do everything. The Python packages that it brings along are still looked at.
+- **Updates are easy to see**: a button in each row, all of your own at once, when it was last
+  checked, and "Check again" on each page.
+- Pages show at once what is known, and what is being read while it is read.
+- If Home Assistant does not answer for a moment, the page says so and goes on by itself.
+- **Helper updates take no restart** from this version (1.4.2) on: a newer one takes over while Home
+  Assistant runs. Integrations in processes of their own are away for a few seconds then. If the
+  newer one does not begin, the last one comes back.
+
 ## 0.6.7
 
 - Fixes pages that never finished loading, and with them the tabs, when several things were asked of

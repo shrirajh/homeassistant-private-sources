@@ -167,6 +167,10 @@ class HomeAssistant:
         """Ask the helper to load an integration's new code in place (raises when it can't)."""
         return await self._command({"type": "psm_reloader/reload", "domain": domain})
 
+    async def renew_helper(self) -> None:
+        """Have the newer helper that has been put ready take over now."""
+        await self._command({"type": "psm_reloader/renew"})
+
     async def stop_integration(self, domain: str) -> None:
         """Ask the helper to end the process of an integration that has been removed."""
         await self._command({"type": "psm_reloader/stop", "domain": domain})
