@@ -1028,14 +1028,16 @@ async def put_machine(request: web.Request) -> web.Response:
 
 
 async def list_hacs(request: web.Request) -> web.Response:
-    """What HACS has installed, and what of that is managed from here by now."""
-    installed = await asyncio.to_thread(request.app[HACS].installed)
+    """What HACS or the Marketplace has installed, and what of that is managed from here by now."""
+    hacs = request.app[HACS]
+    installed = await asyncio.to_thread(hacs.installed)
     if installed is None:
         return web.json_response({"present": False, "repositories": []})
     ours = {f"{r.owner}/{r.name}".lower() for r in request.app[REPOS].list() if r.installed}
     return web.json_response(
         {
             "present": True,
+            "name": await asyncio.to_thread(lambda: hacs.name),
             "repositories": [
                 {**i.as_dict(), "ours": i.full_name.lower() in ours} for i in installed
             ],

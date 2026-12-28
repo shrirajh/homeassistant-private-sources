@@ -272,7 +272,8 @@ async def ws_forget_machine(
 async def ws_release_from_hacs(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """HACS is to forget that it has installed something, now that the add-on manages it."""
+    """HACS or the Marketplace is to forget that it has installed something, now that the add-on
+    manages it."""
     from .hacs import async_release_from_hacs
 
     released = await async_release_from_hacs(hass, msg["repository"])

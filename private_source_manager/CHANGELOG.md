@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.19
+
+- **What the Marketplace has installed can be taken over** as it could from HACS, which it has replaced in
+  Home Assistant. Until now it was not listed.
+- Helper 1.4.11, which takes over by itself.
+
 ## 0.6.18
 
 - **An integration in a process of its own that is told of a change of an entity finds that change made** when

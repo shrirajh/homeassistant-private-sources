@@ -1,4 +1,5 @@
-"""Taking over what HACS has installed: same files, same commit, and HACS lets go."""
+"""Taking over what HACS or the Marketplace has installed: same files, same commit, and it lets
+go."""
 
 from __future__ import annotations
 
@@ -49,8 +50,8 @@ def hacs(tmp_path: Path, targets: Targets, store: RepositoryStore, hass: Hass) -
     return Hacs(targets.ha_config_dir, store, hass, base=tmp_path.as_uri())
 
 
-def keep(targets: Targets, **about) -> None:  # noqa: F811
-    path = targets.ha_config_dir / ".storage" / "hacs.repositories"
+def keep(targets: Targets, key: str = "hacs", **about) -> None:  # noqa: F811
+    path = targets.ha_config_dir / ".storage" / f"{key}.repositories"
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "1": {"full_name": "hacs/integration", "category": "integration", "installed": True},
@@ -59,7 +60,7 @@ def keep(targets: Targets, **about) -> None:  # noqa: F811
         "7": {"full_name": "source", "category": "integration", "installed": True,
               "domain": "demo", "version_installed": "v1.0.0", **about},
     }  # fmt: skip
-    path.write_text(json.dumps({"version": 6, "key": "hacs.repositories", "data": data}))
+    path.write_text(json.dumps({"version": 6, "key": path.name, "data": data}))
 
 
 def put(source: Path, targets: Targets) -> Path:  # noqa: F811
@@ -108,6 +109,25 @@ async def test_nothing_changes_but_who_looks_after_it(
     await store.install(repo.id, "v1.0.0")
     assert store.get(repo.id).isolation_active, "and from then on it is one like any other"
     assert (await store.uninstall(repo.id)).clean
+
+
+async def test_the_marketplace_has_taken_its_place(
+    targets: Targets,
+    source: Path,
+    hacs: Hacs,
+    hass: Hass,  # noqa: F811
+) -> None:
+    """Since it is part of Home Assistant. What HACS has left behind counts no more."""
+    keep(targets, installed=False)
+    assert hacs.name == "HACS" and "source" not in [i.full_name for i in hacs.installed()]
+    keep(targets, "marketplace")
+    put(source, targets)
+    assert hacs.name == "The Marketplace"
+    assert [i.full_name for i in hacs.installed() if i.as_dict()["supported"]] == ["source"]
+    hass.answer = False
+    done = await hacs.take_over("7")
+    assert done.modified == [] and hass.released == ["7"]
+    assert done.note.startswith("The Marketplace still lists source")
 
 
 async def test_what_somebody_has_changed_is_named_and_stays(

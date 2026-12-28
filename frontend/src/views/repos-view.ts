@@ -70,6 +70,7 @@ export class ReposView extends Acting {
   @state() private all: Overview[] = [];
   @state() private adding = false;
   @state() private hacs: HacsRepository[] = [];
+  @state() private hacsName = "HACS";
   @state() private helper?: HelperStatus;
   @state() private uses?: Uses;
   @state() private errors: Record<string, NewErrors> = {};
@@ -84,7 +85,10 @@ export class ReposView extends Acting {
       api.usage.about().then((u) => (this.uses = u), () => undefined),
       api.errors.about().then((e) => (this.errors = e), () => undefined),
       api.permissions().then((all) => (this.all = all)),
-      api.hacs.list().then((h) => (this.hacs = h.repositories.filter((r) => r.supported && !r.ours))),
+      api.hacs.list().then((h) => {
+        this.hacs = h.repositories.filter((r) => r.supported && !r.ours);
+        this.hacsName = h.name ?? "HACS";
+      }),
     ]);
   }
 
@@ -332,11 +336,11 @@ export class ReposView extends Acting {
   private renderHacs() {
     return html`
       <div class="card">
-        <h3>Installed by HACS</h3>
+        <h3>Installed by ${this.hacsName.replace(/^The/, "the")}</h3>
         <p class="hint">
           Taking one over changes nothing about it: the same files at the same version stay where
           they are. From then on its updates come from here, with everything that goes with that,
-          and HACS lets go of it.
+          and ${this.hacsName.replace(/^The/, "the")} lets go of it.
         </p>
         <div class="scroll">
           <table class="list">

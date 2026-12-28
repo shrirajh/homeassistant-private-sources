@@ -1,8 +1,9 @@
-"""Take over what HACS has installed.
+"""Take over what HACS has installed, or the Marketplace, as it is called since it is part of Home
+Assistant.
 
-HACS writes down what it has installed, and at which version. From that a repository is tracked here
+It writes down what it has installed, and at which version. From that a repository is tracked here
 as if it had been installed from here: at the same commit, with the files that are there. Nothing is
-downloaded again and nothing changes for Home Assistant. Then HACS is told to let go of it, for two
+downloaded again and nothing changes for Home Assistant. Then it is told to let go of that, for two
 that update the same files would undo each other's work."""
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ _CATEGORIES: Final = {
 }  # fmt: skip
 #: HACS lists itself as well.
 ITSELF: Final = "hacs/integration"
+_MARKETPLACE: Final = "marketplace.repositories"
 
 
 @dataclass(frozen=True)
@@ -64,9 +66,14 @@ class Hacs:
     ) -> None:  # fmt: skip
         self._storage, self._repos, self._hass, self._base = config / ".storage", repos, hass, base
 
+    @property
+    def name(self) -> str:
+        """The Marketplace takes HACS's list with it when it takes its place."""
+        return "HACS" if self._read(_MARKETPLACE) is None else "The Marketplace"
+
     def installed(self) -> list[Installed] | None:
-        """None if there is no HACS."""
-        found = self._read("hacs.repositories")
+        """None if there is none of the two."""
+        found = self._read(_MARKETPLACE) or self._read("hacs.repositories")
         if not found and (data := self._read("hacs.data")):
             found = {
                 r["id"]: {"category": category, **r}
@@ -101,7 +108,7 @@ class Hacs:
     async def take_over(self, ident: str) -> TakenOver:
         one = next((i for i in self.installed() or () if i.ident == ident), None)
         if one is None:
-            raise RepositoryError("HACS has not installed that")
+            raise RepositoryError(f"{self.name} has not installed that")
         category = _CATEGORIES.get(one.category)
         if category is None or one.full_name == ITSELF:
             raise RepositoryError(f"{one.full_name} is not of a kind that can be taken over")
@@ -122,22 +129,22 @@ class Hacs:
                 await self._repos.delete(repo.id)
             raise
         note = await self._let_go(one)
-        _LOGGER.info("Took %s over from HACS, with %d changed files", repo.slug, len(modified))
+        _LOGGER.info("Took %s over, with %d changed files", repo.slug, len(modified))
         return TakenOver(repo.id, modified, note)
 
     async def _let_go(self, one: Installed) -> str | None:
         try:
             if await self._hass.release_from_hacs(one.ident):
                 return None
-            why = "HACS is not running"
+            why = "it is not running"
         except HomeAssistantError as err:
             if err.code == "unknown_command":
                 why = "the helper is too old for that, and has to be updated on the Settings tab"
             else:
                 why = str(err)
         return (
-            f"HACS still lists {one.full_name} and would update it too ({why}). Do not use its "
-            "own button to remove it, for that deletes the files"
+            f"{self.name} still lists {one.full_name} and would update it too ({why}). Do not use "
+            "its own button to remove it, for that deletes the files"
         )
 
 

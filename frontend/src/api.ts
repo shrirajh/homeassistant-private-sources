@@ -924,7 +924,7 @@ export const api = {
   },
 
   hacs: {
-    list: () => request<{ present: boolean; repositories: HacsRepository[] }>("api/hacs"),
+    list: () => request<{ present: boolean; name?: string; repositories: HacsRepository[] }>("api/hacs"),
     takeOver: (id: string) =>
       request<{ repo: Repo; modified: string[]; note: string | null }>(
         `api/hacs/${encodeURIComponent(id)}/take-over`,

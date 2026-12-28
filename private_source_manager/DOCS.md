@@ -5,7 +5,7 @@ included, with a separate credential per repository, kept in an encrypted vault.
 
 It runs integrations in processes of their own, where they cannot hold up Home Assistant and get
 only what you allow them. It reads what a release wants before it is installed, can wait until a
-release has been public for some days, and can take over what HACS has installed.
+release has been public for some days, and can take over what HACS or the Marketplace has installed.
 
 ## Installation
 
@@ -87,8 +87,8 @@ that need it are those that sign in through the browser (OAuth2), that bring a k
 their own, or that other integrations bring parts along for. The review says so if it finds any of
 that. Switch it off for them, and know that **nothing limits what runs inside Home Assistant**.
 
-Integrations that were installed before version 0.6.0, and those taken over from HACS, stay where
-they are until you move them, on their page. Moving one, in either direction, takes no restart
+Integrations that were installed before version 0.6.0, and those taken over from HACS or the
+Marketplace, stay where they are until you move them, on their page. Moving one, in either direction, takes no restart
 of Home Assistant: the integration is unloaded, what it has left behind is cleared away, and it is
 set up again where it is to run. If something of the old code cannot be cleared away, such as a
 thread, you are told what that is, and it goes with the next restart. One that cannot be unloaded, or
@@ -480,11 +480,12 @@ If the machine cannot be reached, the integration's entities are unavailable unt
 needs the same version of Home Assistant as here: after an update the page tells you to start the
 container again with the new command.
 
-## Taking over from HACS
+## Taking over from HACS or the Marketplace
 
-If HACS is installed, the Repositories tab lists what it has installed. **Take over** makes one
+HACS is part of Home Assistant now, and called the Marketplace. The Repositories tab lists what it has
+installed, and the same goes for a HACS that you still have. **Take over** makes one
 managed from here. No file is changed and nothing is restarted: the same version stays in place, and
-HACS forgets about it, so that the two do not both update it. Files that were changed by hand are
+the Marketplace forgets about it, so that the two do not both update it. Files that were changed by hand are
 named, for the next update will replace them.
 
 From then on updates come from here, with everything on this page: a minimum age, a look at what the
