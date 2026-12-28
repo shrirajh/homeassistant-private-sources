@@ -312,3 +312,43 @@ async def test_others_keep_theirs(hass, add_on, site) -> None:  # noqa: F811
     assert hass.data["template.states"] is states and list(states) == ["all"]
     hass.bus.async_fire("tryout_asked")
     await until(lambda: len(heard) == 2)
+
+
+async def test_the_others_have_their_turn(hass, add_on, site, monkeypatch) -> None:  # noqa: F811
+    """There is a lot to go through, and what comes and goes meanwhile is none of its business."""
+
+    class Kept:
+        """As the many things that Home Assistant's own integrations keep."""
+
+        __module__ = "homeassistant.components.shelf"
+
+        def __init__(self, number: int) -> None:
+            self.about, self.listeners = {"number": number, "more": {"a": 1}}, [number]
+
+    add_on.code = UNTIDY
+    add_on.install("1.0.0", isolated=False)
+    assert await async_setup_component(hass, "psm_reloader", {})
+    entry = await add_entry(hass)
+    shelf = hass.data["shelf"] = {n: Kept(n) for n in range(500)}
+    heard = hass.data["shelf_listeners"] = [lambda: None for _ in range(500)]
+    moving = sys.modules["custom_components.psm_reloader.isolation.moving"]
+    monkeypatch.setattr(moving, "_A_TURN", 0)
+    turns, going_on = 0, True
+
+    def meanwhile() -> None:
+        nonlocal turns
+        turns += 1
+        heard.append(lambda n=turns: n)
+        shelf[f"new {turns}"] = Kept(turns)
+        shelf.pop(500 - turns, None)
+        if going_on:
+            hass.loop.call_soon(meanwhile)
+
+    meanwhile()
+    add_on.install("2.0.0")
+    done = await helper().async_reload_integration(hass, "tryout")
+    going_on = False
+    assert done["isolated"] and entry.state is ConfigEntryState.LOADED
+    assert turns > 1000, "one after each thing that it looks at"
+    assert len(heard) == 500 + turns and f"new {turns}" in shelf
+    assert await everything(hass, site, None) == {"version": "2.0.0", "inside": False}

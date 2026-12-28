@@ -183,7 +183,7 @@ class Manager:
         config, stays = Path(hass.config.config_dir), ["something of the old code"]
         with part("moving"):
             places = config / "custom_components" / domain, place(config, domain)
-            stays = await moving.async_take(hass, moving.Its(domain, places))
+            stays = await moving.async_take(hass, moving.Its({domain: places}))
         forget()
         for entry in entries:
             if entry.state is not ConfigEntryState.LOADED:

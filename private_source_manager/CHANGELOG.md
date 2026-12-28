@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.22
+
+- **Home Assistant goes on while an integration moves** into a process of its own or back, and while the
+  helper is replaced. Going through what the old code may have left behind could hold it up for some seconds
+  on a small machine, and for each integration again.
+- Helper 1.4.14, which takes over by itself. That once, it is still the one before that does the looking.
+
 ## 0.6.21
 
 - **An error of an integration's own is what it is made of**, also from a process of its own. After one that

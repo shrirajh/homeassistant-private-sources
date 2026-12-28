@@ -118,9 +118,12 @@ async def async_renew(hass: HomeAssistant) -> None:
         if (there := hass.data.get(DOMAIN, {}).get("manager")) is not None:
             await there.async_end()
         await hass.config_entries.async_unload(own.entry_id)
-        for domain in (*apart, DOMAIN):
-            places = config / "custom_components" / domain, place(config, domain)
-            await moving.async_take(hass, moving.Its(domain, places), look=False)
+        places = {
+            domain: (config / "custom_components" / domain, place(config, domain))
+            for domain in (*apart, DOMAIN)
+        }
+        await moving.async_take(hass, moving.Its(places), look=False)
+        for domain in places:
             async_forget(hass, domain)
 
     async def begin() -> bool:
