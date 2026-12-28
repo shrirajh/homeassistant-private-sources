@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.21
+
+- **An error of an integration's own is what it is made of**, also from a process of its own. After one that
+  says that something is not ready yet, Home Assistant tries again, and one that is meant for people is
+  shown as such. Until now all of them were unexpected errors.
+- Helper 1.4.13, which takes over by itself.
+
 ## 0.6.20
 
 - **Integrations in processes of their own can look for devices in the network** with Home Assistant's own

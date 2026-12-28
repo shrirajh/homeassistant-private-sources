@@ -455,6 +455,12 @@ def _same(value: Any) -> Any:
     return value
 
 
+def _is_words(value: Any) -> bool:
+    if type(value) is dict:
+        return all(type(k) is str and _is_words(v) for k, v in value.items())
+    return value is None or type(value) in (bool, float, int, str)
+
+
 def _make_error(cls: type[BaseException], args: tuple) -> BaseException | None:
     """One like theirs, without whatever its own class would do about it. But Python's part of it
     has to be whole: it reads some of what is in one without looking whether it is there."""
@@ -1290,14 +1296,22 @@ class Link:
 
     def _box_error(self, err: BaseException) -> list:
         kind = type(err)
-        shared = self._shared(kind)
+        # One of an extension's own goes as what it is made of. Home Assistant tries again after one
+        # that says that something is not ready yet, and shows what is in one that is for people.
+        known = next((c for c in kind.__mro__ if self._shared(c)), Exception)
+        its_own, shared = known is not kind, known not in (Exception, BaseException)
         text, said = "".join(traceback.format_exception(err, limit=-12)), str(err)
         cause = err.__cause__ if isinstance(err.__cause__, Exception) else None
         more = {k: v for k, v in vars(err).items() if not k.startswith("__")} if shared else {}
         args = tuple(err.args)
+        if its_own:
+            more = {k: v for k, v in more.items() if _is_words(v)}
+            if kind.__str__ is not known.__str__ or not all(map(_is_words, args)):
+                args = (said,)
         if self._sifts:
             text, said, args, more = map(self._worded, (text, said, args, more))
-        return [_ERROR, kind.__module__ if shared else "", kind.__qualname__,
+        name = known.__qualname__ if shared else kind.__qualname__
+        return [_ERROR, known.__module__ if shared else "", name,
                 self._box(args), self._copy(more), said, text,
                 self._box_error(cause) if cause is not None else None]  # fmt: skip
 
