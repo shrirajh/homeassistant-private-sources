@@ -16,8 +16,9 @@ pytest.importorskip("paho.mqtt.client")
 
 from homeassistant.components import zeroconf as component
 from homeassistant.components.zeroconf.models import HaAsyncZeroconf, HaZeroconf
+from homeassistant.components.zeroconf.usage import install_multiple_zeroconf_catcher
 from test_manager import AddOn, add_entry, hass  # noqa: F401
-from zeroconf import ServiceInfo
+from zeroconf import ServiceInfo, Zeroconf
 from zeroconf.asyncio import AsyncServiceInfo, AsyncZeroconf
 
 from conftest import until
@@ -129,16 +130,29 @@ async def async_unload_entry(hass, entry):
 """
 
 
+#: As the library has it. Once Home Assistant has an instance, whoever makes another one in its process
+#: is given that, and there may have been one in a test before this.
+_MAKE = Zeroconf.__init__
+
+
+def as_the_library_has_it() -> None:
+    Zeroconf.__new__ = lambda cls, *_args, **_more: object.__new__(cls)
+    Zeroconf.__init__ = _MAKE
+
+
 @pytest.fixture
 async def net(hass):  # noqa: F811
     """Home Assistant's instance, and a device somewhere else. All of it on this machine."""
+    as_the_library_has_it()
     ours = HaAsyncZeroconf(zc=HaZeroconf(interfaces=["127.0.0.1"]))
     hass.data[component.DATA_INSTANCE] = ours
     hass.config.components.add("zeroconf")
     device = AsyncZeroconf(interfaces=["127.0.0.1"])
+    install_multiple_zeroconf_catcher(ours.zeroconf)  # as it does when it makes its own
     yield device, ours.zeroconf
     await device.async_close()
     await ours.ha_async_close()
+    as_the_library_has_it()
 
 
 def lamp(name: str, port: int = 80) -> ServiceInfo:
