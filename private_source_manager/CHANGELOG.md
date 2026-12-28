@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.20
+
+- **Integrations in processes of their own can look for devices in the network** with Home Assistant's own
+  instance of `zeroconf`, and announce something there. The library is compiled and refused what stood in
+  for it, so nothing was ever found.
+- Those that connect to MQTT by themselves work if they may not reach the whole home network. Their library
+  wakes its own thread over the network of the machine, and that was held back.
+- One that waits for a device that does not answer is given 30 seconds, not 5, before its process counts as
+  stuck. Home Assistant does not stand still for it.
+- If the process of an integration does not start, its error in Home Assistant's log says why.
+- Helper 1.4.12, which takes over by itself.
+
 ## 0.6.19
 
 - **What the Marketplace has installed can be taken over** as it could from HACS, which it has replaced in

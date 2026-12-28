@@ -42,6 +42,7 @@ from .packages import limits as limits_to_install
 from .pickled import can_be_allowed
 from .radio import Radio
 from .rooms import Room
+from .searching import Search
 from .shared import STORED, importable, kept_by, read_again, teach, together
 from .stand_in import code_of, requirements
 from .web import Front
@@ -50,8 +51,10 @@ _LOGGER = logging.getLogger(__name__)
 
 #: Seconds that Home Assistant stands still for an extension at the very most.
 DEADLINE: Final = 1.0
-#: Seconds without a sign of life from its event loop.
-SILENCE: Final = 5.0
+#: Seconds without a sign of life from its event loop, while nobody here waits for it. Some wait for
+#: a device in there that does not answer. That would freeze Home Assistant, and here it does nobody
+#: any harm, so it is only for one that will not come back.
+SILENCE: Final = 30.0
 PING_EVERY: Final = 1.0
 STARTING: Final = 60.0
 #: For the process that installs packages for one that may not reach everything.
@@ -151,6 +154,8 @@ class Extension:
         self._ending: set[asyncio.Task] = set()
         self._says: Any = None
         self._setup: tuple | None = None
+        #: Why the process did not start the last time.
+        self._did_not: str | None = None
         #: Which entities it has the states of, once it has asked for all.
         self._mirrored: set[str] | None = None
         self._looking_again = False
@@ -200,8 +205,10 @@ class Extension:
             self._starting.add_done_callback(self._started)
         return await asyncio.shield(self._starting)
 
-    def _started(self, _task: asyncio.Task) -> None:
+    def _started(self, task: asyncio.Task) -> None:
         self._starting = None
+        wrong = None if task.cancelled() else task.exception()
+        self._did_not = f"{type(wrong).__name__}: {wrong}" if wrong is not None else None
 
     async def async_remember(self) -> None:
         """What it may do from now on, for somebody to see if that is more than before."""
@@ -282,6 +289,7 @@ class Extension:
                 self._signals,
                 Files(self.hass, self.domain, self.access, self.refusals),
                 Radio(self.hass),
+                Search(self.hass),
                 _Data(self.hass, reach),
                 self._mirror,
                 self._missed,
@@ -438,12 +446,12 @@ class Extension:
             reach = {"allowed": network.rules(_FROM_OUTSIDE), "names": await names.async_start(),
                      "servers": await run(servers)}  # fmt: skip
         try:
-            with tempfile.TemporaryFile() as says, open(os.devnull) as nothing:
+            limits = await run(limits_to_install, packages.folder, "unheld" in self._permissions)
+            with await run(tempfile.TemporaryFile) as says, await run(open, os.devnull) as nothing:
                 worker = await _nursery_of(self.hass).async_worker(
                     nothing.fileno(), says.fileno(), domain=self.domain, code=self.code,
                     room=room.path, reach=reach, environment={},
-                    limits=limits_to_install(packages.folder, "unheld" in self._permissions),
-                    wanted=[], packages=str(packages.folder),
+                    limits=limits, wanted=[], packages=str(packages.folder),
                     install={"requirements": packages.missing, "folder": str(packages.folder),
                              "constraints": str(constraints()), "read": packages.read},
                 )  # fmt: skip
@@ -811,9 +819,13 @@ class Extension:
     def load(self, module: str) -> dict[str, Any]:
         """From the thread that Home Assistant imports in."""
         if threading.get_ident() == self.hass.loop_thread_id:
+            # Home Assistant tries that if it could not be imported in a thread, and says of the two
+            # only why this did not work.
             raise ImportError(
-                f"{module} runs in another process and cannot be imported on the loop"
-            )
+                f"{module} runs in another process"
+                + (f", and that did not start: {self._did_not}" if self._did_not else
+                   " and cannot be imported on the loop")
+            )  # fmt: skip
         return asyncio.run_coroutine_threadsafe(self._load(module), self.hass.loop).result(
             STARTING * 2 + PATIENCE  # for its packages, the first time
         )

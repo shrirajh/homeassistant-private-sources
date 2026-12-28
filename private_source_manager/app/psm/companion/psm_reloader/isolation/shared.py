@@ -16,6 +16,7 @@ from .link import Link
 from .parts import part
 from .radio import is_heard, make_heard, take_heard
 from .reviewed import Reviewed, runs_there
+from .searching import is_info, make_info, take_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -240,6 +241,7 @@ def teach(link: Link, hass: Any, *, entries: bool = False) -> None:
     link.kind("validator", is_validator, _take_validator, _make_validator)
     link.kind("listing", _is_listing, _take_listing, _make_listing)
     link.kind("heard", is_heard, take_heard, make_heard)
+    link.kind("service", is_info, take_info, make_info)
     link.kind("template", _is_template, _take_template(link), _make_template(link, hass))
     with contextlib.suppress(ImportError, AttributeError):  # they are words, and go as such
         from homeassistant.util.hass_dict import HassEntryKey, HassKey

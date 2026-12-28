@@ -146,6 +146,9 @@ async def test_what_cannot_be_installed_is_told(hass, tmp_path, base) -> None:  
     assert entry.state is not ConfigEntryState.LOADED
     [extension] = hass.data["psm_reloader"]["manager"].extensions.values()
     assert extension.process is None and not (base / "tryout.json").exists()
+    # Home Assistant then tries on the loop, and only says why that did not work.
+    with pytest.raises(ImportError, match="did not start: GuestLost: .* could not be installed"):
+        extension.load("custom_components.tryout")
 
 
 def shelved(shelf: Path, name: str, version: str, needs: str = "") -> None:

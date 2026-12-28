@@ -98,8 +98,9 @@ integration. The add-on puts an integration's code into `psm_isolated/<domain>/`
   a rule in `rules.py`. `sight.py` decides which entities exist for an integration, and takes the others
   out where answers leave, whatever they come from.
 - `doings.py`, `handed.py`, `owned.py`, `media.py`, `web.py`, `addresses.py`, `files.py`, `kept.py`,
-  `written.py` and `radio.py` are for what needs more care than that: actions and events, files that are
-  handed to actions, statistics and devices, media, web addresses, storage and Bluetooth.
+  `written.py`, `radio.py` and `searching.py` are for what needs more care than that: actions and events, files that are
+  handed to actions, statistics and devices, media, web addresses, storage, Bluetooth and the
+  search for devices in the network.
 
 ### The list
 

@@ -32,6 +32,8 @@ MEANS: Final = {
     "storage": "Integrations in processes of their own cannot read or write what they keep",
     "web": "Web addresses of integrations in processes of their own do not answer",
     "bluetooth": "Integrations in processes of their own cannot use Bluetooth",
+    "searching": "Integrations in processes of their own cannot look for devices in the network",
+    "mqtt": "Integrations in processes of their own cannot use an MQTT broker of their own",
     "states": "Integrations in processes of their own are slower with many states",
     "time": "Integrations in processes of their own may have the wrong time zone",
     "writing": "Some answers of Home Assistant cannot be written as JSON or YAML",

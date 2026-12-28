@@ -629,7 +629,9 @@ def _function(link: Link, kind: str, ask: tuple, name: str) -> Callable:
     return remote
 
 
-def _member(link: Link, owner: _Ref, ref: int, name: str, kind: str) -> Callable:
+def _member(link: Link, owner: _Ref, ref: int, name: str, kind: str | Callable) -> Callable:
+    if callable(kind):
+        return functools.partial(kind, owner)
     made = _function(link, kind, (_INVOKE_MEMBER, ref, name), name)
     made._psm_member = (owner, name)  # and keeps its owner alive, as a bound method does
     return made
@@ -784,6 +786,8 @@ class Link:
         #: nobody waits for because they return nothing.
         self._facts: dict[type, tuple[str, ...]] = {}
         self._one_way: dict[type, frozenset[str]] = {}
+        #: Methods of theirs that are done over here, by where the class is and what it is called.
+        self.here: dict[tuple[str, str], dict[str, Callable]] = {}
         #: And what came along with theirs, by reference.
         self._known: dict[int, dict[str, Any]] = {}
         #: Attributes that are asked for so often that they are sent along unasked.
@@ -1108,6 +1112,8 @@ class Link:
 
     def _proxy_class(self, about: list) -> type:
         name, bases, methods, specials = about
+        for base in bases if self.here else ():
+            methods.update(self.here.get(tuple(base), {}))
         body: dict[str, Any] = {"__slots__": (), "_psm_methods": methods}
         for special in specials:
             if special == "__await__":

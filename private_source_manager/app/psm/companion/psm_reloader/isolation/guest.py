@@ -33,6 +33,7 @@ from .notice import Notices
 from .parts import missing, part
 from .radio import give_a_backend
 from .reviewed import public as _public
+from .searching import done_here, share, share_async
 from .shared import (
     STORED,
     belongs_to,
@@ -65,7 +66,7 @@ class _Finder:
     """Puts the functions of the main process where a module's own would be."""
 
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
-        if not name.startswith("homeassistant.") and name != "bleak":
+        if not name.startswith("homeassistant.") and name not in _IN_LIBRARIES:
             return None
         remote = _is_remote(name)
         spec = importlib.machinery.PathFinder.find_spec(name, path)
@@ -79,9 +80,10 @@ class _Finder:
                 run(module)
             finally:
                 _loading.depth -= 1
-            if name == "bleak":
-                with part("bluetooth"):
-                    give_a_backend(module, lambda: runtime.radio)
+            if name in _IN_LIBRARIES:
+                what, give = _IN_LIBRARIES[name]
+                with part(what):
+                    give(module)
             if remote is not None:
                 _replace(module, remote)
             for value in vars(module).values():
@@ -90,6 +92,30 @@ class _Finder:
 
         spec.loader.exec_module = exec_module
         return spec
+
+
+def _wake_by_a_pipe(client: types.ModuleType) -> None:
+    """To wake its thread, it connects to itself over the network of this machine, for the sake of a
+    system that has nothing else. There is nobody in that network that an extension is to reach."""
+
+    def pair() -> tuple[socket.socket, socket.socket]:
+        both = socket.socketpair()
+        for one in both:
+            one.setblocking(False)
+        return both
+
+    if not hasattr(client, "_socketpair_compat"):
+        raise AttributeError("It wakes its thread in some other way")
+    client._socketpair_compat = pair
+
+
+#: What some libraries need to work in here, by their modules, and what does not work without it.
+_IN_LIBRARIES: Final[dict[str, tuple[str, Callable[[Any], None]]]] = {
+    "bleak": ("bluetooth", lambda module: give_a_backend(module, lambda: runtime.radio)),
+    "paho.mqtt.client": ("mqtt", _wake_by_a_pipe),
+    "zeroconf": ("searching", lambda module: share(module, lambda: runtime)),
+    "zeroconf.asyncio": ("searching", lambda module: share_async(module, lambda: runtime)),
+}
 
 
 #: While one of Home Assistant's own modules is loaded, in this thread. What it calls then, such as
@@ -475,21 +501,23 @@ class Runtime:
 
     def __init__(self, link: Link, domain: str, notices: Notices | None) -> None:
         self.link, self.domain, self._notices = link, domain, notices
+        link.here.update(done_here(lambda: self))
         self.hass: Any = None
         self.signals: Any = None
         self.files: Any = None
         self.radio: Any = None
+        self.search: Any = None
 
     async def async_begin(
         self, there: Any, config_dir: str, front: Any, web_at: str, logged: Any, signals: Any,
-        files: Any, radio: Any, data: Any, mirror: Any, missed: Any,
+        files: Any, radio: Any, search: Any, data: Any, mirror: Any, missed: Any,
     ) -> dict[str, str]:  # fmt: skip
         """Answers with what does not work in here, and why."""
         with part("time"):
             await self.async_set_time_zone(there.config.time_zone)
         if self._notices is not None:
             self._notices.begin(lambda path, write: self.link.tell(missed, path, write))
-        self.signals, self.files, self.radio = signals, files, radio
+        self.signals, self.files, self.radio, self.search = signals, files, radio, search
         logging.getLogger().addHandler(_Report(self.link, logged))
         self.hass = hass = _make_hass(there, config_dir)
         hass.data = _Data(self.domain, data, _kept_here())

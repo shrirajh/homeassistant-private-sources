@@ -87,6 +87,7 @@ _OURS: Final = {
     "Front": {"async_user", "offer", "secret"},
     "Files": {"async_load", "async_move_corrupt", "async_remove", "async_write"},
     "Radio": {"connection", "heard", "scanner"},
+    "Search": {"async_ask", "begin", "known", "shared"},
     "Configuration": {n for n in dir(dict) if n[0] != "_"},
     "Connection": {"async_connect", "async_do", "async_notify", "mtu_size"},
     "_Data": {"get", "has", "pop", "set", "setdefault"},
