@@ -108,8 +108,10 @@ export interface Repo {
 /** How far the reading of some code is. */
 export interface Reading {
   doing: string;
+  /** Of the packages that come along, or of the bytes of its own code. */
   done: number;
   of: number;
+  what: "packages" | "code";
 }
 
 export type Reach = "all" | "listed" | "none";
@@ -774,6 +776,21 @@ export interface Theme {
   variables: Record<string, string>;
 }
 
+async function readUp<T extends object>(
+  id: string,
+  ref?: string,
+  tell?: (reading: Reading) => void,
+  quick = false,
+): Promise<T> {
+  const asked = new URLSearchParams({ ...(ref ? { ref } : {}), ...(quick ? { quick: "1" } : {}) });
+  for (;;) {
+    const found = await request<T | { reading: Reading }>(`api/repos/${id}/review?${asked}`);
+    if (!("reading" in found)) return found;
+    tell?.(found.reading);
+    await new Promise((done) => setTimeout(done, 300));
+  }
+}
+
 export const api = {
   info: () => request<Info>("api/info"),
   theme: (dark: boolean) => request<Theme>(`api/theme?dark=${dark ? 1 : 0}`),
@@ -828,16 +845,10 @@ export const api = {
     install: (id: string, ref?: string, access?: Access, quick = false) =>
       request<InstallResult>(`api/repos/${id}/install`, "POST", { ref, access, quick }),
     /** Says how far it is for as long as the code is being read. */
-    review: async (id: string, ref?: string, tell?: (reading: Reading) => void): Promise<Review> => {
-      for (;;) {
-        const found = await request<Review | { reading: Reading }>(
-          `api/repos/${id}/review${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`,
-        );
-        if (!("reading" in found)) return found;
-        tell?.(found.reading);
-        await new Promise((done) => setTimeout(done, 300));
-      }
-    },
+    review: (id: string, ref?: string, tell?: (reading: Reading) => void) => readUp<Review>(id, ref, tell),
+    /** As much of it as has to be read before one's own is installed. */
+    prepare: (id: string, ref?: string, tell?: (reading: Reading) => void) =>
+      readUp<{ version: string }>(id, ref, tell, true),
     setOwn: (id: string, own: boolean) =>
       request<{ repo: Repo; note: string | null }>(`api/repos/${id}/own`, "PUT", { own }),
     process: (id: string) => request<Record<string, Process>>(`api/repos/${id}/process`),

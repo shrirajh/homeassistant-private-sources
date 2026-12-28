@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -681,14 +681,16 @@ class RepositoryStore:
         return known or reading.so_far or old, reading
 
     async def look_at(
-        self, repo_id: str, ref: str | None, wait: float
+        self, repo_id: str, ref: str | None, wait: float, *, quick: bool = False
     ) -> tuple[Target, Review] | Reading:
-        """The same of any version, for somebody to decide on. That takes all of it."""
+        """The same of any version, for somebody to decide on. That takes all of it. ``quick``: to
+        install it, where it is decided already, and that takes what an install needs."""
+        bare = quick and self._is_trusted_inside(self.get(repo_id))
 
         async def work(reading: Reading) -> tuple[Target, Review]:
-            return await self.review(repo_id, ref, reading)
+            return await self.review(repo_id, ref, reading, bare=bare)
 
-        reading = await self._read(f"{repo_id} {ref}", work, wait)
+        reading = await self._read(f"{repo_id} {ref}{' bare' if bare else ''}", work, wait)
         return reading.task.result() if reading.is_done else reading
 
     async def _read(
@@ -715,17 +717,29 @@ class RepositoryStore:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
+    def _is_trusted_inside(self, repo: Repo) -> bool:
+        """One's own, inside Home Assistant: nothing is asked about its code, and nothing that it is
+        given depends on it. So an install waits for what comes along with it, and its own code is
+        read once somebody looks at what is in it."""
+        return (
+            bool(repo.own) and repo.category == Category.INTEGRATION
+            and not self._runs_apart(repo)[0]
+        )  # fmt: skip
+
     async def review(
-        self, repo_id: str, ref: str | None = None, reading: Reading | None = None
-    ) -> tuple[Target, Review]:
-        """What would be installed now, or what ``ref`` is, and what that wants to do."""
+        self, repo_id: str, ref: str | None = None, reading: Reading | None = None, *,
+        bare: bool = False,
+    ) -> tuple[Target, Review]:  # fmt: skip
+        """What would be installed now, or what ``ref`` is, and what that wants to do. ``bare``:
+        only by what comes along with it."""
         repo = self.get(repo_id)
         refs = await self._git.local_refs(repo_id)
         book = self._book(repo, refs)
         target = await self._install_target(repo, _by_name(repo, ref, refs), refs, book)
         young = await self._too_young(repo, target, book)
-        there = self._reviewer is None or self._reviewer.sources.has(repo_id, target.sha)
-        if there and (known := self._reviewed(repo_id, target.sha, early=young is not None)):
+        there = bare or self._reviewer is None or self._reviewer.sources.has(repo_id, target.sha)
+        early = young is not None
+        if there and (known := self._reviewed(repo_id, target.sha, early=early, bare=bare)):
             return target, known
         manifest = await self._manifest(repo_id, target.sha)
         with tempfile.TemporaryDirectory(prefix="psm-review-") as tmp:
@@ -739,14 +753,16 @@ class RepositoryStore:
             layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
             content = await self._content(manifest, layout, staging)
             return target, await self._review(
-                repo, target.sha, layout, staging, content, young, reading
+                repo, target.sha, layout, staging, content, young, reading, bare=bare
             )
 
-    def _reviewed(self, repo_id: str, sha: str, *, early: bool = False) -> Review | None:
+    def _reviewed(
+        self, repo_id: str, sha: str, *, early: bool = False, bare: bool = False
+    ) -> Review | None:
         """What was found in it, if that still counts. One that was read ``early`` is good for
-        nothing but to be looked at."""
+        nothing but to be looked at, and one that is only of what comes along for a ``bare`` one."""
         review = self._last_review(repo_id, sha)
-        if review is None or (review.early and not early):
+        if review is None or (review.early and not early) or (review.unread and not bare):
             return None
         # Where something could not be read it is worth another try, but not at every look at it.
         again = not review.whole and self._clock().timestamp() - review.at > _TRY_AGAIN
@@ -766,13 +782,15 @@ class RepositoryStore:
 
     async def _review(
         self, repo: Repo, sha: str, layout: Plan, staging: Path, content: str | None,
-        young: Verdict | None = None, reading: Reading | None = None,
+        young: Verdict | None = None, reading: Reading | None = None, *, bare: bool = False,
     ) -> Review:  # fmt: skip
         """``young``: it is not to be installed yet."""
         if self._reviewer is None:
             return self._reviewed(repo.id, sha) or Review()
-        known = self._reviewed(repo.id, sha, early=young is not None)
-        if known and known.content == content and self._reviewer.sources.has(repo.id, sha):
+        known = self._reviewed(repo.id, sha, early=young is not None, bare=bare)
+        if known and known.content == content and (
+            bare or self._reviewer.sources.has(repo.id, sha)
+        ):  # fmt: skip
             return known
         # What is read is what gets installed. So where a package can be had in several versions,
         # this is where one is taken that has been public for long enough. Of one that is too young
@@ -798,13 +816,16 @@ class RepositoryStore:
             there=there,
             made_of=everything,
             reading=reading,
+            keep=repo.id,
+            bare=bare,
         )
         review.early, review.content = young is not None, content
         review.at = self._clock().timestamp()
-        await asyncio.to_thread(
-            self._reviewer.sources.keep, repo.id, sha, folders, self._wanted(repo.id),
-            review.facts, review.made_of,
-        )  # fmt: skip
+        if not bare:
+            await asyncio.to_thread(
+                self._reviewer.sources.keep, repo.id, sha, folders, self._wanted(repo.id),
+                review.facts, review.made_of,
+            )  # fmt: skip
         self._keep_review(repo, sha, review)
         return review
 
@@ -840,15 +861,17 @@ class RepositoryStore:
             self._keep_review(repo, repo.installed_ref, review)
         return others
 
-    async def reviewed_now(self, repo_id: str, reading: Reading | None = None) -> Review | None:
+    async def reviewed_now(
+        self, repo_id: str, reading: Reading | None = None, *, bare: bool = False
+    ) -> Review | None:
         """Of what is installed. None if nothing is, or if it cannot be read any more."""
         repo = self.get(repo_id)
         if repo.installed_ref is None:
             return None
-        if (known := self._reviewed(repo_id, repo.installed_ref)) is not None:
+        if (known := self._reviewed(repo_id, repo.installed_ref, bare=bare)) is not None:
             return known
         try:
-            return (await self.review(repo_id, repo.installed_ref, reading))[1]
+            return (await self.review(repo_id, repo.installed_ref, reading, bare=bare))[1]
         except (GitError, HostError, RepositoryError, ContentError) as err:
             _LOGGER.info("Could not read what is installed of %s: %s", repo.slug, err)
             return None
@@ -916,8 +939,9 @@ class RepositoryStore:
             content = await self._content(manifest, layout, staging)
             seen = self._last_review(repo_id, sha)
             apart, why_not, review = False, None, None
+            bare = self._is_trusted_inside(repo)
             if category is Category.INTEGRATION or unattended:
-                review = await self._review(repo, sha, layout, staging, content)
+                review = await self._review(repo, sha, layout, staging, content, bare=bare)
             if not unattended and seen is not None and seen.content != content:
                 # Whoever said yes to it has seen something else.
                 if review is None:
@@ -926,7 +950,8 @@ class RepositoryStore:
             if quick and not repo.own:
                 raise AsksForMore(repo.slug, target.version, ["Nobody has looked at it"])
             if unattended or (quick and review is not None):
-                odd = alarms(await self.reviewed_now(repo_id), review, own=bool(repo.own))
+                before = await self.reviewed_now(repo_id, bare=bare)
+                odd = alarms(before, review, own=bool(repo.own))
                 ask = None if repo.own else ask
                 if odd or (ask is not None and (odd := await ask(repo_id, sha, review))):
                     raise AsksForMore(repo.slug, target.version, odd)
@@ -971,20 +996,26 @@ class RepositoryStore:
         if sha is None or repo.installed_ref in (None, sha):
             return False
         try:
-            now = await self._would_install(repo, sha)
+            others = await self._git.changed_files(repo.id, repo.installed_ref, sha)
+            now = await self._would_install(repo, sha, {one["path"] for one in others})
             return now is not None and now == await self._would_install(repo, repo.installed_ref)
         except (GitError, HostError, RepositoryError, ContentError, OSError) as err:
             _LOGGER.info("Could not compare %s with what is installed: %s", repo.slug, err)
             return False
 
-    async def _would_install(self, repo: Repo, sha: str) -> dict[str, str] | None:
-        """Each file by where it goes, with its hash. None if what is in it is not in the commit."""
+    async def _would_install(
+        self, repo: Repo, sha: str, others: Collection[str] = ()
+    ) -> dict[str, str] | None:
+        """Each file by where it goes, with its hash. None if what is in it is not in the commit, or
+        if one of ``others`` is among them, for those are known to be different."""
         manifest = await self._manifest(repo.id, sha)
         if manifest.zip_release:
             return None
         with tempfile.TemporaryDirectory(prefix="psm-compare-") as tmp:
             await self._git.export(repo.id, sha, staging := Path(tmp) / "tree")
             layout = plan(Category(repo.category), staging, repo.name, manifest, self._targets)
+            if any(source.relative_to(staging).as_posix() in others for source, _ in layout.files):
+                return None
 
             def look() -> dict[str, str]:
                 return {str(dest): sha256_file(source) for source, dest in layout.files}

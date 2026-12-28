@@ -199,7 +199,7 @@ export class ReposView extends Acting {
     const review = () => this.go({ page: "review", id: repo.id, ref: repo.available_ref ?? undefined });
     if (this.busy === repo.id) {
       return html`<div style="width:240px; max-width:100%">
-        ${renderReading(this.reading ?? { doing: "Getting its code", done: 0, of: 0 })}
+        ${renderReading(this.reading ?? { doing: "Getting its code", done: 0, of: 0, what: "packages" })}
       </div>`;
     }
     if (!repo.installed) {

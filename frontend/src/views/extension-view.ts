@@ -88,7 +88,7 @@ export class ExtensionView extends Acting {
     if (this.one.reading) {
       setTimeout(() => {
         if (this.isConnected) this.loadPermissions().catch(() => undefined);
-      }, 500);
+      }, 1000);
     }
   }
 
@@ -405,7 +405,10 @@ export class ExtensionView extends Acting {
             ? ", in a process of its own: it can neither hold up nor bring down Home Assistant, and other extensions in processes of their own cannot get at it"
             : ", and runs inside it"}.
         </p>
-        ${one.reading ? renderReading(one.reading) : nothing}
+        ${one.reading
+          ? html`<p class="hint">It is installed. Its code is being read to show here what stands out in it.</p>
+              ${renderReading(one.reading)}`
+          : nothing}
       </div>
       ${others.length
         ? html`<section class="card group">

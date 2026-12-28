@@ -49,7 +49,11 @@ export function renderReading(reading: Reading) {
       <div style="height:100%; width:${Math.max(part, 4)}%; background:var(--psm-accent); transition:width 0.3s"></div>
     </div>
     <p class="hint" style="margin:6px 0 0">
-      ${reading.doing}${reading.of ? `. ${reading.done} of ${reading.of} packages are done` : ""}
+      ${reading.doing}${!reading.of
+        ? ""
+        : reading.what === "code"
+          ? `. ${part} % is done`
+          : `. ${reading.done} of ${reading.of} packages are done`}
     </p>
   </div>`;
 }
@@ -118,8 +122,8 @@ export abstract class Acting extends LitElement {
       repo.id,
       async () => {
         try {
-          await api.repos.review(repo.id, ref, (reading) => (this.reading = reading));
-          this.reading = { doing: "Installing it", done: 0, of: 0 };
+          await api.repos.prepare(repo.id, ref, (reading) => (this.reading = reading));
+          this.reading = { doing: "Installing it", done: 0, of: 0, what: "packages" };
           return await api.repos.install(repo.id, ref, undefined, true);
         } catch (err) {
           if (!(err instanceof ApiError) || err.code !== "AsksForMore") throw err;

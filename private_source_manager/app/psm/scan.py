@@ -9,19 +9,23 @@ companion/psm_reloader/isolation), and then somebody can decide with a name in f
 An add-on is another matter. It declares its rights, the Supervisor holds it to them, and so that
 list is exact.
 
-Runs in a process of its own (``python -I scan.py FOLDER CATEGORY``), for reading Python takes a
-parser, and those can be crashed. It imports nothing of ours and nothing of what it reads."""
+Runs in a process of its own (``python -I scan.py FOLDER CATEGORY [KEPT]``), for reading Python
+takes a parser, and those can be crashed. It imports nothing of ours and nothing of what it reads.
+It says how far it is, a line each time, and then what it has found. In the file ``KEPT`` is what
+was found in each file of the version before: most of them stay the same from one to the next."""
 
 from __future__ import annotations
 
 import ast
 import contextlib
 import functools
+import hashlib
 import ipaddress
 import json
+import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Final
 
@@ -112,6 +116,10 @@ _PATHS: Final[tuple[tuple[str, str], ...]] = (
     ("/dev/bus/usb", "device:usb"), ("/dev/hidraw", "device:usb"),
     ("/usr/local/share/ca-certificates", "changes:the system's certificates"),
 )  # fmt: skip
+#: Is found in every text that something is said about because of what it is.
+_WORTH_A_LOOK: Final = re.compile(
+    "|".join((r"\.storage/", "://", *(re.escape(part) for part, _ in _PATHS)))
+)
 _SERVICES: Final = {
     "hassio": "supervisor", "backup": "supervisor", "shell_command": "commands",
     "python_script": "commands",
@@ -177,19 +185,21 @@ BUILDING_BLOCKS: Final = frozenset(
      "trace", "tts", "update", "usb", "vacuum", "valve", "wake_word", "water_heater", "weather",
      "webhook", "websocket_api", "zeroconf", "zone"}
 )  # fmt: skip
+#: Where the manifest of an integration names others.
+_OTHERS: Final = ("dependencies", "after_dependencies")
 _STORED = re.compile(r"\.storage/([\w.@-]*)")
 _USERS_ONLY: Final = frozenset({"async_get_user", "async_get_users"})
 
-_URL = re.compile(
-    r"\b(?:https?|wss?|mqtts?|rtsps?|ftps?|tcp|ssl)://([^\s/\"'<>|\\]*)", re.IGNORECASE
-)
 _HOST = re.compile(
     r"(?:[a-z0-9_*](?:[a-z0-9_-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", re.IGNORECASE
 )
+#: What is before the ``://`` of an address, and after it.
+_SCHEME = re.compile(r"\b(?:https?|wss?|mqtts?|rtsps?|ftps?|tcp|ssl)\Z", re.IGNORECASE)
+_AFTER_SCHEME = re.compile(r"[^\s/\"'<>|\\]*")
 _HOLE = re.compile(r"\{[^{}]*\}|%s|%\(\w+\)s|\$\{?\w+\}?")
 #: Where code and what is said about it is kept. Only some of it is there for programs.
 _FORGE = re.compile(
-    r"https?://(?:www\.)?git(?:hub|lab)\.com/(?!\S*(?:/releases/download/|/raw/))\S*", re.IGNORECASE
+    r"(?:www\.)?git(?:hub|lab)\.com/(?!\S*(?:/releases/download/|/raw/))\S*", re.IGNORECASE
 )
 #: Only names of something, or for people to click on.
 _NO_ADDRESS: Final = ("w3.org", "schemas.xmlsoap.org", "schemas.upnp.org", "json-schema.org",
@@ -223,6 +233,13 @@ class Findings:
         places = self.found.setdefault(kind, {}).setdefault(what, [])
         if where not in places and len(places) < _PLACES:
             places.append(where)
+
+    def take(self, found: dict[str, dict[str, list[str]]]) -> None:
+        """What was found in one file."""
+        for kind, things in found.items():
+            for what, places in things.items():
+                for where in places:
+                    self.add(kind, what, where)
 
     def note(self, said: str, where: str, why: str) -> None:
         """``said`` is a value of the tables above."""
@@ -272,15 +289,79 @@ def address(text: str) -> tuple[str, str] | None:
     return ("host", name) if _HOST.fullmatch(name) else None
 
 
-class _Reader(ast.NodeVisitor):
+def _addresses(text: str) -> Iterator[tuple[int, str]]:
+    """All that are in a text, and where, but for those of ``_FORGE``. Whether there is ``://`` in
+    one is known at once, and a page can be one line of many megabytes."""
+    at = text.find("://")
+    while at >= 0:
+        behind = at + 3
+        if text[max(at - 5, 0) : at].lower().endswith(("http", "https")) and (
+            forge := _FORGE.match(text, behind)
+        ):
+            behind = forge.end()
+        elif _SCHEME.search(text, max(at - 5, 0), at):
+            yield at, _AFTER_SCHEME.match(text, behind)[0]
+        at = text.find("://", behind)
+
+
+#: What of a node can have others below it. The rest is numbers, names and signs.
+_BELOW: Final = {
+    kind: tuple(f for f in kind._fields if f not in
+                ("attr", "ctx", "id", "kind", "level", "module", "op", "ops", "type_comment"))
+    for kind in vars(ast).values() if isinstance(kind, type) and issubclass(kind, ast.AST)
+} | {ast.Constant: (), ast.alias: ()}  # fmt: skip
+
+
+class _Visitor(ast.NodeVisitor):
+    """The same as that, for whatever has a ``visit_…`` for some nodes. Most have nothing below them
+    and nothing is said about them, and to find that out for each of them took most of the time."""
+
+    #: What to do with a node, by its kind. Nothing is there for one that can be left out.
+    _ways: dict[type, Callable[[Any, ast.AST], None]]
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        cls._ways = {
+            kind: way for kind, below in _BELOW.items()
+            if (way := getattr(cls, f"visit_{kind.__name__}", below and cls.generic_visit))
+        }  # fmt: skip
+
+    def visit(self, node: ast.AST) -> None:
+        if (way := self._ways.get(node.__class__)) is not None:
+            way(self, node)
+
+    def generic_visit(self, node: ast.AST) -> None:
+        ways = self._ways
+        for name in _BELOW[node.__class__]:
+            below = getattr(node, name, None)
+            if below.__class__ is list:
+                for one in below:
+                    if (way := ways.get(one.__class__)) is not None:
+                        way(self, one)
+            elif (way := ways.get(below.__class__)) is not None:
+                way(self, below)
+
+
+def _all_nodes(tree: ast.AST) -> list[ast.AST]:
+    """In the order of ``ast.walk``, without those that have nothing below them."""
+    nodes = [tree]
+    for node in nodes:
+        for name in _BELOW[node.__class__]:
+            below = getattr(node, name, None)
+            if below.__class__ is list:
+                nodes += [one for one in below if _BELOW.get(one.__class__)]
+            elif _BELOW.get(below.__class__):
+                nodes.append(below)
+    return nodes
+
+
+class _Reader(_Visitor):
     def __init__(self, findings: Findings, name: str, about: dict[str, Any]) -> None:
         self._findings, self._file = findings, name
         #: Of the integration that this is, if it is one: what it is called, and which others it
         #: says it needs.
         self._own = str(about.get("domain") or "")
-        self._others = {
-            str(d) for k in ("dependencies", "after_dependencies") for d in about.get(k) or ()
-        }
+        self._others = {str(d) for k in _OTHERS for d in about.get(k) or ()}
         #: What a name stands for here: a module, or something out of one.
         self._means: dict[str, str] = {}
         self._for_people = 0
@@ -566,6 +647,8 @@ class _Reader(ast.NodeVisitor):
             self._findings.add("network", "given", self._at(node))
 
     def _text(self, text: str, node: ast.AST) -> None:
+        if len(text) < 5 or not _WORTH_A_LOOK.search(text):
+            return
         for stored in _STORED.findall(text):
             name = stored.strip(".")
             self._findings.note(f"file:.storage/{name}" if name else "secrets", self._at(node),
@@ -575,8 +658,8 @@ class _Reader(ast.NodeVisitor):
                 self._findings.note(said, self._at(node), part)
         # In a sentence, it is for whoever reads that.
         if not self._for_people and not re.search(r"\S\s+\S", text.strip()):
-            for found in _URL.finditer(_FORGE.sub("", text)):
-                self._address(found[1], node)
+            for _at, name in _addresses(text):
+                self._address(name, node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if isinstance(node.value, str):
@@ -676,56 +759,142 @@ def _about(folder: Path) -> dict[str, Any]:
 _TEXTS: Final = frozenset(
     {".htm", ".html", ".js", ".json", ".md", ".mjs", ".py", ".txt", ".yaml", ".yml"}
 )
+#: What a browser runs, or shows.
+_PAGES: Final = (".js", ".mjs", ".html", ".htm")
 
 
-def _read_text(path: Path, name: str, findings: Findings) -> None:
+def _read_text(text: str, path: Path, name: str, findings: Findings) -> None:
     if path.suffix in _TEXTS and path.stat().st_size <= _BIGGEST:
-        _part("suspicions").read_text(path.read_text("utf-8", "replace"), name, findings.add)
+        _part("suspicions").read_text(text, name, findings.add)
+
+
+@functools.cache
+def _suspicions() -> type:
+    class Python(_Visitor, _part("suspicions").Python):
+        pass
+
+    return Python
 
 
 def read_code(
-    text: bytes, name: str, findings: Findings, about: dict[str, Any], names: Any = None
-) -> None:  # fmt: skip
-    """One file of Python."""
+    text: bytes, name: str, findings: Findings, about: dict[str, Any], *, names: bool = False
+) -> dict[str, Any] | None:  # fmt: skip
+    """One file of Python. Answers with the ``names`` that it uses, if they are wanted."""
     try:
         tree = ast.parse(text)
         reader = _Reader(findings, name, about)
         reader.visit(tree)
-        more = _part("suspicions").Python(name, reader.own, reader.dotted, findings.add)
+        more = _suspicions()(name, reader.own, reader.dotted, findings.add)
         more.visit(tree)
         more.finish()
-        if names is not None:
-            names.read(tree, reader.dotted, name)
+        return _part("scan_names").read(_all_nodes(tree), reader.dotted) if names else None
     except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
         findings.add("unclear", f"could not be read ({type(err).__name__})", name)
+        return None
 
 
-def read_python(folder: Path, findings: Findings, *, builds: bool = False) -> None:
-    about, pages = _about(folder), []
+class Kept:
+    """What was found in each file, for as long as nothing that it depends on is another."""
+
+    def __init__(self, path: Path | None, *how: Any) -> None:
+        self._path = path
+        self._there: dict[str, Any] = {}
+        self._now: dict[str, Any] = {}
+        if path is None:
+            return
+        whole = hashlib.sha256(repr((how, sys.version_info[:2])).encode())
+        for part in ("scan", "scan_js", "scan_names", "suspicions"):
+            whole.update(Path(__file__).with_name(f"{part}.py").read_bytes())
+        self._how = whole.digest()
+        with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError):
+            self._there = dict(json.loads(path.read_text("utf-8")))
+
+    def read(self, path: Path, name: str, look: Callable[[bytes], dict[str, Any]]) -> Any:
+        data = path.read_bytes()
+        if self._path is None:
+            return look(data)
+        which = hashlib.sha256(self._how + name.encode("utf-8", "replace") + b"\0" + data)
+        which = which.hexdigest()
+        found = self._now[which] = self._there.get(which) or look(data)
+        return found
+
+    def keep(self) -> None:
+        if self._path is None or self._now.keys() == self._there.keys():
+            return
+        with contextlib.suppress(OSError):
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            new = self._path.with_suffix(f".{os.getpid()}")
+            new.write_text(json.dumps(self._now), "utf-8")
+            new.replace(self._path)
+
+
+class Progress:
+    """How much has been read, of all that there is to read."""
+
+    def __init__(self, files: list[Path], tell: Callable[[int, int], None] | None) -> None:
+        self._sizes = {path: path.stat().st_size for path in files}
+        self._of, self._done, self._told, self._tell = sum(self._sizes.values()), 0, 0, tell
+
+    def done(self, path: Path) -> None:
+        self._done += self._sizes[path]
+        if self._tell is not None and self._done - self._told > self._of / 50:
+            self._told = self._done
+            self._tell(self._done, self._of)
+
+
+def _as_text(data: bytes) -> str:
+    """The same as it is read from a file."""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_python(
+    folder: Path, findings: Findings, *, builds: bool = False, kept: Path | None = None,
+    tell: Callable[[int, int], None] | None = None,
+) -> None:  # fmt: skip
+    about = _about(folder)
     names = _part("scan_names").Names() if about.get("domain") else None
     if _look_at_compiled(folder, findings):
         findings.add("unclear", "comes with compiled code", sorted(findings.facts or [""])[0])
-    for path in _files(folder, builds=builds):
-        name = path.relative_to(folder).as_posix()
-        _part("suspicions").read_name(name, findings.add)
-        _read_text(path, name, findings)
-        if path.suffix in (".js", ".mjs", ".html", ".htm"):
-            pages.append(path)
+    files = _files(folder, builds=builds)
+    others = sorted(str(d) for k in _OTHERS for d in about.get(k) or ())
+    before = Kept(kept, "python", str(about.get("domain") or ""), others)
+    progress, pages = Progress(files, tell), []
+
+    def look(path: Path, name: str, data: bytes) -> dict[str, Any]:
+        """One file: what it says, what there is in it of a page, and which names it uses."""
+        found, page, used = Findings(), Findings(), None
+        text = _as_text(data) if path.suffix in _TEXTS else ""
+        _part("suspicions").read_name(name, found.add)
+        _read_text(text, path, name, found)
+        if path.suffix in _PAGES:
+            _part("scan_js").read(
+                text, name, page.add, is_page=path.suffix.startswith(".htm")
+            )  # fmt: skip
         if path.suffix == ".py":
-            if path.stat().st_size > _BIGGEST:
-                findings.add("unclear", "is too large to be read", name)
+            if len(data) > _BIGGEST:
+                found.add("unclear", "is too large to be read", name)
             else:
-                read_code(path.read_bytes(), name, findings, about, names)
+                used = read_code(data, name, found, about, names=names is not None)
+        return {"found": found.found, "shows": found.shows, "page": page.found, "names": used}
+
+    for path in files:
+        name = path.relative_to(folder).as_posix()
+        one = before.read(path, name, functools.partial(look, path, name))
+        findings.take(one["found"])
+        findings.shows += one["shows"]
+        if path.suffix in _PAGES:
+            pages.append(one["page"])
+        if names is not None and one["names"] is not None:
+            names.add(name, one["names"])
+        progress.done(path)
+    before.keep()
     if names is not None:
         names.finish(functools.partial(_not_of_another, findings))
     if pages:
         for where in findings.shows:
             findings.note("pages", where, "gives out pages or scripts")
-    for path in pages:
-        _part("scan_js").read(
-            path.read_text("utf-8", "replace"), path.relative_to(folder).as_posix(), findings.add,
-            is_page=path.suffix.startswith(".htm"),
-        )  # fmt: skip
+    for page in pages:
+        findings.take(page)
 
 
 def _not_of_another(findings: Findings, kind: str, what: str, where: str) -> None:
@@ -749,27 +918,46 @@ def _part(name: str) -> Any:
     return module
 
 
-def read_javascript(folder: Path, findings: Findings) -> None:
-    script = _part("scan_js")
+def read_javascript(
+    folder: Path, findings: Findings, *, kept: Path | None = None,
+    tell: Callable[[int, int], None] | None = None,
+) -> None:  # fmt: skip
     _look_at_compiled(folder, findings)
-    for path in _files(folder):
-        _read_text(path, path.relative_to(folder).as_posix(), findings)
-        if path.suffix not in (".js", ".mjs", ".html", ".htm"):
-            continue
+    files, before = _files(folder), Kept(kept, "javascript")
+    progress = Progress(files, tell)
+
+    def look(path: Path, name: str, data: bytes) -> dict[str, Any]:
+        found = Findings()
+        text = _as_text(data) if path.suffix in _TEXTS else ""
+        _read_text(text, path, name, found)
+        if path.suffix not in _PAGES:
+            pass
+        elif len(data) > _BIGGEST:
+            found.add("unclear", "is too large to be read", name)
+        else:
+            _part("scan_js").read(text, name, found.add, is_page=path.suffix.startswith(".htm"))
+            for number, line in enumerate(text.splitlines(), 1) if "://" in text else ():
+                for _at, there in _addresses(line):
+                    if (said := address(there)) is not None and said[0] == "host":
+                        found.add("hosts", said[1], f"{name}:{number}")
+        return found.found
+
+    for path in files:
         name = path.relative_to(folder).as_posix()
-        if path.stat().st_size > _BIGGEST:
-            findings.add("unclear", "is too large to be read", name)
-            continue
-        text = path.read_text("utf-8", "replace")
-        script.read(text, name, findings.add, is_page=path.suffix.startswith(".htm"))
-        for number, line in enumerate(text.splitlines(), 1):
-            for found in _URL.finditer(_FORGE.sub("", line)):
-                if (said := address(found[1])) is not None and said[0] == "host":
-                    findings.add("hosts", said[1], f"{name}:{number}")
+        findings.take(before.read(path, name, functools.partial(look, path, name)))
+        progress.done(path)
+    before.keep()
+
+
+def _tell(done: int, of: int) -> None:
+    print(json.dumps({"done": done, "of": of}), flush=True)
 
 
 def main() -> None:
     folder, category = Path(sys.argv[1]), sys.argv[2]
+    kept = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+    with contextlib.suppress(AttributeError, OSError):
+        os.nice(10)  # nobody has to wait for anything else because of this
     with contextlib.suppress(ImportError):
         import resource
 
@@ -777,11 +965,11 @@ def main() -> None:
         resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
     findings = Findings()
     if category == "plugin":
-        read_javascript(folder, findings)
+        read_javascript(folder, findings, kept=kept, tell=_tell)
     elif category == "native":
         read_sources(folder, findings)
     else:
-        read_python(folder, findings, builds=category == "source")
+        read_python(folder, findings, builds=category == "source", kept=kept, tell=_tell)
     result: dict[str, Any] = {**findings.found, "facts": findings.facts}
     json.dump(result, sys.stdout)
 

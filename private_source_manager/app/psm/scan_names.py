@@ -10,9 +10,9 @@ from __future__ import annotations
 import ast
 import json
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 _HERE: Final = Path(__file__).parent
 REFUSED: Final = _HERE / "refused.json"
@@ -27,6 +27,46 @@ _STOOD_IN_FOR: Final = frozenset(
 _COMMON: Final = frozenset({"async_shutdown", "from_uri", "set_name"})
 #: In more places than that it is a word that anybody may use.
 _AT_MOST: Final = 3
+#: That are kept of each name in one file, and are as many as are ever shown.
+_LINES: Final = 8
+
+
+def read(nodes: Iterable[ast.AST], dotted: Callable[[ast.AST], str | None]) -> dict[str, Any]:
+    """What is used in one file, with the lines, and which names are its own."""
+    own: dict[str, None] = {}
+    attributes: dict[str, list[int]] = {}
+    functions: dict[str, list[int]] = {}
+
+    def add(to: dict[str, list[int]], name: str, node: Any) -> None:
+        lines = to.setdefault(name, [])
+        if len(lines) < _LINES and node.lineno not in lines:
+            lines.append(node.lineno)
+
+    for node in nodes:
+        kind = node.__class__
+        if kind is ast.Attribute:
+            if node.ctx.__class__ is ast.Store:
+                own[node.attr] = None
+                continue
+            of = dotted(node.value) or ""
+            if of.startswith("homeassistant."):
+                add(functions, f"{of}:{node.attr}", node)
+            elif of not in ("self", "cls"):
+                add(attributes, node.attr, node)
+        elif kind is ast.Call:
+            if (
+                isinstance(node.func, ast.Name) and node.func.id in ("getattr", "hasattr")
+                and len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
+            ):  # fmt: skip
+                add(attributes, str(node.args[1].value), node)
+        elif kind in (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef):
+            own[node.name] = None
+        elif kind is ast.AnnAssign and isinstance(node.target, ast.Name):
+            own[node.target.id] = None
+        elif kind is ast.ImportFrom and node.module and not node.level:
+            for one in node.names:
+                add(functions, f"{node.module}:{one.name}", node)
+    return {"own": [*own], "attributes": attributes, "functions": functions}
 
 
 class Names:
@@ -37,36 +77,12 @@ class Names:
         self._attributes: dict[str, list[str]] = defaultdict(list)
         self._functions: dict[str, list[str]] = defaultdict(list)
 
-    def read(self, tree: ast.AST, dotted: Callable[[ast.AST], str | None], file: str) -> None:
-        for node in ast.walk(tree):
-            where = f"{file}:{getattr(node, 'lineno', 0)}"
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                self._own.add(node.name)
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                self._own.add(node.target.id)
-            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                for one in node.names:
-                    self._functions[f"{node.module}:{one.name}"].append(where)
-            elif isinstance(node, ast.Attribute):
-                self._attribute(node, dotted, where)
-            elif (
-                isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id in ("getattr", "hasattr") and len(node.args) > 1
-                and isinstance(node.args[1], ast.Constant)
-            ):  # fmt: skip
-                self._attributes[str(node.args[1].value)].append(where)
-
-    def _attribute(
-        self, node: ast.Attribute, dotted: Callable[[ast.AST], str | None], where: str
-    ) -> None:
-        if isinstance(node.ctx, ast.Store):
-            self._own.add(node.attr)
-            return
-        of = dotted(node.value) or ""
-        if of.startswith("homeassistant."):
-            self._functions[f"{of}:{node.attr}"].append(where)
-        elif of not in ("self", "cls"):
-            self._attributes[node.attr].append(where)
+    def add(self, file: str, read: dict[str, Any]) -> None:
+        self._own.update(read["own"])
+        for to, some in ((self._attributes, read["attributes"]),
+                         (self._functions, read["functions"])):  # fmt: skip
+            for name, lines in some.items():
+                to[name] += [f"{file}:{line}" for line in lines]
 
     def finish(self, add: Callable[[str, str, str], None]) -> None:
         refused = json.loads(REFUSED.read_text("utf-8"))

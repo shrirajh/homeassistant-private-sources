@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import logging
+import os
 import platform
 import re
 import sys
@@ -43,6 +44,9 @@ PYPI: Final = "https://pypi.org/pypi"
 _LARGEST: Final = 40 << 20  # bytes of a package
 _UNPACKED: Final = 200 << 20
 _TIMEOUT: Final = 90.0
+#: How many of these run at a time. Home Assistant is on the same machine and has better to do, so
+#: half of it is left alone, however much there is to read.
+_AT_ONCE: Final = max(1, min(2, (os.cpu_count() or 1) // 2))
 _VERSION: Final = 11  # of what is found; reviews by an older one are made again
 
 #: All that can stand out, with the worst first.
@@ -64,6 +68,10 @@ _OF_PACKAGES: Final = ("files", "flags", "hosts", "devices", "native", "permissi
 _OF_THEIRS: Final = ("files", "hosts", "devices", "permissions", "programs")
 
 
+class _TooLarge(ValueError):
+    """It will be the next time as well."""
+
+
 @dataclass
 class Review:
     found: dict[str, dict[str, list[str]]] = field(default_factory=dict)
@@ -75,6 +83,8 @@ class Review:
     #: Read before it was old enough to be installed. It is read once more by then, for a package
     #: that comes along may have been withdrawn in the meantime.
     early: bool = False
+    #: Only the packages have been looked at so far, and not its own code.
+    unread: bool = False
     #: Of a release archive, which can be replaced under the same name: what was in it.
     content: str | None = None
     at: float = 0.0
@@ -91,7 +101,8 @@ class Review:
 
     @property
     def whole(self) -> bool:
-        return not any(p.problem for p in self.packages)
+        """Whether there is nothing that another try might find."""
+        return not any(p.problem and not p.lasting for p in self.packages)
 
     def of(self, kind: str) -> dict[str, list[str]]:
         return self.found.get(kind, {})
@@ -137,8 +148,8 @@ class Review:
     def dump(self) -> str:
         return json.dumps(
             {"v": _VERSION, "found": self.found, "iot_class": self.iot_class, "exact": self.exact,
-             "packages": [p.as_dict() for p in self.packages], "early": self.early,
-             "content": self.content, "at": self.at}
+             "packages": [p.as_dict() | {"lasting": p.lasting} for p in self.packages],
+             "early": self.early, "unread": self.unread, "content": self.content, "at": self.at}
         )  # fmt: skip
 
     @classmethod
@@ -150,7 +161,7 @@ class Review:
             return None
         packages = [Package.load(p) for p in kept["packages"]]
         return cls(kept["found"], packages, kept["iot_class"], kept["exact"], kept["early"],
-                   kept["content"], kept["at"])  # fmt: skip
+                   kept.get("unread", False), kept["content"], kept["at"])  # fmt: skip
 
 
 def suggest(review: Review) -> dict[str, Any]:
@@ -198,6 +209,7 @@ class Reviewer:
         self._cache = cache / "packages"
         self.sources = Sources(cache)
         self._few = asyncio.Semaphore(2)  # it all goes through memory
+        self._at_once = asyncio.Semaphore(_AT_ONCE)
         self._index = index
         self._session: aiohttp.ClientSession | None = None
 
@@ -209,20 +221,23 @@ class Reviewer:
     async def review(
         self, category: Category, folders: list[Path], before: datetime | None = None, *,
         there: dict[str, str] | None = None, made_of: Callable[[], Awaitable[Path]] | None = None,
-        reading: Reading | None = None,
+        reading: Reading | None = None, keep: str | None = None, bare: bool = False,
     ) -> Review:  # fmt: skip
         """``folders`` hold what would be installed, each a whole integration, card or add-on.
         ``before`` is for the packages that come along: how long they are to have been public. And
         ``there`` are those that Home Assistant has. ``made_of`` gets the whole repository, in which
-        there may be the source of what was compiled. ``reading`` is told how far this is."""
+        there may be the source of what was compiled. ``reading`` is told how far this is. What
+        is found in each file is kept under the name ``keep``, for the next version. ``bare``: only
+        what comes along with it is looked at."""
         if category is Category.THEME:
             return Review()
         if category is Category.ADDON:
             return await asyncio.to_thread(_addon, folders)
-        review, reading = Review(), reading or Reading()
-        reading.doing = "Reading its own code"
-        for folder in folders:
-            found, facts = await _scan(folder, category.value)
+        review, reading = Review(unread=bare), reading or Reading()
+        for folder in () if bare else folders:
+            reading.doing, reading.what = "Reading its own code", "code"
+            kept = self.sources.found(keep, folder.name) if keep else None
+            found, facts = await self._scan(folder, category.value, kept, reading)
             _merge(review.found, found)
             review.facts |= facts
         if review.facts:
@@ -233,6 +248,7 @@ class Reviewer:
             named = [str(r) for m in manifests for r in m.get("requirements") or ()]
             reading.so_far = Review(copy.deepcopy(review.found), iot_class=review.iot_class)
             reading.doing = "Finding out which packages it brings along"
+            reading.done, reading.of, reading.what = 0, 0, "packages"
             review.packages, abouts = await Tree(self._about, before, there).grow(named)
             reading.of = len(review.packages)
 
@@ -280,7 +296,7 @@ class Reviewer:
         where = folders if made_of is None else [await made_of()]
         named: set[str] = set()
         for folder in where:
-            found, sources = await _scan(folder, "native")
+            found, sources = await self._scan(folder, "native")
             named |= sources.keys()
             _merge(review.found, _put_below(found, MADE_OF))
             review.made_of = (folder, named)
@@ -313,6 +329,9 @@ class Reviewer:
             found = _built(found, file)
             if not package.extras:
                 found = _without_extras(found, about["info"].get("requires_dist") or ())
+        except _TooLarge:
+            package.problem, package.lasting = "It is too large to be read", True
+            return {}
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError, KeyError) as err:
             _LOGGER.info("Could not read the package %s: %s", package.name, err)
             package.problem = f"It could not be read ({type(err).__name__})"
@@ -369,23 +388,23 @@ class Reviewer:
         if kept.is_file():
             return json.loads(kept.read_text(encoding="utf-8"))
         if int(file.get("size") or 0) > _LARGEST:
-            raise ValueError("too large")
+            raise _TooLarge
         async with self._ensure_session().get(file["url"]) as answer:
             answer.raise_for_status()
             data = b""
             async for piece in answer.content.iter_chunked(1 << 20):
                 data += piece
                 if len(data) > _LARGEST:
-                    raise ValueError("too large")
+                    raise _TooLarge
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("not the file the index describes")
         with tempfile.TemporaryDirectory(prefix="psm-package-") as folder:
             await asyncio.to_thread(_unpack, data, file["filename"], Path(folder))
             # One that is there as a source only is built where it is installed, by its own code.
             how = "package" if file["filename"].endswith(".whl") else "source"
-            found, facts = await _scan(Path(folder), "native" if only_sources else how)
+            found, facts = await self._scan(Path(folder), "native" if only_sources else how)
             if how == "source" and not only_sources:
-                more, facts = await _scan(Path(folder), "native")
+                more, facts = await self._scan(Path(folder), "native")
                 _merge(found, more)
             if how == "source" and facts:
                 found["made of"] = {"sources": [str(len(facts))]}
@@ -401,6 +420,45 @@ class Reviewer:
         self._cache.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(found), encoding="utf-8")
         return found
+
+    async def _scan(
+        self, folder: Path, category: str, kept: Path | None = None, reading: Reading | None = None
+    ) -> tuple[dict[str, dict[str, list[str]]], dict[str, str]]:
+        """In a process of its own, which may fail without any harm. Answers with what was found,
+        and with what can be told of compiled code, or, for the category ``native``, with its
+        sources. ``kept`` is where it keeps what it has found in each file."""
+        async with self._at_once:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", str(Path(__file__).with_name("scan.py")), str(folder),
+                category, *([str(kept)] if kept is not None else ()),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, env={}, limit=_LARGEST,
+            )  # fmt: skip
+
+            async def listen() -> bytes:
+                """It says how far it is, and in the end what it has found."""
+                last = b""
+                async for line in process.stdout:
+                    last = line
+                    if line.startswith(b'{"done":') and reading is not None:
+                        far = json.loads(line)
+                        reading.done, reading.of = int(far["done"]), int(far["of"])
+                return last
+
+            try:
+                async with asyncio.timeout(_TIMEOUT):
+                    said, trouble = await asyncio.gather(listen(), process.stderr.read())
+                    await process.wait()
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+                return {"unclear": {"could not be read in time": []}}, {}
+        if process.returncode != 0:
+            text = trouble.decode("utf-8", "replace")[-500:]
+            _LOGGER.warning("Reading %s failed: %s", folder, text)
+            return {"unclear": {"could not be read": []}}, {}
+        found = json.loads(said)
+        return found, found.pop("facts")
 
 
 def _drop_own(review: Review) -> None:
@@ -503,7 +561,7 @@ def _unpack(data: bytes, name: str, folder: Path) -> None:
                 return
             total += size
             if total > _UNPACKED:
-                raise ValueError("too large when unpacked")
+                raise _TooLarge
             target = folder.joinpath(*path.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(begins + file.read())
@@ -525,30 +583,6 @@ def _put_below(
 ) -> dict[str, dict[str, list[str]]]:
     return {kind: {name: [f"{folder}/{p}" for p in places] for name, places in things.items()}
             for kind, things in found.items()}  # fmt: skip
-
-
-async def _scan(
-    folder: Path, category: str
-) -> tuple[dict[str, dict[str, list[str]]], dict[str, str]]:
-    """In a process of its own, which may fail without any harm. Answers with what was found, and
-    with what can be told of compiled code, or, for the category ``native``, with its sources."""
-    process = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", str(Path(__file__).with_name("scan.py")), str(folder), category,
-        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE, env={},
-    )  # fmt: skip
-    try:
-        async with asyncio.timeout(_TIMEOUT):
-            said, trouble = await process.communicate()
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        return {"unclear": {"could not be read in time": []}}, {}
-    if process.returncode != 0:
-        _LOGGER.warning("Reading %s failed: %s", folder, trouble.decode("utf-8", "replace")[-500:])
-        return {"unclear": {"could not be read": []}}, {}
-    found = json.loads(said)
-    return found, found.pop("facts")
 
 
 def _merge(into: dict[str, dict[str, list[str]]], found: dict[str, dict[str, list[str]]], *,

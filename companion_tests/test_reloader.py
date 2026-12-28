@@ -8,6 +8,7 @@ skipped elsewhere.
 from __future__ import annotations
 
 import importlib
+import importlib.metadata
 import json
 import shutil
 import sys
@@ -317,6 +318,43 @@ async def test_new_packages_are_there_before_the_old_code_goes(
     assert index.asked == [("made_up_one==1.0", True)], "once, while it still ran"
     assert (await async_get_integration_with_requirements(hass, "demo")).version == "2.0.0"
     assert hass.data["demo"] == "2.0.0"
+
+
+async def test_new_code_is_compiled_before_the_old_code_goes(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch
+) -> None:
+    """Compiling holds up everything else in Home Assistant, so it is done somewhere else."""
+    write_demo(tmp_path, "1.0.0")
+    await add_entry(hass)
+    module, there = (await reloader(hass)).reload, []
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    cache = tmp_path / "custom_components/demo/__pycache__"
+    real = hass.config_entries.async_unload
+
+    async def unload(entry_id: str) -> bool:
+        there.append((hass.data["demo"], {p.name.partition(".")[0] for p in cache.glob("*.pyc")}))
+        return await real(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_unload", unload)
+    write_demo(tmp_path, "2.0.0")
+    await module.async_reload_integration(hass, "demo")
+    assert there == [("1.0.0", {"__init__", "config_flow"})] and hass.data["demo"] == "2.0.0"
+
+    # And if that cannot be done, it is done as ever.
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "not-there"))
+    write_demo(tmp_path, "3.0.0")
+    await module.async_reload_integration(hass, "demo")
+    assert hass.data["demo"] == "3.0.0"
+
+
+async def test_the_packages_that_there_are(hass: HomeAssistant, index: Index) -> None:
+    module = (await reloader(hass)).reload
+    index.put("made_up_one", "1.0")
+    (index.folder / "~ade_up_two-1.0.dist-info").mkdir()  # what is left of one that was removed
+    found = module.installed()
+    assert found["made-up-one"] == "1.0" and not [n for n in found if "ade-up-two" in n]
+    for name in ("aiohttp", "voluptuous", "yarl"):
+        assert found[name] == importlib.metadata.version(name)
 
 
 async def test_if_a_package_cannot_be_had_the_old_code_goes_on(

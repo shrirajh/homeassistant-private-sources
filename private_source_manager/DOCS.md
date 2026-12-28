@@ -50,6 +50,8 @@ What you have written yourself you need not review. Switch on **This is my own e
 - A minimum release age does not hold back its code.
 - **The Python packages that it brings along are not yours**, so those are still read, held to a minimum
   release age if there is one, and shown to you if something about a new one is odd.
+- If it runs inside Home Assistant, an update does not wait for its own code to be read. That happens
+  afterwards, for what its page shows of it.
 
 Switch it off, and it has again what you had allowed it one by one.
 

@@ -6,9 +6,7 @@ others are there."""
 from __future__ import annotations
 
 import contextlib
-import importlib.metadata
 import logging
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,16 +91,9 @@ async def ws_packages(
 ) -> None:
     """The Python packages that Home Assistant has. An extension gets these and no others of them,
     so whoever reads what comes along with one has to know."""
+    from .reload import installed
 
-    def find() -> dict[str, str]:
-        found = {}
-        for one in importlib.metadata.distributions():
-            with contextlib.suppress(KeyError, TypeError):
-                name = re.sub(r"[-_.]+", "-", one.metadata["Name"]).lower()
-                found.setdefault(name, one.version)  # the first one is the one that is imported
-        return found
-
-    connection.send_result(msg["id"], await hass.async_add_executor_job(find))
+    connection.send_result(msg["id"], await hass.async_add_executor_job(installed))
 
 
 def _review() -> dict[str, Any] | None:

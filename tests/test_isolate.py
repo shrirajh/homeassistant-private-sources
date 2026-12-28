@@ -211,15 +211,16 @@ class Finds:
         self.packages: list[Package] = []
         self.go_on = asyncio.Event()
         self.go_on.set()
-        self.times = 0
+        self.times, self.bare = 0, []
 
-    async def review(self, *_args, reading=None, **_more) -> Review:
+    async def review(self, *_args, reading=None, bare=False, **_more) -> Review:
         self.times += 1
+        self.bare.append(bare)
         reading = reading or Reading()
         reading.doing, reading.of = "Reading shiny 1.0", 2
         reading.so_far = Review({"permissions": {"mqtt": ["__init__.py:1"]}})
         await self.go_on.wait()
-        return Review(copy.deepcopy(self.found), list(self.packages))
+        return Review(copy.deepcopy(self.found), list(self.packages), unread=bare)
 
     async def read_installed(self, _review, _installed) -> list[str]:
         return []
@@ -297,7 +298,9 @@ async def test_whoever_waits_for_it_to_be_read_sees_how_far_it_is(
     repo = await store.add(source.as_uri())
     finds.go_on.clear()
     first = await store.look_at(repo.id, None, 0.2)
-    assert first.as_dict() == {"doing": "Reading shiny 1.0", "done": 0, "of": 2}
+    assert first.as_dict() == {
+        "doing": "Reading shiny 1.0", "done": 0, "of": 2, "what": "packages",
+    }  # fmt: skip
     assert await store.look_at(repo.id, None, 0.0) is first, "it is read once"
     finds.go_on.set()
     target, review = await store.look_at(repo.id, None, 5)
@@ -312,6 +315,60 @@ async def test_whoever_waits_for_it_to_be_read_sees_how_far_it_is(
     assert reading is not None and "mqtt" in known.of("permissions"), "what was found so far"
     finds.go_on.set()
     assert await store.look(repo.id, {}, 5) == (store.known_review(repo.id), None)
+
+
+async def test_ones_own_inside_home_assistant_does_not_wait_for_its_code_to_be_read(
+    store: RepositoryStore, source: Path, finds: Finds
+) -> None:
+    repo = await store.add(source.as_uri(), own=True, min_age_days=None)
+    store.update_settings(repo.id, isolated=False)
+    target, _ = await store.look_at(repo.id, None, 5, quick=True)
+    assert (await store.install(repo.id, target.sha, quick=True)).files
+    assert finds.bare == [True], "what comes along is looked at, and once"
+    assert store.known_review(repo.id).unread
+
+    # It is read when somebody looks at what is in it, and that is good for the next install.
+    known, _ = await store.look(repo.id, {}, 5)
+    assert finds.bare == [True, False] and not known.unread
+    release(source, "v1.1.0")
+    finds.found = {"flags": {"runs-text": ["a.py:4"]}}
+    await store.install(repo.id, quick=True)
+    assert finds.bare == [True, False, True]
+    # What comes along is no less of a question for that.
+    release(source, "v1.2.0")
+    finds.found = {"flags": {"starts-with-python": ["shiny 1.0: b.pth:1"]}}
+    with pytest.raises(AsksForMore, match=r"shiny 1\.0"):
+        await store.install(repo.id, quick=True)
+
+    # In a process of its own, what it is given goes by what is in its code. And others are read.
+    finds.found = {}
+    store._db.execute("DELETE FROM reviews")
+    store.update_settings(repo.id, isolated=True)
+    await store.look_at(repo.id, None, 5, quick=True)
+    store._db.execute("DELETE FROM reviews")
+    store.update_settings(repo.id, isolated=False)
+    store._db.execute("UPDATE repos SET own = 0")
+    await store.look_at(repo.id, None, 5, quick=True)
+    assert finds.bare[-2:] == [False, False]
+
+
+async def test_what_will_never_be_read_is_not_tried_again(
+    store: RepositoryStore, source: Path, finds: Finds
+) -> None:
+    repo = await store.add(source.as_uri(), min_age_days=None)
+    finds.packages = [Package("huge", "1.0", problem="It is too large to be read", lasting=True)]
+    await store.install(repo.id, access={})
+    now, times = datetime.now(UTC), finds.times
+    store._clock = lambda: now + timedelta(hours=1)
+    await store.look(repo.id, {}, 5)
+    assert finds.times == times
+
+    release(source, "v1.1.0")
+    finds.packages = [Package("huge", "1.0", problem="It could not be read (TimeoutError)")]
+    await store.install(repo.id, access={})
+    store._clock = lambda: now + timedelta(hours=2)
+    await store.look(repo.id, {}, 5)
+    assert finds.times == times + 2, "once, and once more after a while"
 
 
 async def test_what_goes_wrong_while_it_is_read_is_said(

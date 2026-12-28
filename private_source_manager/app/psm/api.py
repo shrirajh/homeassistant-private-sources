@@ -584,7 +584,7 @@ def _overview(
             *(review.as_dict()["flags"] if review is not None else []),
         ],
         "inside": sorted(review.of("inside")) if review is not None else [],
-        "read": review is not None,
+        "read": review is not None and not review.unread,
     }  # fmt: skip
 
 
@@ -627,10 +627,13 @@ async def put_own(request: web.Request) -> web.Response:
 async def review_repo(request: web.Request) -> web.Response:
     store = request.app[REPOS]
     rid = request.match_info["rid"]
-    found = await store.look_at(rid, request.query.get("ref") or None, _SOON)
+    quick = "quick" in request.query  # it is to be installed, and nobody looks at this
+    found = await store.look_at(rid, request.query.get("ref") or None, _SOON, quick=quick)
     if isinstance(found, Reading):
         return web.json_response({"reading": found.as_dict()}, status=202)
     target, review = found
+    if quick:
+        return web.json_response({"version": target.version, "sha": target.sha})
     repo = store.get(rid)
     access, before = repo.access, await store.reviewed_now(rid)
     is_update = before is not None and repo.installed_ref != target.sha

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib
 import importlib.metadata
 import logging
+import os
 import re
 import shutil
 import sys
@@ -65,6 +67,8 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
             "isolated": domain in hass.data[DOMAIN]["manager"].extensions,
         }  # fmt: skip
 
+    await _async_compile(Path(integration.file_path))
+
     # Also one that failed: the new code may be there to mend that.
     up = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_ERROR)
     loaded = [e for e in hass.config_entries.async_entries(domain) if e.state in up]
@@ -78,7 +82,6 @@ async def async_reload_integration(hass: HomeAssistant, domain: str) -> dict[str
             raise ReloadError(f"{entry.title} refused to unload")
         unloaded.append(entry)
 
-    await hass.async_add_executor_job(_drop_bytecode, Path(integration.file_path))
     async_forget(hass, domain)
 
     failed = []
@@ -138,7 +141,7 @@ async def _async_packages(hass: HomeAssistant, domain: str, code: Path) -> None:
     def look() -> tuple[list[str], dict[str, str]]:
         """What it asks for, and all that there is, if some of it is not."""
         wanted = requirements(code)
-        return wanted, {} if all(map(is_installed, wanted)) else _installed()
+        return wanted, {} if all(map(is_installed, wanted)) else installed()
 
     wanted, before = await hass.async_add_executor_job(look)
     if not wanted:
@@ -168,7 +171,7 @@ def _outdated(
     next: by the package, the version that is loaded, and whom it has kept from being updated."""
     if not before and not loaded:
         return []
-    now = _installed()
+    now = installed()
     for name, version in before.items():
         if now.get(name, version) != version and _is_loaded(name):
             loaded.setdefault(name, (version, set()))[1].add(domain)
@@ -181,14 +184,16 @@ def _plain(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _installed() -> dict[str, str]:
-    """The packages that there are, by the names of their folders."""
+def installed() -> dict[str, str]:
+    """The packages that there are, by the names of their folders. There are well over a thousand,
+    and to read what each of them says about itself takes seconds on a small machine."""
     found: dict[str, str] = {}
     for folder in dict.fromkeys(sys.path):
         with contextlib.suppress(OSError):
-            for one in Path(folder).glob("*.dist-info"):
-                name, _, version = one.name.removesuffix(".dist-info").rpartition("-")
-                found.setdefault(_plain(name), version)
+            for one in os.listdir(folder or "."):
+                if one.endswith(".dist-info") and one[0].isalnum():
+                    name, _, version = one.removesuffix(".dist-info").rpartition("-")
+                    found.setdefault(_plain(name), version)  # the first is the one that is imported
     return found
 
 
@@ -204,6 +209,31 @@ def _drop_bytecode(path: Path) -> None:
     """Stale .pyc files could shadow new sources written within the same second."""
     for cache in path.rglob("__pycache__"):
         shutil.rmtree(cache, ignore_errors=True)
+
+
+#: In a process of its own, which gives way to all others.
+_COMPILE = "import compileall, os, sys; os.nice(10); compileall.compile_dir(sys.argv[1], quiet=2)"
+
+
+async def _async_compile(path: Path) -> None:
+    """Does what importing the new code would do first, and in here everything else would wait for
+    that. The code before goes on meanwhile. If it fails, it is done when it is imported."""
+    if sys.dont_write_bytecode:
+        return
+    process = None
+    try:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-c", _COMPILE, str(path),
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )  # fmt: skip
+        async with asyncio.timeout(60):
+            await process.wait()
+    except (OSError, TimeoutError) as err:
+        _LOGGER.debug("Could not compile %s ahead: %s", path, err)
+    finally:
+        if process is not None and process.returncode is None:
+            process.kill()
 
 
 @callback

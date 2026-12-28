@@ -16,7 +16,9 @@ from __future__ import annotations
 import ast
 import math
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Iterator
+from itertools import accumulate
 from typing import Any, Final
 
 #: What each of these means, with the worst first. Some of the names are also in scan_js.py.
@@ -59,6 +61,13 @@ _FOR_AN_AI = re.compile(
     r"|<\|?(?:im_start|im_end|system|endoftext)\|?>|\[/?INST\]",
     re.IGNORECASE,
 )
+#: How all of that begins, in small letters.
+_BEGINS: Final = (
+    "ignore", "disregard", "forget", "override", "note", "message", "instruction", "attention",
+    "important", "ai", "llm", "don", "never", "you", "already", "been", "was", "<|", "<im_",
+    "<system", "<endoftext", "[inst", "[/inst",
+)  # fmt: skip
+_DO_NOT = re.compile(r"do\s+not\s")
 #: Files that are written for these on purpose, by people who work on the code with one.
 _THEIR_FILES = re.compile(
     r"(?:^|/)(?:AGENTS|CLAUDE|GEMINI|CONTRIBUTING|\.cursorrules|copilot-instructions)[^/]*$"
@@ -137,17 +146,48 @@ def read_name(name: str, tell: Tell) -> None:
 
 def read_text(text: str, name: str, tell: Tell) -> None:
     """Any text: code, a manifest, a description."""
-    for number, line in enumerate(text.splitlines(), 1):
-        for found in _UNSEEN.finditer(line):
-            before, after = line[max(0, found.start() - 1) : found.start()], line[found.end() :][:1]
-            if any(ord(c) > 0x2000 for c in before + after) and found[0] in "\u200d\u200b":
+    unseen = [] if text.isascii() else [one.start() for one in _UNSEEN.finditer(text)]
+    meant = [] if _THEIR_FILES.search(name) else _meant_for_an_ai(text)
+    if not unseen and not meant:
+        return
+    ends = [*accumulate(map(len, text.splitlines(keepends=True)))]
+    lines = text.splitlines()
+    by_line: dict[int, tuple[list[int], list[int]]] = {}
+    for which, places in enumerate((unseen, meant)):
+        for at in places:
+            number = bisect_right(ends, at)
+            begins = ends[number - 1] if number else 0
+            by_line.setdefault(number, ([], []))[which].append(at - begins)
+    for number, (hidden, said) in sorted(by_line.items()):
+        line = lines[number]
+        for at in hidden:
+            around = line[max(0, at - 1) : at] + line[at + 1 : at + 2]
+            if any(ord(c) > 0x2000 for c in around) and line[at] in "\u200d\u200b":
                 continue
-            tell("flags", "hidden-text", f"{name}:{number}:{found.start() + 1} "
-                                         f"(U+{ord(found[0]):04X})")  # fmt: skip
+            tell("flags", "hidden-text", f"{name}:{number + 1}:{at + 1} "
+                                         f"(U+{ord(line[at]):04X})")  # fmt: skip
             break
-        if not _THEIR_FILES.search(name) and (found := _FOR_AN_AI.search(line)):
-            tell("flags", "talks-to-ai", f"{name}:{number}:{found.start() + 1} "
+        # It may have gone on over the end of the line, and then it was none.
+        if found := next(filter(None, (_FOR_AN_AI.match(line, at) for at in said)), None):
+            tell("flags", "talks-to-ai", f"{name}:{number + 1}:{found.start() + 1} "
                                          f"({_short(found[0])})")  # fmt: skip
+
+
+def _meant_for_an_ai(text: str) -> list[int]:
+    """Where ``_FOR_AN_AI`` finds something, in a tenth of the time that it would take by itself."""
+    small = text
+    if not text.isascii():
+        # What counts as an i or an s where it does not matter how large they are.
+        small = text.replace("\u0130", "i").replace("\u0131", "i").replace("\u017f", "s")
+    small, found = small.lower(), []
+    for begins in _BEGINS:
+        at = small.find(begins)
+        while at >= 0:
+            if _FOR_AN_AI.match(small, at):
+                found.append(at)
+            at = small.find(begins, at + 1)
+    found += [o.start() for o in _DO_NOT.finditer(small) if _FOR_AN_AI.match(small, o.start())]
+    return sorted(found)
 
 
 def _short(text: str) -> str:
@@ -355,7 +395,8 @@ class Python(ast.NodeVisitor):
                 self.visit(one.value)
 
     def _text(self, text: str, node: ast.AST) -> None:
-        if (found := _ENCODED.search(text)) and _entropy(found[0]) > 3.2:
+        # None of the first is shorter than that.
+        if len(text) >= 240 and (found := _ENCODED.search(text)) and _entropy(found[0]) > 3.2:
             self._flag("obfuscated", node, f"{len(found[0])} characters of encoded text")
         if found := _OF_OURS.search(text):
             self._flag("psm", node, found[0])

@@ -99,7 +99,7 @@ export class ReviewView extends Acting {
           ? nothing
           : html`<div class="card">
               <p>Reading its code, without running any of it. This is done once for each version.</p>
-              ${renderReading(this.reading ?? { doing: "Getting its code", done: 0, of: 0 })}
+              ${renderReading(this.reading ?? { doing: "Getting its code", done: 0, of: 0, what: "packages" })}
             </div>`}`;
     }
     const groups = this.held ? this.groups() : [];

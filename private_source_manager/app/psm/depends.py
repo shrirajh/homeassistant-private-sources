@@ -50,6 +50,8 @@ class Package:
     pinned: bool = True
     #: Why it was not read.
     problem: str | None = None
+    #: Whether it would be the same another time.
+    lasting: bool = False
     #: Whether it is asked for with parts that are not installed otherwise.
     extras: bool = False
     #: The packages that need it. Empty if the extension itself names it.
@@ -67,7 +69,8 @@ class Package:
     @classmethod
     def load(cls, kept: dict[str, Any]) -> Package:
         return cls(kept["name"], kept["version"], parse(kept["uploaded"]), kept["pinned"],
-                   kept["problem"], by=kept["by"], there=kept["there"])  # fmt: skip
+                   kept["problem"], kept.get("lasting", False), by=kept["by"],
+                   there=kept["there"])  # fmt: skip
 
 
 @dataclass
@@ -202,7 +205,7 @@ class Tree:
 
 
 def _unread(text: str, why: str) -> Package:
-    return Package(text, None, pinned=False, problem=why)
+    return Package(text, None, pinned=False, problem=why, lasting=True)
 
 
 def uploaded(files: list[dict[str, Any]]) -> datetime | None:

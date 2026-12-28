@@ -31,7 +31,7 @@ def sweep(db: Database, cache: Path, targets: Targets) -> None:
     for path in cache.glob("*.git"):
         if path.stem not in repos:
             _remove(path)
-    for path in (cache / "sources/repos").glob("*"):
+    for path in (*(cache / "sources/repos").glob("*"), *(cache / "sources/found").glob("*")):
         if path.name not in repos:
             _remove(path)
     _remove(cache / "ahead")

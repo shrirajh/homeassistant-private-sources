@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from psm.scan_js import FLAGS, read, tokens
+from psm.scan_js import FLAGS, read, split
 
 
 def flags(text: str, name: str = "card.js", **more) -> dict[str, list[str]]:
@@ -101,7 +101,7 @@ def test_a_page_has_scripts_in_it() -> None:
 
 def test_texts_with_holes_and_patterns_do_not_confuse_it() -> None:
     code = "a = `x${ {b: `y${c}z`}.b }w` / 2; d = e ? /[/'\"`]/ : f; g = 'h'"
-    texts = [what for kind, what, _ in tokens(code) if kind == "text"]
+    texts = [one.strip("`'") for one in split(code)[0] if one[0] in "`'"]
     assert texts == ["y\0z", "x\0w", "h"]
 
 
@@ -117,6 +117,12 @@ def test_a_large_one_takes_no_time() -> None:
 )
 def test_nonsense_is_read_to_the_end(bad: str) -> None:
     flags(bad), flags(f"{bad}\neval(x)"), flags(f"<script>{bad}", is_page=True)
+
+
+@pytest.mark.parametrize("word", ["fetch", "x", "`fetch`", "'eval'", "\\u0065val"])
+def test_one_word_is_all_there_is(word: str) -> None:
+    assert flags(word) == {}
+    assert "runs-text" in flags("\\u0065val(x)") and "runs-text" in flags("a.b;ev\\u{61}l(x)")
 
 
 def test_a_program_that_no_browser_can_run_signs_in_to_something_else() -> None:

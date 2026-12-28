@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.24
+
+- **An update of your own extension takes seconds.** If it runs inside Home Assistant, only the packages that
+  it brings along are looked at before it is installed. Its own code is read afterwards, for its page.
+- **Reading code takes a third of the time, and next to none for files that did not change** since the
+  version before. The same is found.
+- **An update leaves Home Assistant alone.** Reading takes two of the processors at the most, so that others
+  are free on a small machine as well. New code is compiled in a process of its own while the old code still runs, and Home
+  Assistant no longer goes through all of its packages for each update.
+- What was read is not read again after ten minutes because one package is too large to be read.
+- The bar moves while an extension's own code is read.
+- Helper 1.4.16, which takes over by itself.
+
 ## 0.6.23
 
 - A list of all devices or entities goes to an extension in a tenth of the time.

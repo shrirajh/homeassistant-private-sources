@@ -75,6 +75,12 @@ def _summarise(stderr: str) -> str:
     return ""
 
 
+def _all_of(archive: Path, dest: Path) -> None:
+    with tarfile.open(archive) as tar:
+        # The data filter rejects absolute paths, traversal and special files.
+        tar.extractall(dest, filter="data")
+
+
 def _files_of(archive: Path, dest: Path) -> None:
     with tarfile.open(archive) as tar:
         tar.extractall(dest, [m for m in tar if m.isfile()], filter="data")
@@ -289,9 +295,7 @@ class Git:
                     ref,
                 ]
             )
-            with tarfile.open(archive) as tar:
-                # The data filter rejects absolute paths, traversal and special files.
-                tar.extractall(dest, filter="data")
+            await asyncio.to_thread(_all_of, archive, dest)
 
     async def scan_host(self, host: str, port: int = 22) -> list[dict[str, str]]:
         out = await self._text(["ssh-keyscan", "-p", str(port), "-T", "10", host])

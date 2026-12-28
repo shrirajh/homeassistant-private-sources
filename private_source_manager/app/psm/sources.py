@@ -68,6 +68,10 @@ class Sources:
     def _of_package(self, label: str) -> Path:
         return self._folder / "packages" / _name(label)
 
+    def found(self, repo_id: str, folder: str) -> Path:
+        """Where the reader keeps what it has found in each file. See scan.py."""
+        return self._folder / "found" / _name(repo_id) / f"{_name(folder)}.json"
+
     def keep(
         self, repo_id: str, sha: str, folders: list[Path], also: Collection[str],
         facts: dict[str, str] | None = None, made_of: tuple[Path, set[str]] | None = None,
@@ -106,7 +110,8 @@ class Sources:
                 shutil.rmtree(old, ignore_errors=True)
 
     def forget(self, repo_id: str) -> None:
-        shutil.rmtree(self._folder / "repos" / _name(repo_id), ignore_errors=True)
+        for kind in ("repos", "found"):
+            shutil.rmtree(self._folder / kind / _name(repo_id), ignore_errors=True)
 
     def read(self, repo_id: str, sha: str, place: Place) -> str | None:
         folder = self._of_package(place.package) if place.package else self._at(repo_id, sha)

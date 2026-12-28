@@ -14,9 +14,11 @@ if TYPE_CHECKING:
 @dataclass
 class Reading:
     doing: str = "Getting its code"
-    #: Of the packages that come along: how many there are, and how many have been read.
+    #: How much there is, and how much has been read: of the packages that come along, or of
+    #: ``its own code``.
     done: int = 0
     of: int = 0
+    what: str = "packages"
     #: What was found so far, or None if that is nothing yet.
     so_far: Review | None = None
     task: asyncio.Task[Any] | None = field(default=None, repr=False)
@@ -27,4 +29,4 @@ class Reading:
         return self.task is not None and self.task.done()
 
     def as_dict(self) -> dict[str, Any]:
-        return {"doing": self.doing, "done": self.done, "of": self.of}
+        return {"doing": self.doing, "done": self.done, "of": self.of, "what": self.what}

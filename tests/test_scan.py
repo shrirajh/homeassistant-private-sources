@@ -14,9 +14,11 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
+from psm import scan
 from psm.access import PERMISSIONS, allows_host, check_access
 from psm.content import Category
 from psm.permissions import asks_for_more, wants
+from psm.reading import Reading
 from psm.review import Review, Reviewer, suggest
 from psm.scan import BUILDING_BLOCKS, address
 
@@ -348,12 +350,14 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
         asked.append(request.path)
         if name == "gone":
             raise web.HTTPNotFound
-        digest = hashlib.sha256(good).hexdigest() if name != "forged" else "0" * 64
+        odd = {"forged": "0" * 64, "huge": "1" * 64}
+        digest = odd.get(name) or hashlib.sha256(good).hexdigest()
         return web.json_response(
             {"info": {"version": "2.0", "requires_dist": [
                 "hidapi; extra == 'other'"]}, "urls": [
                 {"filename": f"{name}-1.0-py3-none-any.whl", "digests": {"sha256": digest},
-                 "url": str(request.url.with_path(f"/file/{name}")), "size": len(good),
+                 "url": str(request.url.with_path(f"/file/{name}")),
+                 "size": len(good) if name != "huge" else 1 << 30,
                  "upload_time_iso_8601": "2026-01-02T03:04:05Z", "yanked": False}]}
         )  # fmt: skip
 
@@ -374,6 +378,7 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
     try:
         write(folder, "", requirements=[
             "vendorlib==1.0", "loose>=1", "gone==1", "forged==1", "git+https://x.net/y.git",
+            "huge==1",
         ])  # fmt: skip
         review = await read(folder, reviewer)
         told = {p.name: (p.version, p.pinned, p.problem) for p in review.packages}
@@ -381,6 +386,9 @@ async def test_its_packages_are_read_as_well(folder: Path, tmp_path: Path) -> No
         assert told["loose"] == ("2.0", False, None), "whatever is the latest today"
         assert "ClientResponseError" in told["gone"][2] and "ValueError" in told["forged"][2]
         assert "package index" in told["git+https://x.net/y.git"][2]
+        assert "too large" in told["huge"][2]
+        assert {p.name for p in review.packages if p.lasting} == {"huge", "git+https://x.net/y.git"}
+        assert not review.whole, "the others may be there the next time"
         assert review.packages[0].uploaded.isoformat() == "2026-01-02T03:04:05+00:00"
         assert review.of("hosts")["api.vendor.net"][0] == "vendorlib 1.0: vendorlib/api.py:2"
         assert set(review.of("devices")) == {"serial"}, "nobody has asked for the other part"
@@ -565,3 +573,65 @@ async def test_files_of_others_are_known_beforehand(folder: Path) -> None:
     suggested = {w.name: w.as_dict()["suggested"] for w in wants(review)}
     assert suggested["file:.cloud/remote_fullchain.pem"] == "deny"
     assert suggested["file:known_devices.yaml"] == "allow"
+
+
+def test_a_file_that_did_not_change_is_not_read_again(folder, tmp_path, monkeypatch) -> None:
+    kept, real, seen = tmp_path / "found/demo.json", scan.read_code, []
+    monkeypatch.setattr(scan, "read_code", lambda data, name, *more, **how: (
+        seen.append(name), real(data, name, *more, **how))[1])  # fmt: skip
+
+    def look(kept: Path | None = kept) -> tuple[list[str], dict]:
+        findings, told = scan.Findings(), []
+        seen.clear()
+        scan.read_python(folder, findings, kept=kept, tell=lambda n, of: told.append(n / of))
+        assert told and told == sorted(told) and told[-1] <= 1
+        return [*seen], findings.found
+
+    write(folder, "import serial\nhass.http.async_register_static_paths(x)\nhass.async_run_job(1)")
+    write(folder, "import usb\nURL = 'https://api.vendor.net'", "port.py")
+    (folder / "card.js").write_text("eval(x)")
+    names, first = look()
+    assert names == ["__init__.py", "port.py"] and set(first["devices"]) == {"serial", "usb"}
+    assert "runs-text" in first["flags"] and "pages" in first["permissions"]
+    assert look() == ([], first), "and the same is found"
+
+    write(folder, "import hid", "port.py")
+    names, now = look()
+    assert names == ["port.py"] and "hosts" not in now and now == look(None)[1]
+
+    # What the manifest says matters to what is found, and so does what reads it.
+    write(folder, "import hid", "port.py", dependencies=["mqtt"])
+    assert look()[0] == ["__init__.py", "port.py"] and look()[0] == []
+    kept.write_text("[1")
+    assert look()[0] == ["__init__.py", "port.py"] and look()[0] == []
+
+
+async def test_it_says_how_far_it_is(folder: Path, tmp_path: Path) -> None:
+    for n in range(30):
+        write(folder, f"VALUE = {n}", f"part{n}.py")
+    reviewer, reading = Reviewer(tmp_path / "cache"), Reading()
+    kept = reviewer.sources.found("one", "demo")
+    await reviewer._scan(folder, "integration", kept, reading)
+    assert 0 < reading.done <= reading.of and kept.is_file()
+    reviewer.sources.forget("one")
+    assert not kept.exists()
+    review = await reviewer.review(Category.INTEGRATION, [folder], reading=reading, bare=True)
+    assert review.unread and not review.found and Review.load(review.dump()).unread
+
+
+@pytest.mark.parametrize(
+    ("code", "host"),
+    [
+        ("A = 'wss://api.vendor.net/x'", "api.vendor.net"),
+        ("A = 'see:https://api.vendor.net'", "api.vendor.net"),
+        ("A = 'xhttps://api.vendor.net'", None),
+        ("A = 'HTTPS://GitHub.com/o/r'", None),
+        ("A = 'https://github.com/o/r/releases/download/x'", "github.com"),
+        ("A = 'https://www.gitlab.com/o/r/issues,https://api.vendor.net'", None),
+        ("A = 'mqtt://a.vendor.net,mqtt://b.vendor.net'", "b.vendor.net"),
+    ],
+)
+async def test_which_addresses_count(folder: Path, code: str, host: str | None) -> None:
+    write(folder, code)
+    hosts = (await read(folder)).of("hosts")
+    assert (host in hosts) if host else not hosts
