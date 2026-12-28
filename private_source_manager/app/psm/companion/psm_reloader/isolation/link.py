@@ -107,6 +107,8 @@ _SPIN: Final = 0.00005
 _OFTEN: Final = 20
 #: What may go along with an object as it is.
 _SIMPLE: Final = (str, int, float, bool, bytes)
+#: These go over as they are, whatever is in them.
+_AS_IT_IS: Final = frozenset({str, float, bool, bytes, type(None)})
 _ALWAYS: Final = frozenset({"user", "data", "options"})
 
 _SPECIALS: Final = (
@@ -292,6 +294,11 @@ class Policy:
 
         if not within(self._modules) or within(self._without):
             raise PermissionError(f"This extension has no permission for the module {name}")
+
+    def alike(self, owner: Any) -> bool:
+        """Whether ``attribute`` says the same of every other one of this class, as long as all of
+        them have the same attributes."""
+        return False
 
     def touch(self, owner: Any) -> None:
         """Before something is done with an object itself: called, looked into, gone through."""
@@ -791,6 +798,8 @@ class Link:
         #: Of our classes, what never changes and goes along with an object, and the methods that
         #: nobody waits for because they return nothing.
         self._facts: dict[type, tuple[str, ...]] = {}
+        #: Those of which all that is listed there may be told, whichever one it is.
+        self._settled: set[type] = set()
         self._one_way: dict[type, frozenset[str]] = {}
         #: Methods of theirs that are done over here, by where the class is and what it is called.
         self.here: dict[tuple[str, str], dict[str, Callable]] = {}
@@ -855,10 +864,21 @@ class Link:
                     about = getattr(kind, "__attrs_props__", None)
                     frozen = getattr(about, "is_frozen", False)
                     names = tuple(a.name for a in given) if frozen else ()
-            self._facts[kind] = names = tuple(n for n in names if not n.startswith("_"))
+            names = tuple(n for n in names if not n.startswith("_"))
+            if names and self._policy.alike(value):
+                # There may be thousands of these, and somebody asks for all of them at once.
+                names = tuple(n for n in names if self._may_be_told(value, n))
+                self._settled.add(kind)
+            self._facts[kind] = names
         if not names:
             return None
-        found = {n: self._shown(value, n) for n in names if self._may_be_told(value, n)}
+        settled = kind in self._settled
+        if settled and not self._sifts:
+            found = {n: getattr(value, n, None) for n in names}
+        else:
+            found = {
+                n: self._shown(value, n) for n in names if settled or self._may_be_told(value, n)
+            }
         return {n: v for n, v in found.items() if v is None or type(v) in _SIMPLE or n in _ALWAYS}
 
     def _shown(self, owner: Any, name: str, missing: Any = None) -> Any:
@@ -1091,8 +1111,11 @@ class Link:
         if self._exports[ref].count > 1:  # they have it, and what goes along with it
             return [_MINE, ref, known, about, None]
         facts = self._facts_of(value)
-        more = [{n: self._box(v) for n, v in facts.items()}] if facts else []
-        return [_MINE, ref, known, about, None, *more]
+        if not facts:
+            return [_MINE, ref, known, about, None]
+        box, as_it_is = self._box, _AS_IT_IS if not self._sifts else ()
+        more = {n: v if type(v) in as_it_is else box(v) for n, v in facts.items()}
+        return [_MINE, ref, known, about, None, more]
 
     def _describe(self, kind: type) -> list:
         methods = {}

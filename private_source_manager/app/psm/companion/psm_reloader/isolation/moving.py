@@ -134,7 +134,7 @@ async def async_set_up_again(hass: Any, domain: str) -> bool:
 async def async_take(hass: Any, its: Its, *, look: bool = True) -> list[str]:
     """Take all of it away. Answers with what stays until the next restart, if that is wanted."""
     await _bit_by_bit(_stop_what_runs(hass, its))  # or it could add something behind our back
-    _take_addresses(hass, its)
+    await _bit_by_bit(_take_addresses(hass, its))
     await _bit_by_bit(_take_actions(hass, its))
     await _bit_by_bit(_thin(hass.bus._listeners, its))
     await _bit_by_bit(_take_data(hass, its))
@@ -178,7 +178,7 @@ def _take_actions(hass: Any, its: Its) -> Iterator[None]:
                 hass.services.async_remove(domain, name)
 
 
-def _take_addresses(hass: Any, its: Its) -> None:
+def _take_addresses(hass: Any, its: Its) -> Iterator[None]:
     """The first one that was registered for an address answers there, so an old one would do so."""
     if getattr(hass, "http", None) is None:
         return
@@ -194,7 +194,11 @@ def _take_addresses(hass: Any, its: Its) -> None:
             for route in resource
         )  # fmt: skip
 
-    gone = [r for r in router.resources() if is_its(r)]
+    gone = []
+    for resource in router.resources():
+        yield
+        if is_its(resource):
+            gone.append(resource)
     for held in (router._resources, *router._resource_index.values()):
         held[:] = [r for r in held if not any(r is one for one in gone)]
     for name in [n for n, r in router._named_resources.items() if any(r is one for one in gone)]:

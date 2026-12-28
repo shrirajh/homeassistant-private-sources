@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.23
+
+- A list of all devices or entities goes to an extension in a tenth of the time.
+- A version such as `v1.2.0b3` is a prerelease, and comes before `v1.2.0`. Whoever has one installed is
+  offered its release.
+- Helper 1.4.15, which takes over by itself.
+
 ## 0.6.22
 
 - **Home Assistant goes on while an integration moves** into a process of its own or back, and while the

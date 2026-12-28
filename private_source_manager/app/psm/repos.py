@@ -62,10 +62,18 @@ _WHAT_THEN: Final = (
 
 _SCP_LIKE = re.compile(r"^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$")
 _NUMBERS = re.compile(r"\d+")
-_PRERELEASE = re.compile(r"[-+._](alpha|beta|rc|dev|pre|snapshot)", re.IGNORECASE)
 # A tag that names a version (v1.2.3, 2024.11.0) rather than something else that happens to hold
 # digits, such as the "untagged-<hex>" tags draft releases leave behind.
-_VERSION_TAG = re.compile(r"^[vV]?\d")
+_RELEASE = re.compile(r"[vV]?(\d+(?:\.\d+)*)")
+# With something in between (v1.2.0-beta.3) or right after the numbers, as Python's own versions
+# have it (v1.2.0b3).
+_PRERELEASE = re.compile(
+    r"[-+._](?:alpha|beta|rc|dev|pre|snapshot)"
+    r"|^[vV]?\d+(?:\.\d+)+(?:alpha|beta|rc|dev|pre|snapshot|[-._]?[abc]\d{1,3}(?!\w))",
+    re.IGNORECASE,
+)
+# What comes first on the way to a release. Anything else is as good as the last of them.
+_STAGE = re.compile(r"(dev|snapshot)|(a)|(b)", re.IGNORECASE)
 _HEX = re.compile(r"[0-9a-fA-F]{4,40}")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _TRY_AGAIN = 600  # seconds, for a package that could not be read
@@ -162,10 +170,26 @@ def parse_url(url: str) -> tuple[str, str, str]:
 
 def version_key(tag: str) -> tuple:
     """Sort key for tags, newest last. Tags that name a version always sort above tags that do
-    not, so the digits in a hash never outrank a real release."""
-    numbers = [int(n) for n in _NUMBERS.findall(tag.lstrip("vV"))[:4]]
-    padded = (numbers + [0, 0, 0, 0])[:4]
-    return (bool(_VERSION_TAG.match(tag)), padded, 0 if _PRERELEASE.search(tag) else 1, tag)
+    not, so the digits in a hash never outrank a real release. A prerelease comes before the
+    release of the same numbers."""
+    prerelease = _PRERELEASE.search(tag)
+    release = _RELEASE.match(tag)
+    if release is None:
+        return (False, _numbers(tag), 0 if prerelease else 1, 0, [], tag)
+    rest = tag[release.end() :]
+    stage = 0
+    if prerelease:
+        found = _STAGE.match(rest.lstrip("-+._"))
+        stage = (found and found.lastindex) or 4
+    return (True, _numbers(release[1]), 0 if prerelease else 1, stage, _numbers(rest), tag)
+
+
+def _numbers(text: str) -> list[int]:
+    """The numbers in it, where 1.2 is as good as 1.2.0."""
+    numbers = [int(n) for n in _NUMBERS.findall(text)]
+    while numbers and not numbers[-1]:
+        numbers.pop()
+    return numbers
 
 
 def latest_tag(refs: list[Ref], *, allow_prerelease: bool = False) -> str | None:
@@ -551,13 +575,16 @@ class RepositoryStore:
         return await self._git.local_refs(repo_id)
 
     async def ref_ages(self, repo_id: str) -> list[dict[str, object]]:
-        """Every branch and tag, with how long its commit has been public and whether the
-        repository's minimum release age lets it in."""
+        """Every tag, the newest version first, and every branch, with how long its commit has
+        been public and whether the repository's minimum release age lets it in."""
         repo = self.get(repo_id)
         refs = await self._git.local_refs(repo_id)
         book = self._book(repo, refs)
+        tags = sorted(
+            (r for r in refs if r.kind == "tag"), key=lambda r: version_key(r.name), reverse=True
+        )
         rows = []
-        for ref in refs:
+        for ref in (*tags, *(r for r in refs if r.kind != "tag")):
             first_seen = book.first_seen(ref.kind, ref.name, ref.sha)
             published = book.published.get(ref.name) if ref.kind == "tag" else None
             rows.append(

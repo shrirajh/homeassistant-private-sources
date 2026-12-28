@@ -5,7 +5,9 @@ them for it."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
+import socket
 import types
 
 import pytest
@@ -21,7 +23,7 @@ from homeassistant.helpers import entity_registry
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.selector import selector
 from isolation.access import allows
-from isolation.link import CALLS
+from isolation.link import CALLS, Link
 from isolation.objects import Reach, Refusals
 from test_manager import AddOn, add_entry, hass, helper  # noqa: F401
 
@@ -305,6 +307,46 @@ def test_functions_of_others_are_theirs_to_call() -> None:
     for found in (entity_registry.async_load, {}.clear, functools.partial(print)):
         with pytest.raises(PermissionError, match="has no permission"):
             reach.invoke(found, 0)
+
+
+async def test_what_goes_along_with_many_is_looked_up_once() -> None:
+    """Somebody asks for all entities there are, on a small machine. What may be told of one goes
+    for the next one as well, unless it is an integration's settings or an extension's own."""
+
+    @dataclasses.dataclass(frozen=True)
+    class Box:
+        label: str
+        number: int
+        content: str
+        maker: object = None
+
+    Box.__module__, asked = "homeassistant.components.shelf", []
+
+    class Counting(Reach):
+        def attribute(self, owner, name: str, *, change: bool = False) -> None:
+            asked.append(name)
+            super().attribute(owner, name, change=change)
+
+    place = f"{Box.__module__}:{Box.__qualname__}"
+    may = {"shares": {"calls": [f"{place}.label", f"{place}.number", f"{place}.maker"]}}
+    ours, theirs = socket.socketpair()
+    link = Link(
+        ours, host=True, policy=Counting("tryout", may, Refusals()),
+        importable=lambda module: module.startswith("homeassistant."),
+    )  # fmt: skip
+    boxes = [Box(f"Box {n}", n, "secret", object()) for n in range(300)]
+    try:
+        _, *sent = link._copy(boxes)
+    finally:
+        link.close("The test is over")
+        theirs.close()
+    assert [frame[5] for frame in sent] == [{"label": f"Box {n}", "number": n} for n in range(300)]
+    assert sorted(asked) == ["content", "label", "maker", "number"]
+
+    reach = Reach("tryout", {}, Refusals())
+    assert reach.alike(boxes[0])
+    assert not reach.alike(object.__new__(ConfigEntry))
+    assert not reach.alike(an_object("homeassistant.helpers.entity", _psm_extension=None))
 
 
 def test_what_may_be_put_in_a_field_can_be_handed_on() -> None:

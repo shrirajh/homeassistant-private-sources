@@ -120,15 +120,46 @@ def test_latest_tag_prefers_stable() -> None:
     assert latest_tag(refs, allow_prerelease=True) == "v2.0.0-rc1"
 
 
+def test_a_prerelease_comes_before_its_release() -> None:
+    in_order = [
+        "v3.1.2",
+        "v3.2.0.dev3",
+        "v3.2.0a2",
+        "v3.2.0b4",
+        "v3.2.0b10",
+        "v3.2.0-rc1",
+        "v3.2.0",
+        "v3.2.0-1",
+        "v3.2.1-beta.2",
+        "v3.2.1",
+        "v3.10.0rc1",
+    ]
+    assert sorted(reversed(in_order), key=version_key) == in_order
+
+
+@pytest.mark.parametrize("name", ["v2.0.0b3", "2.0.0rc1", "2.0.0-b1", "2.0a1", "v2.0.0.dev1"])
+def test_a_prerelease_without_anything_in_between(name: str) -> None:
+    refs = [Ref("v1.0.0", "tag", "a" * 40), Ref(name, "tag", "b" * 40)]
+    assert latest_tag(refs) == "v1.0.0"
+    assert latest_tag(refs, allow_prerelease=True) == name
+
+
+@pytest.mark.parametrize(
+    "name", ["v2.0.0", "2.0.0-1", "2.0.0-a1b2c3d", "2.0.0+b12", "2.0.0-hotfix"]
+)
+def test_what_only_looks_like_a_prerelease(name: str) -> None:
+    assert latest_tag([Ref("v1.0.0", "tag", "a" * 40), Ref(name, "tag", "b" * 40)]) == name
+
+
 def test_latest_tag_ignores_tags_that_are_not_versions() -> None:
     # draft releases leave "untagged-<hex>" tags whose digits would otherwise outrank everything
     refs = [
-        Ref("v5.15.7", "tag", "a" * 40),
+        Ref("v2.12.3", "tag", "a" * 40),
         Ref("untagged-5e1f09ab37c2d4e8a611", "tag", "b" * 40),
-        Ref("v5.4.1", "tag", "c" * 40),
+        Ref("v2.3.1", "tag", "c" * 40),
         Ref("untagged-a07c3e91d2b45f68c903", "tag", "c" * 40),
     ]
-    assert latest_tag(refs) == "v5.15.7"
+    assert latest_tag(refs) == "v2.12.3"
     assert max(["untagged-81b2c4d6e0f3a5978c12", "2024.11.0"], key=version_key) == "2024.11.0"
     # with nothing that looks like a version, the other tags still order among themselves
     assert (
@@ -518,6 +549,34 @@ async def test_an_installed_prerelease_is_not_offered_an_older_release(
     after = store.get(repo.id)
     assert after.installed_version == "v2.0.0-rc1"
     assert after.update_available is False
+
+
+async def test_versions_are_listed_from_the_newest(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    for version in ("1.10.0", "2.0.0", "2.0.0b4", "1.2.0", "2.0.0b11"):
+        _release(integration_repo, version)
+    repo = await store.add(integration_repo.as_uri())
+
+    rows = await store.ref_ages(repo.id)
+
+    tags = ["v2.0.0", "v2.0.0b11", "v2.0.0b4", "v1.10.0", "v1.2.0", "v1.0.0"]
+    assert [r["name"] for r in rows if r["kind"] == "tag"] == tags
+    assert [r["kind"] for r in rows][len(tags) :] == ["branch"]
+
+
+async def test_an_installed_prerelease_is_offered_its_release(
+    store: RepositoryStore, integration_repo: Path
+) -> None:
+    _release(integration_repo, "2.0.0b4")
+    repo = await store.add(integration_repo.as_uri())
+    await store.install(repo.id, ref="v2.0.0b4")
+    _release(integration_repo, "2.0.0")
+
+    refreshed = await store.refresh(repo.id)
+
+    assert refreshed.available_version == "v2.0.0"
+    assert refreshed.update_available is True
 
 
 async def test_a_second_tag_on_the_installed_commit_is_not_an_update(

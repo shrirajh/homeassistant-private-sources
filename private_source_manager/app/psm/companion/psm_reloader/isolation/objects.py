@@ -386,6 +386,10 @@ class Reach(Policy):
         if is_remote(owner):
             raise self.refuse("what is in the process of another extension")
 
+    def alike(self, owner: Any) -> bool:
+        # The settings of an integration are somebody's, and so is what is there for an extension.
+        return not isinstance(owner, ConfigEntry) and not hasattr(owner, "_psm_extension")
+
     def attribute(self, owner: Any, name: str, *, change: bool = False) -> None:
         try:
             super().attribute(owner, name, change=change)

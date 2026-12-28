@@ -18,24 +18,11 @@ function heldBack(repo: Repo, ref: GitRef): boolean {
   return !!repo.min_age_days && ref.eligible === false && !ref.exempt;
 }
 
-/** Sort key for a tag, as the add-on ranks them: version tags above anything else (such as the
- *  "untagged-<hex>" tags draft releases leave), then by number, a prerelease below its release. */
-function tagKey(name: string): number[] {
-  const numbers = (name.replace(/^[vV]+/, "").match(/\d+/g) ?? []).slice(0, 4).map(Number);
-  while (numbers.length < 4) numbers.push(0);
-  const pre = /[-+._](alpha|beta|rc|dev|pre|snapshot)/i.test(name) ? 0 : 1;
-  return [/^[vV]?\d/.test(name) ? 1 : 0, ...numbers, pre];
-}
-
-/** Tags first, newest version on top (they are what gets installed), then branches, most recent first. */
+/** Tags first, in the order of the add-on (the newest version on top), as they are what gets installed.
+ *  Then branches, most recent first. */
 function refOrder(a: GitRef, b: GitRef): number {
   if (a.kind !== b.kind) return a.kind === "tag" ? -1 : 1;
-  if (a.kind === "tag") {
-    const ka = tagKey(a.name);
-    const kb = tagKey(b.name);
-    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i];
-    return b.name.localeCompare(a.name);
-  }
+  if (a.kind === "tag") return 0;
   return (b.since ?? b.first_seen ?? "").localeCompare(a.since ?? a.first_seen ?? "");
 }
 

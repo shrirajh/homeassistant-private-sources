@@ -331,6 +331,9 @@ async def test_the_others_have_their_turn(hass, add_on, site, monkeypatch) -> No
     entry = await add_entry(hass)
     shelf = hass.data["shelf"] = {n: Kept(n) for n in range(500)}
     heard = hass.data["shelf_listeners"] = [lambda: None for _ in range(500)]
+    addresses = hass.http.app.router
+    for n in range(500):
+        addresses.add_get(f"/shelf/{n}", lambda request: None)
     moving = sys.modules["custom_components.psm_reloader.isolation.moving"]
     monkeypatch.setattr(moving, "_A_TURN", 0)
     turns, going_on = 0, True
@@ -349,6 +352,7 @@ async def test_the_others_have_their_turn(hass, add_on, site, monkeypatch) -> No
     done = await helper().async_reload_integration(hass, "tryout")
     going_on = False
     assert done["isolated"] and entry.state is ConfigEntryState.LOADED
-    assert turns > 1000, "one after each thing that it looks at"
+    assert turns > 1500, "one after each thing that it looks at"
     assert len(heard) == 500 + turns and f"new {turns}" in shelf
+    assert sum(r.canonical.startswith("/shelf/") for r in addresses.resources()) == 500
     assert await everything(hass, site, None) == {"version": "2.0.0", "inside": False}
