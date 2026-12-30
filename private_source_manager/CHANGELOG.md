@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.25
+
+- **An integration in a process of its own starts while states change**, as they do when Home Assistant
+  starts. It could fail with a `KeyError` and a number then, and was not running until it was reloaded.
+- What Home Assistant calls once and has no use for afterwards, such as a timer, is called also if the
+  integration is busy at that moment. The log had `Error in a callback` instead.
+- Helper 1.4.17, which takes over by itself.
+
 ## 0.6.24
 
 - **An update of your own extension takes seconds.** If it runs inside Home Assistant, only the packages that

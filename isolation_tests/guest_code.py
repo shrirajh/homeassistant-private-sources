@@ -432,6 +432,33 @@ def about_an_enumeration(member, mixed, plain):
     return found, member, mixed
 
 
+def name_of(member, _more):
+    return member.name
+
+
+def exported(name):
+    """How many of that name the other side still has a hold of."""
+    return sum(getattr(e.value, "__name__", "") == name for e in link._exports.values())
+
+
+def is_busy(world):
+    """It is told something and let go of, while this goes on asking without letting anything run."""
+    told = []
+    world.answer(told.append)
+    for _ in range(20):
+        world.held_by_us = len(world)
+        time.sleep(0.01)
+    return lambda: list(told)
+
+
+def hears_news(world):
+    """Stands still for the host, which has more to say meanwhile than the answer."""
+    found, told = [], []
+    link.news["noted"] = lambda *what: found.append(what)
+    world.answer(told.append)
+    return found, lambda: list(told)
+
+
 class Chained(UserDict):
     """Goes through what is in another one, as Home Assistant's variables for scripts do."""
 

@@ -237,6 +237,59 @@ async def test_an_enumeration_does_not_bring_its_module_along(guest) -> None:
     assert member_again is member and mixed_again is BinarySensorDeviceClass.MOTION
 
 
+class Telling(World):
+    """Tells of something new for the first time with a call, which has to wait until the guest does
+    not stand still any more, and then with news, which do not."""
+
+    def __init__(self, link: Link, what) -> None:
+        super().__init__()
+        self.link, self.what = link, what
+
+    def answer(self, note):
+        self.link.tell(note, self.what)
+        self.link.tell_news("noted", self.what)
+
+
+@pytest.mark.parametrize("kind", ["enumeration", "object"])
+async def test_news_may_have_in_them_what_a_call_before_them_was_the_first_to_have(
+    guest, kind: str
+) -> None:
+    what = Child(None)
+    if kind == "enumeration":
+        what = pytest.importorskip("homeassistant.const").EntityCategory.CONFIG
+    it = guest()
+    found, told = await it("hears_news", Telling(it.link, what))
+    assert list(found) == [(what,)]
+    await until(lambda: told() == [what])
+    assert not it.lost
+
+
+class Once(World):
+    """Calls something one time and has no use for it any more, as a timer does."""
+
+    def __init__(self, link: Link) -> None:
+        super().__init__()
+        self.link = link
+
+    def answer(self, note):
+        self.link.tell(note, "it is time")
+
+
+async def test_what_is_called_once_and_let_go_is_called(guest) -> None:
+    it = guest()
+    told = await it("is_busy", Once(it.link))
+    await until(lambda: told() == ["it is time"])
+    exports = await it.link.fetch_async("guest_code", "exported")
+    await until(lambda: not exports("append"))
+
+
+async def test_what_could_not_be_sent_is_not_taken_for_known(guest) -> None:
+    it, new = guest(), pytest.importorskip("homeassistant.const").EntityCategory.CONFIG
+    with pytest.raises(UnicodeEncodeError):
+        await it("name_of", new, "\ud800")
+    assert await it("name_of", new, "") == "CONFIG"
+
+
 async def test_other_threads_of_the_guest_may_ask_too(guest) -> None:
     assert await guest()("from_a_thread", World()) == (1, 2)
 

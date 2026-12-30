@@ -94,7 +94,7 @@ class RemoteError(Exception):
 ) = range(20)
 
 # Frames: [kind, id, chain, ...]
-_CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG, _NEWS = range(10)
+_CALL, _ACALL, _POST, _OK, _FAIL, _CANCEL, _RELEASE, _PING, _PONG, _NEWS, _MEANS = range(11)
 
 # What is asked of an object.
 _GET, _SET_, _DEL, _INVOKE, _INVOKE_MEMBER, _SPECIAL, _IMPORT, _CONTENTS, _WHOLE = range(9)
@@ -756,8 +756,12 @@ class Link:
         self._piece = memoryview(bytearray(1 << 18))
         self._packer = msgpack.Packer(autoreset=True)
         self._out = bytearray()
+        #: What the numbers mean that the next message may have in it. It goes out before that.
+        self._ahead = bytearray()
         self._writing = False
         self._frames: deque[list] = deque()
+        #: What they have let go of while we stood still. A call that was put off may be for it.
+        self._let_go: list[list] = []
         self._draining = False
         self._waiting: dict[int, Any] = {}
         self._tasks: dict[int, asyncio.Task] = {}
@@ -769,7 +773,8 @@ class Link:
         self._imports: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         self._received: dict[int, int] = {}
         self._dead: deque[tuple[int, int]] = deque()
-        self._types: dict[int, type] = {}
+        #: What the numbers of their classes mean: the description, and once it is needed, a class.
+        self._types: dict[int, Any] = {}
         self._told: dict[type, int] = {}
         #: The same for enumerations.
         self._enums: dict[int, list] = {}
@@ -941,10 +946,9 @@ class Link:
         if isinstance(value, enum.Enum) and self._shared(kind):
             # Several flags together, or none, have no name.
             which = value.value if isinstance(value, enum.Flag) else value.name
-            if (known := self._told_enums.get(kind)) is not None:
-                return [_ENUM, known, which]
-            known = self._told_enums[kind] = len(self._told_enums) + 1
-            return [_ENUM, known, which, _about_enum(kind)]
+            if (known := self._told_enums.get(kind)) is None:
+                known = self._explain(_ENUM, self._told_enums, kind, _about_enum(kind))
+            return [_ENUM, known, which]
         if kind is frozenset:
             return [_FROZENSET, *map(self._box, value)]
         if kind is types.MappingProxyType:  # only to be read, and so is what is in it
@@ -1103,19 +1107,26 @@ class Link:
             more = [self._copied(hung)] if hung and not isinstance(value, functools.partial) else []
             return [_MINE, ref, 0, _kind_of(value), name, *more]
         kind = type(value)
-        about = None
-        known = self._told.get(kind)
-        if known is None:
-            known = self._told[kind] = len(self._told) + 1
-            about = self._describe(kind)
+        if (known := self._told.get(kind)) is None:
+            known = self._explain(_MINE, self._told, kind, self._describe(kind))
         if self._exports[ref].count > 1:  # they have it, and what goes along with it
-            return [_MINE, ref, known, about, None]
+            return [_MINE, ref, known, None, None]
         facts = self._facts_of(value)
         if not facts:
-            return [_MINE, ref, known, about, None]
+            return [_MINE, ref, known, None, None]
         box, as_it_is = self._box, _AS_IT_IS if not self._sifts else ()
         more = {n: v if type(v) in as_it_is else box(v) for n, v in facts.items()}
-        return [_MINE, ref, known, about, None, more]
+        return [_MINE, ref, known, None, None, more]
+
+    def _explain(self, what: int, told: dict[type, int], kind: type, about: list) -> int:
+        """The number that a class goes by from now on.
+
+        What it means is a message of its own, and not a part of the one that is being made. That
+        may never be sent, and over there it may have to wait while later ones do not."""
+        known = len(told) + 1
+        self._ahead += self._packed([_MEANS, what, known, about])
+        told[kind] = known
+        return known
 
     def _describe(self, kind: type) -> list:
         methods = {}
@@ -1186,12 +1197,10 @@ class Link:
     def _import(self, ref: int, kind: int, about: Any, name: str | None, hung: Any = None) -> Any:
         found = self._imports.get(ref)
         self._received[ref] = self._received.get(ref, 0) + 1
-        if kind and about is not None:
-            self._types[kind] = self._proxy_class(about)
         if found is not None:
             return found
         if kind:
-            made = object.__new__(self._types[kind])
+            made = object.__new__(self._class_of(kind))
             object.__setattr__(made, "_psm_link", self)
             object.__setattr__(made, "_psm_id", ref)
             if hung:
@@ -1204,6 +1213,12 @@ class Link:
         self._imports[ref] = made
         weakref.finalize(made, self._forget, ref).atexit = False
         return made
+
+    def _class_of(self, number: int) -> type:
+        found = self._types[number]
+        if type(found) is list:
+            found = self._types[number] = self._proxy_class(found)
+        return found
 
     def _forget(self, ref: int) -> None:
         """A proxy is gone. May run in any thread and at any moment, so it only makes a note."""
@@ -1234,8 +1249,6 @@ class Link:
                 method = self._policy.value(getattr(owner, rest[1]))
                 return self._policy.handed(owner, rest[1], method)
             case 8:
-                if len(rest) > 2:
-                    self._enums[rest[0]] = rest[2]
                 module, name, *members = self._enums[rest[0]]
                 if members and not self._host and module not in sys.modules:
                     cls = _enum_like(module, name, *members)
@@ -1570,7 +1583,7 @@ class Link:
                     if frame[0] == _CALL and (self._host or frame[2] == chain):
                         self._serve(frame)
                     elif frame[0] == _RELEASE:
-                        self._released(frame)
+                        self._let_go.append(frame)
                     elif frame[0] == _NEWS:
                         self._hear(frame)
                     else:
@@ -1591,7 +1604,7 @@ class Link:
                     self._read()
         finally:
             self._frames.extendleft(reversed(put_off))
-            if self._frames:
+            if self._frames or self._let_go:
                 # Those, or what came in the same piece as the answer. The socket will not say
                 # again that there is something.
                 self._drain_soon()
@@ -1630,6 +1643,9 @@ class Link:
         Everybody else on this loop gets at least as long as the guest just had. One that asks
         without end slows itself down, and not the house."""
         self._draining = False
+        if self._let_go:  # after all that was put off, which is here again
+            self._frames.extend(self._let_go)
+            self._let_go.clear()
         began = time.monotonic()
         while (self._frames or (self._streak > 1 and self._look())) and not self.closed:
             # Before each, whether it was here already or is one that we have waited for: a guest
@@ -1965,9 +1981,16 @@ class Link:
     def _send(self, frame: list) -> None:
         if self.closed:
             return
-        data = self._packer.pack(frame)
-        self._out += struct.pack("<I", len(data)) + data
+        data = self._packed(frame)
+        if self._ahead:
+            self._out += self._ahead
+            self._ahead.clear()
+        self._out += data
         self._write()
+
+    def _packed(self, frame: list) -> bytes:
+        data = self._packer.pack(frame)
+        return struct.pack("<I", len(data)) + data
 
     def _write(self) -> None:
         while self._out:
@@ -2013,10 +2036,14 @@ class Link:
             try:
                 with memoryview(self._in) as all_of_it:
                     frame = msgpack.unpackb(all_of_it[at + 4 : at + 4 + size], strict_map_key=False)
-            except (ValueError, TypeError) as err:
+                if frame[0] == _MEANS:  # known before anything that comes after it
+                    _, what, number, about = frame
+                    {_ENUM: self._enums, _MINE: self._types}[what][number] = about
+                else:
+                    self._frames.append(frame)
+            except (ValueError, TypeError, LookupError) as err:
                 self.close(f"Nonsense from the other process: {err!r}")
                 return
-            self._frames.append(frame)
             at += 4 + size
         del self._in[:at]
 
@@ -2043,6 +2070,7 @@ class Link:
         for task in list(self._tasks.values()):
             task.cancel()
         self._frames.clear()
+        self._let_go.clear()
         self._exports.clear()
         self._exported.clear()
         if self._on_lost is not None:

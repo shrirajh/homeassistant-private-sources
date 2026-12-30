@@ -163,3 +163,40 @@ async def test_it_says_itself_what_it_wants_to_hear_of(hass, tmp_path) -> None: 
         "said": [lamp] * 3 + [other] * 3,
     }, "and not of what it does not see"
     assert told[1] == {"heard": [], "said": []}, "it does not listen any more"
+
+
+READS_WHILE_THINGS_CHANGE = """
+async def async_setup_entry(hass, entry):
+    import time
+    from homeassistant.core import callback
+    from homeassistant.helpers import event
+
+    event.async_track_state_change_event(hass, ["sensor.meter"], callback(lambda e: None))
+    hass.bus.async_fire("tryout_begins")
+    time.sleep(0.3)  # until it has been told of the change, and has not got to it
+    found = [hass.states.get("sensor.meter") for _ in range(40)][-1]
+    hass.bus.async_fire("tryout_heard", {"heard": found.attributes["state_class"].name})
+    return True
+"""
+
+
+async def test_it_reads_all_states_while_they_change(hass, tmp_path) -> None:  # noqa: F811
+    """As at the start of Home Assistant, when everything else gets its states as well."""
+    from homeassistant.components.sensor import SensorStateClass
+
+    told = []
+
+    @callback
+    def begins(_event) -> None:
+        more = {"state_class": SensorStateClass.TOTAL}
+        hass.loop.call_soon(hass.states.async_set, "sensor.meter", "2", more)
+
+    hass.bus.async_listen("tryout_heard", lambda e: told.append(e.data["heard"]))
+    hass.bus.async_listen("tryout_begins", begins)
+    hass.states.async_set("sensor.meter", "1")
+    AddOn(tmp_path).install("1.0.0")
+    changed(tmp_path, READS_WHILE_THINGS_CHANGE)
+    entry = await add_entry(hass)
+    assert entry.state.value == "loaded"
+    await until(lambda: told)
+    assert told == ["TOTAL"]
