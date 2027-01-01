@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.26
+
+- **An integration in a process of its own understands compressed requests** to its web addresses. They
+  ended with an error 500.
+- Helper 1.4.18, which takes over by itself.
+
 ## 0.6.25
 
 - **An integration in a process of its own starts while states change**, as they do when Home Assistant

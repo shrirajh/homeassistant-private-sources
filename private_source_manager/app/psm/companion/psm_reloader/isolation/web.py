@@ -32,6 +32,8 @@ _HOP: Final = frozenset(
      "transfer-encoding", "upgrade", "host", "authorization", _SECRET.lower(), _USER.lower(),
      _PEER.lower(), _SIGNED_IN.lower()}
 )  # fmt: skip
+#: What Home Assistant's server has unpacked on the way in is neither packed any more nor that long.
+_PACKED: Final = frozenset({"content-encoding", "content-length"})
 _METHODS: Final = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
@@ -112,8 +114,9 @@ class Front:
     async def _pass(self, request: web.Request) -> web.StreamResponse:
         pages = self._pages()
         asked = {
-            k: v for k, v in asked_with(request.headers, pages).items() if k.lower() not in _HOP
-        }
+            k: v for k, v in asked_with(request.headers, pages).items()
+            if k.lower() not in (_HOP | _PACKED if request._message.compression else _HOP)
+        }  # fmt: skip
         asked[_SECRET] = self.secret
         if (user := request.get("hass_user")) is not None:
             asked[_USER] = user.id

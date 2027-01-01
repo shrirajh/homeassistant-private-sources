@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 import re
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -54,8 +56,10 @@ class Shows(HomeAssistantView):
 
 class Closed(HomeAssistantView):
     url, name = "/api/x/closed", "x:closed"
+    asked: ClassVar[dict[str, str]] = {}
 
     async def post(self, request: web.Request) -> web.Response:
+        Closed.asked = dict(request.headers)
         return web.Response(body=(await request.read())[::-1])
 
 
@@ -126,6 +130,27 @@ async def test_what_needs_signing_in_needs_it(page) -> None:
     large = bytes(range(256)) * 4000
     answer = await page.post("/api/x/closed", data=large, headers={"Signed-In": "1"})
     assert answer.status == 200 and await answer.read() == large[::-1]
+
+
+@pytest.mark.parametrize(("how", "packed"), [
+    ("gzip", gzip.compress), ("GZIP", gzip.compress), ("deflate", zlib.compress),
+])  # fmt: skip
+@pytest.mark.asyncio
+async def test_what_comes_packed_arrives_as_it_was(page, how, packed) -> None:
+    """Home Assistant's server unpacks it, and then it is neither packed nor as long as it says."""
+    text = b"a word or two, " * 20_000
+    with_it = {"Signed-In": "1", "Content-Encoding": how}
+    answer = await page.post("/api/x/closed", data=packed(text), headers=with_it)
+    assert answer.status == 200 and await answer.read() == text[::-1]
+    assert not {"Content-Encoding", "Content-Length"} & Closed.asked.keys()
+
+
+@pytest.mark.asyncio
+async def test_what_the_server_does_not_unpack_says_so_still(page) -> None:
+    with_it = {"Signed-In": "1", "Content-Encoding": "aes128gcm"}
+    answer = await page.post("/api/x/closed", data=b"abc", headers=with_it)
+    assert answer.status == 200 and await answer.read() == b"cba"
+    assert Closed.asked["Content-Encoding"] == "aes128gcm"
 
 
 @pytest.mark.asyncio
