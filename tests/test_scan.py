@@ -118,6 +118,49 @@ async def test_a_device_in_the_house_needs_no_internet(folder: Path) -> None:
     assert found == {"internet": "none", "lan": "all", "hosts": []}
 
 
+async def test_answering_requests_is_not_the_network(folder: Path) -> None:
+    write(
+        folder,
+        """
+        from aiohttp import web
+        from aiohttp.web import Request
+        from aiohttp.web_exceptions import HTTPBadRequest
+        from homeassistant.components.http import HomeAssistantView
+
+        class Door(HomeAssistantView):
+            url = "/api/tryout"
+            async def post(self, request: web.Request) -> web.Response:
+                return web.json_response({})
+        """,
+    )
+    review = await read(folder)
+    assert not review.of("network") and not review.of("hosts")
+    assert suggest(review)["network"] == {"internet": "none", "lan": "none", "hosts": []}
+
+
+@pytest.mark.parametrize(
+    "brings", ["import aiohttp", "import aiohttp.web", "from aiohttp import web, ClientSession"]
+)
+async def test_the_rest_of_it_still_is(folder: Path, brings: str) -> None:
+    write(folder, brings)
+    assert suggest(await read(folder))["network"] == {"internet": "all", "lan": "all", "hosts": []}
+
+
+async def test_a_port_of_its_own_is_the_home_network_and_not_the_internet(folder: Path) -> None:
+    write(
+        folder,
+        """
+        from aiohttp import web
+
+        async def start(runner):
+            await web.TCPSite(runner, port=8765).start()
+        """,
+    )
+    review = await read(folder)
+    assert set(review.of("network")) == {"listens"}
+    assert suggest(review)["network"] == {"internet": "none", "lan": "all", "hosts": []}
+
+
 async def test_what_goes_beyond_home_assistant_is_found(folder: Path) -> None:
     write(
         folder,

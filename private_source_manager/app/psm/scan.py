@@ -83,6 +83,10 @@ _IMPORTS: Final[dict[str, str]] = {
 #: What there is a permission for that covers all of it.
 _INSTEAD: Final = frozenset(m for m, says in _IMPORTS.items() if says in ("supervisor", "pages"))
 
+#: The half of aiohttp that answers requests. Home Assistant hands them on, so a view of one's own
+#: needs no network. ``import aiohttp.web`` is not meant, for that brings in all of it.
+_ANSWERS: Final = ("aiohttp.web.", "aiohttp.web_")
+
 _CALLS: Final[dict[str, str]] = {
     **dict.fromkeys(("eval", "exec"), "unclear:runs code that it has put together"),
     **dict.fromkeys(("asyncio.start_server", "asyncio.start_unix_server", "socketserver.TCPServer",
@@ -429,7 +433,8 @@ class _Reader(_Visitor):
             self._means[one.asname or one.name] = whole
             if whole in _ATTRIBUTES:
                 self._findings.note(_ATTRIBUTES[whole], self._at(node), whole)
-            self._imported(whole, node)
+            if not f"{whole}.".startswith(_ANSWERS):
+                self._imported(whole, node)
 
     def _dotted(self, node: ast.AST) -> str | None:
         parts: list[str] = []

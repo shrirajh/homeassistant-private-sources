@@ -179,8 +179,9 @@ def suggest(review: Review) -> dict[str, Any]:
     elif not network:
         internet = "none"
     else:
-        # An address that somebody enters, of a device that is said to be in the house.
-        internet = "none" if local else "all"
+        # An address that somebody enters, of a device that is said to be in the house. And who only
+        # waits for others to connect has no need to go out.
+        internet = "none" if local or network.keys() == {"listens"} else "all"
     reaches_in = bool({"given", "lan", "other", "listens"} & network.keys())
     lan = "all" if local or reaches_in or (network and not hosts) else "none"
     return {

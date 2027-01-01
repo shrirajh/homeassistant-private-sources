@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.27
+
+- **A review no longer asks for the network because an integration answers requests** that Home Assistant
+  hands on to it. It took the web server's half of `aiohttp` for the half that goes out.
+- One that opens a port of its own is asked about for your home network, and no longer for the internet.
+
 ## 0.6.26
 
 - **An integration in a process of its own understands compressed requests** to its web addresses. They
