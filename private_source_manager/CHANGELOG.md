@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.28
+
+- **An integration in a process of its own can describe its input with every kind of rule.** It was ended
+  when it used `ExactSequence`, `Unordered`, `SomeOf`, `Inclusive` or `Exclusive`, and did not start.
+- `Union` keeps the function that picks the rule that is meant, and `Object` what it says of each attribute.
+- Helper 1.4.19, which takes over by itself.
+
 ## 0.6.27
 
 - **A review no longer asks for the network because an integration answers requests** that Home Assistant

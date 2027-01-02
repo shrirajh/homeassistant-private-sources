@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import enum
 import functools
+import inspect
 import json
 import logging
 import re
@@ -30,6 +31,12 @@ PACKAGES = frozenset(
 )  # fmt: skip
 
 _VALIDATORS = ("voluptuous", "probatio")
+#: What the keys are called that only go together, or only one at a time.
+_GROUPS = ("group_of_inclusion", "group_of_exclusion")
+#: What a rule may be told when it is made, apart from what it is about.
+_TOLD = frozenset(
+    {"msg", "required", "min_valid", "max_valid", "description", "default", "cls"}
+)  # fmt: skip
 
 
 def is_validator(cls: type) -> bool:
@@ -47,9 +54,20 @@ def _take_validator(value: Any, known: type) -> tuple | None:
         default = has["default"]
         if callable(default) and default.__module__.partition(".")[0] in _VALIDATORS:
             default = default()  # one of theirs, around a value that was given
-        return "marker", has["schema"], has.get("msg"), default, has.get("description")
+        more = {"msg": has.get("msg"), "description": has.get("description")}
+        if type(default).__name__ != "Undefined":
+            more["default"] = default
+        if has.get("group_required"):
+            more["required"] = True
+        return "marker", [has["schema"], *(has[g] for g in _GROUPS if g in has)], more
     if "validators" in has:
-        return "several", list(has["validators"]), has.get("msg"), has.get("required", False)
+        if has.get("discriminant") is not None:
+            return None  # it picks from the very ones that it is handed
+        more = {k: has[k] for k in ("msg", "required", "min_valid", "max_valid") if k in has}
+        return "several", list(has["validators"]), more
+    if isinstance(value, dict):  # an Object: what it says of each attribute is in itself
+        cls = has.get("cls")
+        return "object", dict(value), {} if type(cls).__name__ == "Undefined" else {"cls": cls}
     if any(callable(v) and not isinstance(v, type) for v in has.values()):
         return None
     return "plain", dict(has)
@@ -58,11 +76,21 @@ def _take_validator(value: Any, known: type) -> tuple | None:
 def _make_validator(cls: type, how: str, *parts: Any) -> Any:
     if how == "schema":
         return cls(parts[0], required=parts[1], extra=parts[2])
-    if how == "marker":
-        return cls(parts[0], msg=parts[1], default=parts[2], description=parts[3])
-    if how == "several":
-        return cls(*parts[0], msg=parts[1], required=parts[2])
-    return _make_plain(cls, parts[0])
+    if how == "plain":
+        return _make_plain(cls, parts[0])
+    about, more = parts
+    if type(more) is not dict or not more.keys() <= _TOLD:
+        raise PermissionError(f"a {cls.__name__} is not told that")
+    if how == "marker" or (how == "several" and _one_by_one(cls)):
+        return cls(*about, **more)
+    return cls(about, **more)
+
+
+@functools.cache
+def _one_by_one(cls: type) -> bool:
+    """Whether it wants the rules that it consists of each by itself, or a list of them."""
+    first = next(iter(inspect.signature(cls).parameters.values()))
+    return first.kind is inspect.Parameter.VAR_POSITIONAL
 
 
 def _is_listing(cls: type) -> bool:

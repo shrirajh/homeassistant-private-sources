@@ -12,5 +12,5 @@
     "msgpack>=1.1,<2"
   ],
   "single_config_entry": true,
-  "version": "1.4.18"
+  "version": "1.4.19"
 }
